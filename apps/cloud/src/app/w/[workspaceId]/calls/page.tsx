@@ -2,28 +2,68 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Clock3, FileText, Headphones, PhoneCall, UserRound } from "lucide-react";
+import { useState } from "react";
+import { ChevronRight, FileText, Headphones, PhoneIncoming, Search } from "lucide-react";
+import { useI18n } from "@/i18n/locale-provider";
 import { useRecords } from "@/lib/api-hooks";
+import s from "@/components/dispatch-intake.module.css";
 
-function text(value: unknown): string {
-  return typeof value === "string" || typeof value === "number" ? String(value) : "—";
-}
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+type Filter = "all" | "review" | "scheduled";
 
 export default function CallsPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
-  const { data: calls = [], isLoading } = useRecords(workspaceId, "voice_call", { sortBy: "created_at", sortOrder: "desc", limit: 100 });
+  const { locale } = useI18n();
+  const copy = (zh: string, en: string) => locale === "zh" ? zh : en;
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const { data: calls = [], isLoading, error, mutate } = useRecords(workspaceId, "voice_call", { sortBy: "created_at", sortOrder: "desc", limit: 100 });
+  const term = query.trim().toLowerCase();
+  const visible = calls.filter(call => {
+    if (filter === "review" && call.review_status !== "needs_review") return false;
+    if (filter === "scheduled" && !call.service_visit_id) return false;
+    return !term || [call.caller_phone, call.summary, call.primary_intent].some(value => text(value).toLowerCase().includes(term));
+  });
+  const filters: [Filter, string][] = [["all", copy("全部", "All")], ["review", copy("需复核", "Needs review")], ["scheduled", copy("已关联上门", "Linked visit")]];
 
-  return <div className="space-y-6 page-enter">
-    <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div><p className="app-eyebrow">Voice intake</p><h1 className="mt-2 text-3xl font-bold tracking-[-.025em] text-slate-950">Calls</h1><p className="mt-2 text-sm text-slate-500">Review recordings, transcripts, AI outcomes, and the business records created from every call.</p></div>
-      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600">{calls.length} calls</div>
+  return <section className={s.shell}>
+    <header className={s.titleRow}>
+      <h1 className={s.title}>{copy("客户来电", "Service calls")}</h1>
+      {!error && !isLoading && <span className={s.meta}>{copy(`最近 ${calls.length} 条来电`, `${calls.length} recent calls`)}</span>}
     </header>
-    <div className="app-card overflow-hidden p-0">
-      {isLoading ? <div className="space-y-3 p-5">{Array.from({ length: 5 }).map((_, index) => <div key={index} className="app-skeleton h-16 w-full" />)}</div> : calls.length === 0 ? <div className="p-12 text-center"><PhoneCall className="mx-auto text-slate-300" size={32} /><p className="mt-3 font-semibold text-slate-800">No voice calls yet</p><p className="mt-1 text-sm text-slate-500">Completed Retell calls will appear here with their intake outcome.</p></div> : <div className="divide-y divide-slate-100">
-        {calls.map(call => <Link key={text(call.id)} href={`/w/${workspaceId}/calls/${call.id}`} className="block p-4 transition hover:bg-slate-50">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><UserRound size={15} className="text-slate-400" />{text(call.caller_phone)}<span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">{text(call.outcome)}</span></div><p className="mt-1 truncate text-sm text-slate-500">{text(call.summary) !== "—" ? text(call.summary) : `Intent: ${text(call.primary_intent)}`}</p></div><div className="flex items-center gap-4 text-xs text-slate-500"><span className="flex items-center gap-1"><Clock3 size={13} />{text(call.duration_seconds)}s</span>{call.recording_reference ? <span className="flex items-center gap-1 text-emerald-700"><Headphones size={13} />Recording</span> : null}{call.transcript_text ? <span className="flex items-center gap-1 text-indigo-700"><FileText size={13} />Transcript</span> : null}</div></div>
-        </Link>)}
-      </div>}
+    <div className="overflow-hidden rounded-xl border border-[var(--dispatch-line)] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--dispatch-line)] p-3">
+        <div className="flex flex-wrap gap-1" role="group" aria-label={copy("筛选来电", "Filter calls")}>
+          {filters.map(([id, label]) => <button key={id} type="button" aria-pressed={id === filter}
+            className={`rounded-md px-3 py-2 text-sm font-medium ${id === filter ? "bg-[var(--dispatch-tint)] text-[var(--dispatch-accent)]" : "text-slate-600 hover:bg-slate-50"}`}
+            onClick={() => setFilter(id)}>{label}</button>)}
+        </div>
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-[var(--dispatch-line)] px-3 text-slate-500 sm:max-w-64">
+          <Search size={15} aria-hidden/><input type="search" value={query} onChange={e => setQuery(e.target.value)}
+            aria-label={copy("搜索最近来电", "Search recent calls")} placeholder={copy("搜索号码、报修内容", "Search number or request")}
+            className="w-full min-w-0 bg-transparent py-2 text-sm"/>
+        </label>
+      </div>
+      {isLoading ? <div aria-busy="true" className="space-y-3 p-5">{[1,2,3].map(id => <div key={id} className="app-skeleton h-14"/>)}</div> :
+        error ? <div className="space-y-3 p-6"><p>{copy("无法读取来电列表。", "Calls could not be loaded.")}</p><button className={s.actionButton} onClick={() => void mutate()}>{copy("重试", "Try again")}</button></div> :
+        !visible.length ? <div className="p-8 text-center"><PhoneIncoming className="mx-auto mb-3 text-slate-400" size={24}/><p>{!calls.length ? copy("还没有来电记录", "No calls yet") : copy("没有符合条件的来电", "No matching calls")}</p>
+          {calls.length > 0 && <button className={s.relatedLink + " mt-2"} onClick={() => {setFilter("all"); setQuery("");}}>{copy("清除筛选", "Clear filters")}</button>}</div> :
+        <ul className="divide-y divide-[var(--dispatch-line)]">{visible.map(call => {
+          const started = new Date(text(call.started_at) || text(call.created_at));
+          const date = Number.isFinite(started.getTime()) ? started.toLocaleString(locale === "zh" ? "zh-CN" : "en-US", {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
+          return <li key={call.id as string}><Link className="flex items-center gap-3 px-4 py-4 hover:bg-[var(--dispatch-tint)] sm:px-5" href={`/w/${encodeURIComponent(workspaceId)}/calls/${encodeURIComponent(String(call.id))}`}>
+            <span className={s.squareIcon}><PhoneIncoming size={16}/></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2">
+              <strong className="text-sm">{text(call.caller_phone) || copy("未知号码", "Unknown caller")}</strong>
+              {call.review_status === "needs_review" && <span className={s.status} data-tone="warning">{copy("需复核", "Needs review")}</span>}
+              {call.service_visit_id && <span className={s.status}>{copy("已关联上门", "Linked visit")}</span>}
+            </div><p className="mt-1 truncate text-sm text-slate-600">{text(call.summary) || text(call.primary_intent) || copy("暂无来电摘要", "No call summary yet")}</p>
+            <div className={s.meta + " mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1"}>
+              {date && <time dateTime={started.toISOString()}>{date}</time>}{call.duration_seconds != null && <span>{call.duration_seconds} s</span>}
+              {call.recording_reference && <span className="inline-flex items-center gap-1"><Headphones size={13}/>{copy("录音", "Recording")}</span>}
+              {call.transcript_text && <span className="inline-flex items-center gap-1"><FileText size={13}/>{copy("文字记录", "Transcript")}</span>}
+            </div></div><ChevronRight size={16} className="text-slate-400" aria-hidden/>
+          </Link></li>;
+        })}</ul>}
     </div>
-  </div>;
+  </section>;
 }
