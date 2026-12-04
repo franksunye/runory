@@ -172,6 +172,7 @@ function getCategoryLabel(category: string, t: TFunc, locale: string): string {
 const ROUTE_LABEL_KEY: Record<string, { defaultKey: MessageKey; fsmKey?: MessageKey }> = {
   "/companies": { defaultKey: "workspace.nav.objectCompany", fsmKey: "workspace.nav.objectCustomer" },
   "/contacts": { defaultKey: "workspace.nav.objectContact" },
+  "/calls": { defaultKey: "workspace.nav.serviceCalls" },
   "/deals": { defaultKey: "workspace.nav.objectDeal" },
   "/tasks": { defaultKey: "workspace.nav.objectTask", fsmKey: "workspace.nav.objectServiceTask" },
   "/assets": { defaultKey: "workspace.nav.objectAsset" },

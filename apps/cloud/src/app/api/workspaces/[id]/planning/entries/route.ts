@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import {
   getPlanningSubjectProjection,
-  getScheduleEntries,
+  getScheduleEntryPage,
   queryAll,
   resolveUserResourceIds,
   hasOperationalTeamAccess,
@@ -60,14 +60,15 @@ export async function GET(
     const url = new URL(request.url);
     const from = url.searchParams.get("from") ?? undefined;
     const to = url.searchParams.get("to") ?? undefined;
+    const overlap = url.searchParams.get("overlap") === "true";
     const subjectType = url.searchParams.get("subjectType") ?? undefined;
     const status = url.searchParams.get("status") ?? undefined;
     const resourceIdsParam = url.searchParams.get("resourceIds") ?? undefined;
 
     // Parse comma-separated resource IDs
-    const resourceIds = resourceIdsParam
-      ? resourceIdsParam.split(",").map((r) => r.trim()).filter(Boolean).slice(0, 100)
-      : undefined;
+    const requestedIds = resourceIdsParam ? [...new Set(resourceIdsParam.split(",").map((r) => r.trim()).filter(Boolean))] : undefined;
+    const resourceIds = requestedIds?.slice(0, 100);
+    let truncated = (requestedIds?.length ?? 0) > 100;
 
     // ── Row-level visibility (v0.5.2) ──
     // Non-admin/owner users only see schedule entries for their own resources
@@ -89,11 +90,11 @@ export async function GET(
           ? resourceIds.filter((resourceId) => userResourceIds.includes(resourceId))
           : userResourceIds;
         if (effectiveResourceIds.length === 0) {
-          return successResponse({ entries: [], total: 0 }, 200, ctx.requestId);
+          return successResponse({ entries: [], total: 0, truncated }, 200, ctx.requestId);
         }
       } else {
         // No resource linked — see nothing
-        return successResponse({ entries: [], total: 0 }, 200, ctx.requestId);
+        return successResponse({ entries: [], total: 0, truncated }, 200, ctx.requestId);
       }
     }
 
@@ -103,27 +104,33 @@ export async function GET(
       const allEntries: ScheduleEntry[] = [];
       const perResourceLimit = Math.max(1, Math.ceil(2_000 / effectiveResourceIds.length));
       for (const resourceId of effectiveResourceIds) {
-        const partial = await getScheduleEntries(workspaceId, {
+        const partial = await getScheduleEntryPage(workspaceId, {
           resourceId,
           subjectType,
           from,
           to,
+          overlap,
           limit: perResourceLimit,
         });
-        allEntries.push(...partial);
+        truncated ||= partial.hasMore;
+        allEntries.push(...partial.entries);
       }
+      truncated ||= allEntries.length > 2_000;
       // Sort merged results by start_at
       entries = allEntries
         .sort((a, b) => a.startAt.localeCompare(b.startAt))
         .slice(0, 2_000);
     } else {
-      entries = await getScheduleEntries(workspaceId, {
+      const page = await getScheduleEntryPage(workspaceId, {
         resourceId: effectiveResourceIds?.[0],
         subjectType,
         from,
         to,
+        overlap,
         limit: 2_000,
       });
+      entries = page.entries;
+      truncated ||= page.hasMore;
     }
 
     // Enrich with resource info
@@ -190,7 +197,7 @@ export async function GET(
 
     const filtered = status ? enriched.filter((entry) => entry.status === status) : enriched;
     return successResponse(
-      { entries: filtered, total: filtered.length },
+      { entries: filtered, total: filtered.length, truncated },
       200,
       ctx.requestId
     );
