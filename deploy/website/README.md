@@ -1,0 +1,27 @@
+# Runory public website
+
+This directory owns the bilingual marketing site served by the existing Cloudflare Worker `getrunory-website` on `getrunory.com`. Changes to the English or Chinese homepages belong in `homepage.py` and `explore.py`. Edit the carousel styles, behavior and responsive image files in `static/`.
+
+## Build and publish
+
+From this directory, run `python3 build.py` with Python 3.9+. The build creates `dist/`, validates localized sitemap routes, canonical URLs, internal links, image references and the four carousel panels, and keeps the existing subpages and routing rules in the export. It runs offline with the Python standard library.
+
+Cloudflare Workers Builds project settings:
+
+| Setting | Value |
+| --- | --- |
+| Worker | `getrunory-website` |
+| Repository and production branch | `franksunye/runory`, `main` |
+| Root directory | `deploy/website` |
+| Included build watch paths (repository-relative) | `deploy/website/*` |
+| Build command | `python3 build.py` |
+| Deploy command | `npx --yes wrangler@4.168.0 deploy` |
+| Build variable | `SKIP_DEPENDENCY_INSTALL=true` |
+
+Use the existing Worker and domain when connecting Git. Cloudflare runs the build checks before uploading the static release. Keep `dist/` out of Git. To preview locally after building, use `npx --yes wrangler@4.168.0 dev --local`. For rollback, activate the previous Worker version and revert the corresponding website change on `main` before the next automatic deploy.
+
+## Existing public subpages
+
+The original public site was built from the Runory app’s public routes and deployed with Wrangler. Its reviewed source revision was `61721a037e71b43f62da1110a45cf359db16e3d4`, based on public main commit `0952d4938ef11c86520d3c0231cb633972fc96f0`. The complete production static export from that release, including its Next.js assets, headers and redirects, is stored in `legacy/site.zip`. Only public assets are unpacked. Changes to the homepage run independently of the product app.
+
+The original website source patch and export recipe are in [legacy/](legacy/README.md). Use them to edit or rebuild the inherited subpages, then commit the updated source recipe and checked export. Homepage-only changes do not require rebuilding the legacy Next.js site.

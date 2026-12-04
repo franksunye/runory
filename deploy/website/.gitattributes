@@ -1,0 +1,2 @@
+# Mail patch context lines preserve their leading space, including empty lines.
+legacy/source.patch -whitespace
