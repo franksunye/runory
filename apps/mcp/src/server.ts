@@ -19,6 +19,7 @@
  *   workflow.inspect / automation.inspect
  *   agent_operation.history / audit.search
  *   record.create / record.list / record.get / record.update / record.delete
+ *   field_handoff.inspect / field_handoff.prepare
  *
  * Note: object.field.add and view.modify are accomplished through the
  * extension.plan → extension.preview → extension.apply pipeline. They are not
@@ -108,13 +109,13 @@ const workspaceIdSchema = {
 
 // ── createServer ──
 //
-// Creates a fresh McpServer with all v0.4.4 stable tools registered. Exported
+// Creates a fresh McpServer with all v0.5.0 tools registered. Exported
 // so tests can create an isolated server instance, connect it to an in-memory
 // transport, and verify the tool surface via the MCP protocol.
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "runory-cloud",
-    version: "0.4.4",
+    version: "0.5.0",
   });
 
 // ════════════════════════════════════════════════════════════════════
@@ -416,6 +417,36 @@ server.registerTool(
 // Workflow / Automation inspection
 // ════════════════════════════════════════════════════════════════════
 
+const handoffInput = {
+  ...workspaceIdSchema,
+  workOrderId: z.string().min(1).describe("Work order with submitted field evidence"),
+};
+const handoffPath = (workspaceId: string | undefined, workOrderId: string) =>
+  `/api/workspaces/${encodeURIComponent(ws(workspaceId))}/work-orders/${encodeURIComponent(workOrderId)}/handoff`;
+
+server.registerTool(
+  "field_handoff.inspect",
+  {
+    title: "Inspect customer handoff",
+    description: "Read the visible field submissions, customer-report drafts and publication status for one work order.",
+    inputSchema: handoffInput,
+  },
+  async ({ workspaceId, workOrderId }) => text(payload(await callApi(handoffPath(workspaceId, workOrderId)))),
+);
+
+server.registerTool(
+  "field_handoff.prepare",
+  {
+    title: "Prepare an internal customer-report draft",
+    description: "Prepare a draft from the recorded facts in a submitted field form. Use a submission ID from field_handoff.inspect. The Owner reviews and publishes the report in Runory.",
+    inputSchema: { ...handoffInput, submissionId: z.string().min(1).describe("The submitted source record") },
+  },
+  async ({ workspaceId, workOrderId, submissionId }) => {
+    const result = await callApi(handoffPath(workspaceId, workOrderId), "POST", { action: "prepare", submissionId });
+    return text(payload(result));
+  },
+);
+
 // ── workflow.inspect ──
 server.registerTool(
   "workflow.inspect",
@@ -645,7 +676,7 @@ server.registerTool(
 // Start server
 // ════════════════════════════════════════════════════════════════════
 
-export const TOOL_COUNT = 21;
+export const TOOL_COUNT = 23;
 
 async function main() {
   if (API_KEY) {
@@ -653,7 +684,7 @@ async function main() {
   } else {
     console.error(`[runory-mcp] Auth mode: dev (no Authorization header). Set RUNORY_API_KEY for production.`);
   }
-  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.4.4 stable operation surface).`);
+  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.5.0 operation surface).`);
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);

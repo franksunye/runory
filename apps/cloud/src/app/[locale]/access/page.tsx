@@ -59,7 +59,8 @@ const translations = {
     "page.title": "Customer Portal",
     "page.secured": "Secured customer access",
     "page.poweredBy": "Powered by Runory",
-    "page.subtitle": "Review your quote, track your job, and complete payment.",
+    "page.subtitle": "Your service team shared these details with you.",
+    "page.reportReady": "Your service report is ready. You can review the work and its outcome below.",
 
     "loading.default": "Loading…",
 
@@ -170,7 +171,8 @@ const translations = {
     "page.title": "客户门户",
     "page.secured": "安全的客户访问",
     "page.poweredBy": "由 Runory 提供技术支持",
-    "page.subtitle": "查看您的报价、跟踪工单进度并完成付款。",
+    "page.subtitle": "以下是服务团队与您分享的本次服务信息。",
+    "page.reportReady": "您的服务报告已就绪，可在下方查看处理内容和结果。",
 
     "loading.default": "加载中…",
 
@@ -978,13 +980,13 @@ function ServiceReportsCard({
             {report.summary && (
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("reports.summary")}</p>
-                <p className="mt-1 text-sm leading-6 text-slate-700">{report.summary}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{report.summary}</p>
               </div>
             )}
             {report.resolution && (
               <div className="mt-3">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("reports.resolution")}</p>
-                <p className="mt-1 text-sm leading-6 text-slate-700">{report.resolution}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{report.resolution}</p>
               </div>
             )}
             {report.completedAt && (
@@ -1348,7 +1350,7 @@ export default function CustomerAccessPage() {
                 : t("greeting.fallback")}
             </h1>
             <p className="mt-0.5 text-sm text-slate-600">
-              {t("page.subtitle")}
+              {t(showReports && !showQuote && !showInvoice && !showPayment ? "page.reportReady" : "page.subtitle")}
             </p>
           </div>
         </div>

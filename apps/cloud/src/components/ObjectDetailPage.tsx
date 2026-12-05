@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -65,6 +66,8 @@ import { resolveCommandIcon } from "@/lib/command-icons";
 import { LoadingState, ErrorState, EmptyState } from "@/components/states";
 import { FieldDisplay } from "@/components/fields";
 import { Card, CardContent, SectionHeader } from "@/components/layout";
+
+const CustomerHandoffPanel = dynamic(() => import("./handoff/CustomerHandoffPanel"));
 
 // Maps object keys to i18n label keys for backlink panel labels.
 // Without this, backlink panels show the relation's child→parent label
@@ -1387,6 +1390,8 @@ export default function ObjectDetailPage({
 }: ObjectDetailPageProps) {
   const params = useParams();
   const router = useRouter();
+  const pathname = usePathname();
+  const query = useSearchParams();
   const workspaceId = params.workspaceId as string;
   const recordId = params.id as string;
   const { t, locale } = useI18n();
@@ -1437,6 +1442,17 @@ export default function ObjectDetailPage({
   // Manual props take precedence; metadata fills in the rest.
   const metadataRelations = relationsData?.relations ?? [];
   const metadataBacklinks = relationsData?.backlinks ?? [];
+  const hasHandoff = objectKey === "work_order" && metadataBacklinks.some(
+    (link) => link.objectKey === "service_report" && link.foreignKey === "work_order_id"
+  );
+  const handoffOpen = hasHandoff && query.get("tab") === "handoff";
+  const [handoffDirty, setHandoffDirty] = useState(false);
+  function sectionHref(handoff: boolean) {
+    const next = new URLSearchParams(query.toString());
+    if (handoff) next.set("tab", "handoff");
+    else next.delete("tab");
+    return next.size ? pathname + "?" + next.toString() : pathname;
+  }
 
   const parentLinks = useMemo(() => {
     const manualKeys = new Set(manualParentLinks.map((p) => p.foreignKey));
@@ -1832,7 +1848,7 @@ export default function ObjectDetailPage({
             </h1>
           </div>
         </div>
-        {!editing && (
+        {!editing && !handoffOpen && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 xl:self-start">
             {inlineActions.map((option) => {
               const ActionIcon = resolveCommandIcon(option);
@@ -1908,9 +1924,28 @@ export default function ObjectDetailPage({
         )}
       </header>
 
+      {hasHandoff && !editing && (
+        <nav className="flex gap-5 border-b border-slate-200" aria-label={locale === "zh" ? "工单视图" : "Work order views"}>
+          {[
+            { label: locale === "zh" ? "工单概览" : "Overview", handoff: false },
+            { label: locale === "zh" ? "客户交接" : "Customer handoff", handoff: true },
+          ].map((section) => (
+            <Link key={section.label} href={sectionHref(section.handoff)} scroll={false}
+              aria-current={section.handoff === handoffOpen ? "page" : undefined}
+              onClick={(event) => {
+                if (!section.handoff && handoffDirty && !window.confirm(locale === "zh" ? "放弃尚未保存的报告修改？" : "Discard your unsaved report changes?")) event.preventDefault();
+              }}
+              className={`border-b-2 py-2.5 text-sm font-semibold ${section.handoff === handoffOpen ? "border-indigo-700 text-indigo-800" : "border-transparent text-slate-500 hover:text-slate-900"}`}>
+              {section.label}
+            </Link>
+          ))}
+        </nav>
+      )}
       {error && <div className="app-error">{error}</div>}
 
-      {editing && viewConfig ? (
+      {handoffOpen && !editing ? (
+        <CustomerHandoffPanel key={workspaceId + "/" + recordId} workspaceId={workspaceId} workOrderId={recordId} onDirtyChange={setHandoffDirty} />
+      ) : editing && viewConfig ? (
         <SchemaForm
           fields={fields}
           viewConfig={viewConfig}

@@ -18,7 +18,7 @@ import {
   type BatchStatement,
 } from "./db";
 import { TABLES, businessTable } from "./contracts";
-import { BusinessError, NotFoundError, InvalidInputError } from "./context";
+import { AuthorizationError, BusinessError, NotFoundError, InvalidInputError } from "./context";
 import { ERROR_CODES } from "./errors";
 import {
   executeCommand,
@@ -227,9 +227,12 @@ export function validateAnswers(
             | { attachments?: unknown[] }
             | undefined;
           const attachments = evidenceAnswers?.attachments ?? [];
-          if (!Array.isArray(attachments) || attachments.length < required) {
+          const distinctIds = new Set(Array.isArray(attachments)
+            ? attachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+            : []);
+          if (distinctIds.size < required) {
             missing.push(
-              `evidence block '${block.id}'${block.label ? ` (${block.label})` : ""} (requires ${required} attachment(s))`
+              `evidence block '${block.id}'${block.label ? ` (${block.label})` : ""} (requires ${required} distinct attachment(s))`
             );
           }
         }
@@ -497,6 +500,27 @@ export interface SubmitFormAggregate {
   revisionNumber: number;
 }
 
+async function dispatchedFormVersion(workspaceId: string, params: SaveFormDraftParams): Promise<string | null> {
+  if (params.subjectType !== "service_visit" || !params.workItemId) return null;
+  const item = await queryOne<{
+    instance_id: string; subject_id: string; binding_id: string | null;
+    form_definition_id: string | null; form_version_id: string | null;
+  }>(
+    `SELECT item.instance_id, item.subject_id, requirement.binding_id, requirement.form_definition_id, requirement.form_version_id
+     FROM ${TABLES.workItems} item
+     LEFT JOIN ${TABLES.visitExecutionRequirements} requirement
+       ON requirement.workspace_id = item.workspace_id AND requirement.id = item.step_id
+       AND requirement.visit_id = item.subject_id AND requirement.binding_id = item.form_binding_id
+     WHERE item.workspace_id = ? AND item.id = ?`, [workspaceId, params.workItemId],
+  );
+  if (!item?.instance_id.startsWith("visit_execution:")) return null;
+  if (!item.form_version_id || item.subject_id !== params.subjectId
+    || item.binding_id !== params.bindingId || item.form_definition_id !== params.formDefinitionId) {
+    throw new InvalidInputError("The form does not match the dispatched visit requirement.");
+  }
+  return item.form_version_id;
+}
+
 /**
  * Handler: does all reads/validation and returns batch statements + audit +
  * aggregate. The wrapper (submitForm) calls executeCommand() to persist these
@@ -535,7 +559,11 @@ export async function submitFormHandler(
     );
   }
 
-  const resolvedVersionId = params.formVersionId ?? def.active_version_id;
+  const pinned = await dispatchedFormVersion(workspaceId, params);
+  if (pinned && params.formVersionId && pinned !== params.formVersionId) {
+    throw new InvalidInputError("The submitted version must match the dispatched visit requirement.");
+  }
+  const resolvedVersionId = pinned ?? params.formVersionId ?? def.active_version_id;
   const versionRow = await queryOne<
     Pick<FormDefinitionVersionRow, "id" | "schema_json">
   >(
@@ -581,7 +609,8 @@ export async function submitFormHandler(
     }
     if (
       draft.form_definition_id !== params.formDefinitionId
-      || draft.form_version_id !== versionRow.id
+      || (draft.form_version_id !== versionRow.id && !(pinned && !draft.supersedes_submission_id))
+      || (pinned && (draft.work_item_id !== params.workItemId || draft.binding_id !== params.bindingId))
       || (draft.subject_type ?? null) !== (params.subjectType ?? null)
       || (draft.subject_id ?? null) !== (params.subjectId ?? null)
     ) {
@@ -591,10 +620,10 @@ export async function submitFormHandler(
       statements: [
         {
           sql: `UPDATE ${TABLES.formSubmissions}
-                SET status = 'submitted', answers_json = ?, submitted_by = ?,
+                SET status = 'submitted', answers_json = ?, submitted_by = ?, form_version_id = ?,
                     submitted_at = ?, updated_at = ?
                 WHERE id = ? AND workspace_id = ? AND status = 'draft'`,
-          args: [JSON.stringify(params.answers), params.submittedBy, ts, ts, draft.id, workspaceId],
+          args: [JSON.stringify(params.answers), params.submittedBy, versionRow.id, ts, ts, draft.id, workspaceId],
           expectedRowsAffected: 1,
         },
       ],
@@ -789,24 +818,20 @@ export async function saveFormDraftHandler(
 
   const ts = now();
 
-  // Look for an existing draft for the same form + subject + submitter.
-  // Uses NULL-safe `IS` comparison so a NULL subject_type/subject_id matches
-  // another NULL (the standard `=` operator would not match NULLs).
+  const pinned = await dispatchedFormVersion(workspaceId, params);
+  // Visit corrections can be opened by a supervisor and completed by the
+  // assigned technician. A correction takes precedence over any old initial draft.
   const existing = await queryOne<Pick<FormSubmissionRow, "id" | "answers_json">>(
     `SELECT id, answers_json FROM ${TABLES.formSubmissions}
      WHERE workspace_id = ? AND form_definition_id = ? AND status = 'draft'
-       AND submitted_by = ?
-       AND subject_type IS ?
-       AND subject_id IS ?
-     ORDER BY created_at DESC
-     LIMIT 1`,
-    [
-      workspaceId,
-      params.formDefinitionId,
-      params.submittedBy,
-      params.subjectType ?? null,
-      params.subjectId ?? null,
-    ]
+       AND (submitted_by = ? OR (? IS NOT NULL AND supersedes_submission_id IS NOT NULL AND EXISTS (
+         SELECT 1 FROM ${TABLES.workItems} item WHERE item.workspace_id = ? AND item.id = ?
+           AND item.assignee_type = 'user' AND item.assignee_id = ?)))
+       AND subject_type IS ? AND subject_id IS ?
+       AND (? IS NULL OR (work_item_id = ? AND binding_id = ?))
+     ORDER BY revision_number DESC, created_at DESC LIMIT 1`,
+    [workspaceId, params.formDefinitionId, params.submittedBy, pinned, workspaceId, params.workItemId ?? null, params.submittedBy, params.subjectType ?? null,
+      params.subjectId ?? null, pinned, params.workItemId ?? null, params.bindingId ?? null],
   );
 
   if (existing) {
@@ -815,12 +840,13 @@ export async function saveFormDraftHandler(
       statements: [
         {
           sql: `UPDATE ${TABLES.formSubmissions}
-                SET answers_json = ?, updated_at = ?
+                SET answers_json = ?, updated_at = ?, form_version_id = COALESCE(?, form_version_id)
                 WHERE id = ? AND workspace_id = ? AND status = 'draft'
                   AND answers_json = ?`,
           args: [
             JSON.stringify(params.answers),
             ts,
+            pinned,
             existing.id,
             workspaceId,
             existing.answers_json,
@@ -886,12 +912,13 @@ export async function saveFormDraftHandler(
                   AND status = 'draft' AND submitted_by = ?
                   AND subject_type IS ? AND subject_id IS ?
                   AND supersedes_submission_id IS NULL
+                  AND (? IS NULL OR (work_item_id = ? AND binding_id = ?))
               )`,
         args: [
           submissionId,
           workspaceId,
           params.formDefinitionId,
-          def.active_version_id,
+          pinned ?? def.active_version_id,
           params.bindingId ?? null,
           params.subjectType ?? null,
           params.subjectId ?? null,
@@ -905,6 +932,7 @@ export async function saveFormDraftHandler(
           params.submittedBy,
           params.subjectType ?? null,
           params.subjectId ?? null,
+          pinned, params.workItemId ?? null, params.bindingId ?? null,
         ],
         expectedRowsAffected: 1,
       },
@@ -1339,7 +1367,8 @@ export interface AcceptFormSubmissionAggregate {
 export async function acceptFormSubmissionHandler(
   workspaceId: string,
   submissionId: string,
-  acceptedBy: string
+  acceptedBy: string,
+  actor?: CommandActor,
 ): Promise<CommandHandlerResult<AcceptFormSubmissionAggregate>> {
   const ts = now();
 
@@ -1393,11 +1422,13 @@ export async function acceptFormSubmissionHandler(
     },
   ];
 
-  // Project a service report when the binding is a service deliverable.
-  let serviceReportId: string | undefined;
-  if (usageType === "service_deliverable") {
-    serviceReportId = genId("rec");
+  // Accepting a visit record verifies its evidence. Its customer report is
+  // issued separately when the Owner reviews and publishes the handoff.
+  const projectReport = usageType === "service_deliverable" && submission.subject_type !== "service_visit";
+  if (projectReport && actor?.type === "api_key") {
+    throw new AuthorizationError("Publishing a customer report requires a human reviewer.");
   }
+  const serviceReportId = projectReport ? genId("rec") : undefined;
 
   return {
     statements,
@@ -1426,7 +1457,7 @@ export async function acceptFormSubmissionHandler(
     newVersion: 1,
     effectInputs: {
       "forms.project_service_report": {
-        enabled: usageType === "service_deliverable",
+        enabled: projectReport,
         submission: submission as unknown as Record<string, unknown>,
         acceptedBy,
         targetMapping,
@@ -1466,7 +1497,7 @@ export async function acceptFormSubmission(
       occurredAt: now(),
       requestId: requestId ?? null,
     },
-    async () => acceptFormSubmissionHandler(workspaceId, submissionId, acceptedBy)
+    async () => acceptFormSubmissionHandler(workspaceId, submissionId, acceptedBy, actorOverride)
   );
   return result.aggregate;
 }

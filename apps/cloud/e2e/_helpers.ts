@@ -618,7 +618,7 @@ export async function fillServiceVisitCompletionForm(
   const galleryInput = page.locator('input[type="file"][multiple]').first();
   await galleryInput.setInputFiles([
     { name: "before.png", mimeType: "image/png", buffer: TINY_PNG },
-    { name: "after.png", mimeType: "image/png", buffer: TINY_PNG },
+    { name: "after.png", mimeType: "image/png", buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGMMKSlggAEmBiSAmwMAPdgBQOlYczIAAAAASUVORK5CYII=', "base64") },
   ]);
   await expect(page.getByText(/Uploading/)).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByText(/\(2\/2\)/)).toBeVisible({ timeout: 30_000 });

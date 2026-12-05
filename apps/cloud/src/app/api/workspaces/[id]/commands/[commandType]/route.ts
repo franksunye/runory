@@ -580,7 +580,8 @@ export async function POST(
           body.aggregateId,
           actor.id,
           idempotencyKey,
-          ctx.requestId
+          ctx.requestId,
+          actor
         );
         break;
 
