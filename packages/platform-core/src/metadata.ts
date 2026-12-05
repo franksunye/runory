@@ -72,7 +72,7 @@ async function fireAutomationTriggers(
 
 const softDeleteColumnCache = new Map<string, { deletedAt: boolean; deletedBy: boolean }>();
 
-async function checkSoftDeleteColumns(tableName: string): Promise<{ deletedAt: boolean; deletedBy: boolean }> {
+export async function checkSoftDeleteColumns(tableName: string): Promise<{ deletedAt: boolean; deletedBy: boolean }> {
   const cached = softDeleteColumnCache.get(tableName);
   if (cached) return cached;
   const rows = await queryAll<{ name: string }>(`PRAGMA table_info(${tableName})`);
@@ -1233,10 +1233,22 @@ export async function getRecord(
   return merged;
 }
 
+// Only reports published through the handoff carry an immutable approval receipt.
+// Existing manually authored reports keep their ordinary CRUD behavior.
+async function checkPublishedReport(workspaceId: string, objectKey: string, id: string) {
+  if (objectKey !== "service_report") return;
+  const receipt = await queryOne(
+    `SELECT 1 FROM ${TABLES.fieldReportDrafts} WHERE workspace_id = ? AND report_id = ?`,
+    [workspaceId, id]
+  );
+  if (receipt) throw new ConflictError("A published field report cannot be changed or removed.");
+}
+
 export async function updateRecord(workspaceId: string, objectKey: string, recordId: string, data: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
   // v0.5 Guard: reject generic CRUD updates to governed fields.
   // Governed fields can only be changed through named commands (e.g. quote.approve).
   assertNotGovernedUpdate(objectKey, data);
+  await checkPublishedReport(workspaceId, objectKey, recordId);
 
   const ts = now();
   const fields = await getFields(workspaceId, objectKey);
@@ -1283,6 +1295,7 @@ export async function deleteRecord(
   recordId: string,
   options?: { hard?: boolean; deletedBy?: string }
 ): Promise<boolean> {
+  await checkPublishedReport(workspaceId, objectKey, recordId);
   const tableName = businessTable(objectKey);
   // Check record exists and belongs to workspace
   const existing = await getRecord(workspaceId, objectKey, recordId, { includeDeleted: true });

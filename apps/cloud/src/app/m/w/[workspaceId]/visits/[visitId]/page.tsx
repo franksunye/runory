@@ -27,6 +27,8 @@ import { resolveCommandIcon } from "@/lib/command-icons";
 import { recordStatusPresentation } from "@/lib/record-lifecycle";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { apiFetch, apiPost } from "@/lib/api-fetch";
+import { useSWRConfig } from "swr";
+import { VisitFieldRecords } from "@/components/forms/VisitFieldRecords";
 import type { RecordCommandOption } from "@runory/platform-core";
 
 export const dynamic = "force-dynamic";
@@ -49,14 +51,6 @@ interface TimelineEntry {
 interface TimelineResponse {
   entries: TimelineEntry[];
   nextCursor: string | null;
-}
-
-interface VisitExecutionRequirement {
-  id: string;
-  label: string;
-  work_item_id: string | null;
-  work_item_status: string | null;
-  submission_status: string | null;
 }
 
 interface VisitContext {
@@ -274,6 +268,7 @@ function MobileVisitDetailPage() {
   const visitId = params.visitId as string;
   const router = useRouter();
   const { t } = useI18n();
+  const {mutate} = useSWRConfig();
   const { data: objectDetail } = useFields(workspaceId, "service_visit");
   const { data: recordCommands, mutate: mutateCommands } = useRecordCommands(
     workspaceId,
@@ -294,7 +289,6 @@ function MobileVisitDetailPage() {
   });
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [workItem, setWorkItem] = useState<MyWorkItem | null>(null);
-  const [requirements, setRequirements] = useState<VisitExecutionRequirement[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -304,13 +298,14 @@ function MobileVisitDetailPage() {
       try {
         if (isRefresh) {
           setRefreshing(true);
+          void mutate(`/api/workspaces/${encodeURIComponent(workspaceId)}/service-visits/${encodeURIComponent(visitId)}/execution`);
         } else {
           setLoading(true);
         }
         setError(null);
 
         // Fetch visit record + timeline in parallel.
-        const [visitJson, timelineJson, executionJson] = await Promise.all([
+        const [visitJson, timelineJson] = await Promise.all([
           apiFetch<{
             success: boolean;
             error?: { message: string };
@@ -324,13 +319,6 @@ function MobileVisitDetailPage() {
             data?: TimelineResponse;
           }>(
             `/api/workspaces/${workspaceId}/timeline?subjectType=service_visit&subjectId=${encodeURIComponent(visitId)}`,
-            { cache: "no-store" }
-          ).catch(() => null),
-          apiFetch<{
-            success: boolean;
-            data?: { requirements?: VisitExecutionRequirement[] };
-          }>(
-            `/api/workspaces/${workspaceId}/service-visits/${visitId}/execution`,
             { cache: "no-store" }
           ).catch(() => null),
         ]);
@@ -347,9 +335,6 @@ function MobileVisitDetailPage() {
           const data = timelineJson.data as TimelineResponse;
           setTimeline(data?.entries ?? []);
         }
-        if (executionJson?.success) {
-          setRequirements(executionJson.data?.requirements ?? []);
-        }
       } catch (e) {
         setError(e instanceof Error ? e.message : t("mobile.errorOccurred"));
       } finally {
@@ -357,7 +342,7 @@ function MobileVisitDetailPage() {
         setRefreshing(false);
       }
     },
-    [workspaceId, visitId, t]
+    [workspaceId, visitId, t, mutate]
   );
 
   // Separate fetch for the linked work item — non-blocking.
@@ -685,8 +670,10 @@ function MobileVisitDetailPage() {
               </dl>
             </div>
 
+            <VisitFieldRecords key={workspaceId + "/" + visitId} workspaceId={workspaceId} visitId={visitId} technicianUserId={str(visitContext.technician?.user_id)} />
+
             {/* Start work execution link */}
-            {workItem && (
+            {workItem && !(workItem.instance_id.startsWith("visit_execution:") && workItem.form_binding_id) && (
               <Link
                 href={`/m/w/${workspaceId}/work/${workItem.id}`}
                 className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm active:bg-indigo-700"
@@ -697,37 +684,6 @@ function MobileVisitDetailPage() {
                 </span>
                 <ChevronRight size={18} />
               </Link>
-            )}
-
-            {requirements.length > 0 && (
-              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex items-center gap-2">
-                  <FileText size={17} className="text-indigo-600" />
-                  <h2 className="text-sm font-bold text-slate-900">{t("mobile.visitRequiredEvidence")}</h2>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  {t("mobile.visitRequiredEvidenceHelp")}
-                </p>
-                <div className="mt-3 space-y-2">
-                  {requirements.map((requirement) => {
-                    const complete = requirement.work_item_status === "completed" || Boolean(requirement.submission_status);
-                    return requirement.work_item_id ? (
-                      <Link
-                        key={requirement.id}
-                        href={`/m/w/${workspaceId}/work/${requirement.work_item_id}/form`}
-                        className="flex min-h-[48px] items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-800 active:bg-slate-50"
-                      >
-                        <span className="min-w-0 truncate">{requirement.label}</span>
-                        {complete ? <CheckCircle2 size={18} className="shrink-0 text-green-600" /> : <ChevronRight size={18} className="shrink-0 text-slate-400" />}
-                      </Link>
-                    ) : (
-                      <div key={requirement.id} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                        {t("mobile.visitFormUnavailable", { label: requirement.label })}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
             )}
 
             {/* Visit lifecycle command buttons (v0.5.1 Spec §4.2) */}

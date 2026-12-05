@@ -6,7 +6,7 @@
 | Topic | `customization` |
 | Applies to | Existing MCP/Skill usage and Agent-first direction |
 | Owner | Product / Engineering |
-| Last reviewed | 2026-11-24 |
+| Last reviewed | 2026-12-05 |
 | Supersedes | — |
 | Superseded by | — |
 
@@ -74,7 +74,16 @@ For the bounded independent preview, the prebuilt image includes the existing st
 
 ### Available tools
 
-The MCP server registers **21 tools** (v0.4.4 stable operation surface). The tool names follow the operation-family convention — no `runory.*` prefix. Every governed change flows through the plan / preview / apply pipeline.
+The v0.5.0 MCP server registers **23 tools**, including the existing 21 v0.4.4 operations. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+
+#### Customer report handoff
+
+| Tool | Operation |
+|------|-----------|
+| `field_handoff.inspect` | Read the work order's submitted field records and report status using an authorized workspace read key. |
+| `field_handoff.prepare` | With records write scope and business permission, create or retrieve an internal draft for the chosen submission. The authenticated Owner reviews it on the work order and publishes it to existing authorized customer access. |
+
+Customer-facing service reports require a human session to create or modify through generic record operations. An Agent can read authorized records and prepare an internal field handoff draft.
 
 #### Workspace operations
 
@@ -233,7 +242,7 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 
 ## Current limitations (honest)
 
-- The MCP interface is **stable as of v0.4.4**. The 21-tool surface is the committed operation contract; breaking changes require a version bump.
+- The v0.5.0 interface preserves the v0.4.4 tool names and adds two field-service handoff operations. Check the installed server’s tools before use.
 - The MCP server authenticates with a workspace API key (`RUNORY_API_KEY`). Without a key, it only works in local dev.
 - API-key scopes limit every operation in addition to the creator's current role. Use `workspace:read` for discovery, `records:write` for business writes, and `extensions:manage` for Pack/Extension changes. `workspace.list` returns only the key's bound Workspace. Creating a Workspace and administering credentials/membership require a user session; a Workspace-scoped key cannot expand itself to account-wide access.
 - `object.field.add` and `view.modify` are accomplished through the `extension.plan → extension.preview → extension.apply` pipeline. They are not single-shot tools because every governed change must be previewable and auditable.

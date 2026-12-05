@@ -5,7 +5,7 @@ import { runMigrations } from "./migrations";
 import { installPack } from "./installer";
 import { createRecord, _clearSoftDeleteColumnCache } from "./metadata";
 import { arriveOnSite, cancelVisit, completeVisit, createVisit, startTravel, triageWorkOrder, type CommandActor } from "./fsm-commands";
-import { submitForm } from "./forms";
+import { publishFormDefinition, saveFormDraft, submitForm, validateAnswers } from "./forms";
 import { getUserPermissionGroups } from "./permission-groups";
 import { completeWorkItem, completeWorkItemHandler } from "./workflow";
 import { executeCommand, type CommandEnvelope } from "./command-runtime";
@@ -178,6 +178,38 @@ describe("assigned visit deliverable completion authorization", () => {
     // Completion remains replayable after the enclosing Visit completes.
     expect(await completeWorkItem(workspaceId, item.id, technician, 1, undefined, commandId)).toEqual(completion);
     await expectCompletionFacts(item, 1);
+  });
+
+  it("keeps a visit draft on its dispatched template after the active form changes", async () => {
+    const item = await createDeliverable();
+    const newer = await publishFormDefinition(workspaceId, {
+      formKey: "service-deliverable-checklist", name: "Updated field form",
+      schema: {blocks: [{id: "new", block_type: "field", field_key: "new", field_type: "text", required: true}]},
+    }, dispatcher.id);
+    try {
+      const context = {formDefinitionId: item.form_definition_id, subjectType: "service_visit",
+        subjectId: item.subject_id, workItemId: item.id, bindingId: item.binding_id, submittedBy: technician.id};
+      const draft = await saveFormDraft(workspaceId, {...context, answers: {work_performed: "Started"}});
+      expect(await queryOne(`SELECT form_version_id FROM ${TABLES.formSubmissions} WHERE id = ?`, [draft.submissionId]))
+        .toMatchObject({form_version_id: item.form_version_id});
+      await expect(submitForm(workspaceId, {...context, formVersionId: newer.versionId, answers: {new: "yes"}})).rejects.toThrow(/dispatched/);
+      const final = await submitForm(workspaceId, {...context, draftSubmissionId: draft.submissionId, answers: {
+        work_performed: "Field work", system_status_after_service: "monitoring",
+        "cl-pre-service": {"cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass"},
+        "evi-photos": {attachments: ["before", "after"]}, "sig-customer": {acknowledged: true, signedBy: "Customer"},
+      }});
+      expect(final.submissionId).toBe(draft.submissionId);
+    } finally {
+      await execute(`UPDATE ${TABLES.formDefinitions} SET active_version_id = ? WHERE id = ?`,
+        [item.form_version_id, item.form_definition_id]);
+    }
+  });
+
+  it("counts distinct uploaded attachment IDs in required field evidence", () => {
+    const schema = {blocks: [{id: "photos", block_type: "evidence" as const, required: true, required_count: 2}]};
+    expect(() => validateAnswers(schema, {photos: {attachments: ["before", "before"]}})).toThrow(/distinct/);
+    expect(() => validateAnswers(schema, {photos: {attachments: ["before", 42]}})).toThrow(/distinct/);
+    expect(() => validateAnswers(schema, {photos: {attachments: ["before", "after"]}})).not.toThrow();
   });
 
   it.each(["another_user", "unassigned", "generic_workflow", "missing_requirement"])(

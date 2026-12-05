@@ -96,6 +96,9 @@ export type AuditAction =
   | "attachment.upload"
   | "attachment.download"
   // Form Submission Lifecycle (v0.5.1)
+  | "field_report.prepare"
+  | "field_report.save"
+  | "field_report.publish"
   | "form_submission.submit"
   | "form_submission.return"
   | "form_submission.accept"

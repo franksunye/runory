@@ -7,7 +7,7 @@
 // renders the MobileFormRenderer, and on submit creates an immutable form
 // submission then completes the work item.
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
   Clock,
 } from "lucide-react";
 import type { FormBlock } from "@runory/contracts";
+import { fieldRecordLabel } from "@/components/forms/field-record-label";
 import { MobileFormRenderer } from "@/components/forms/MobileFormRenderer";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
@@ -65,6 +66,7 @@ interface FormSchemaData {
 
 interface EvidenceEntryLike {
   id: string;
+  status: string;
   file?: File;
   previewUrl: string;
 }
@@ -80,7 +82,7 @@ interface SignatureAnswerLike {
   timestamp: string;
 }
 
-type PageState = "loading" | "ready" | "submitting" | "success" | "error";
+type PageState = "loading" | "ready" | "submitting" | "delivery-pending" | "success" | "error";
 
 // ── Answer transformation ──
 //
@@ -125,7 +127,7 @@ function transformAnswers(
         const entries = raw[block.id] as EvidenceEntryLike[] | undefined;
         if (entries && entries.length > 0) {
           out[block.id] = {
-            attachments: entries.map((e) => e.id),
+            attachments: [...new Set(entries.filter((entry) => entry.status === "uploaded").map((entry) => entry.id))],
           };
         }
         break;
@@ -282,7 +284,10 @@ function MobileFormPage() {
     answers: Record<string, unknown>;
     updatedAt: string;
   } | null>(null);
-  const [draftSubmissionId, setDraftSubmissionId] = useState<string | null>(null);
+  const draftId = useRef<string | null>(null);
+  const savingDraft = useRef<Promise<boolean> | null>(null);
+  const submitting = useRef(false);
+  const [finishing, setFinishing] = useState(false);
   const [initialAnswers, setInitialAnswers] = useState<
     Record<string, unknown> | undefined
   >(undefined);
@@ -325,10 +330,11 @@ function MobileFormPage() {
       setFormVersionId(null);
       let resolvedFormKey: string | null = null;
       let resolvedFormVersionId: string | null = null;
+      let visitDraftId: string | null = null;
       if (item.instance_id.startsWith("visit_execution:") && item.subject_type === "service_visit" && item.subject_id) {
         const executionJson = await apiFetch<{
           success: boolean;
-          data?: { requirements?: Array<{ id: string; form_version_id: string; form_key: string }> };
+          data?: { requirements?: Array<{ id: string; form_version_id: string; form_key: string; submission_id?: string; submission_status?: string }> };
         }>(
           `/api/workspaces/${workspaceId}/service-visits/${item.subject_id}/execution`,
           { cache: "no-store" }
@@ -337,6 +343,11 @@ function MobileFormPage() {
         if (!requirement?.form_version_id) {
           throw new Error("The dispatched form snapshot is unavailable. Refresh the visit or contact dispatch.");
         }
+        if (requirement.submission_id && ["submitted", "accepted"].includes(requirement.submission_status ?? "")) {
+          setState(item.status === "completed" ? "success" : "delivery-pending");
+          return;
+        }
+        if (requirement.submission_status === "draft") visitDraftId = requirement.submission_id ?? null;
         setFormVersionId(requirement.form_version_id);
         resolvedFormVersionId = requirement.form_version_id;
         resolvedFormKey = requirement.form_key;
@@ -399,26 +410,25 @@ function MobileFormPage() {
       //    rendering the form. This is best-effort: a failure here never blocks
       //    the form from rendering.
       setDraftPrompt(null);
-      setDraftSubmissionId(null);
+      draftId.current = null;
       setInitialAnswers(undefined);
       try {
-        const draftJson = await apiFetch<{
-          success: boolean;
-          data: Array<Record<string, unknown>>;
-        }>(
-          `/api/workspaces/${workspaceId}/forms/submissions?workItemId=${encodeURIComponent(
-            workItemId
-          )}&status=draft`,
-          { cache: "no-store" }
-        );
-        if (
-          draftJson.success &&
-          Array.isArray(draftJson.data) &&
-          draftJson.data.length > 0
-        ) {
-          const draft = draftJson.data[0] as Record<string, unknown>;
-          const draftId = draft.id as string;
-          setDraftSubmissionId(draftId);
+        let draft: Record<string, unknown> | undefined;
+        if (resolvedFormVersionId && visitDraftId) {
+          const response = await apiFetch<{data: Record<string, unknown>}>(
+            `/api/workspaces/${workspaceId}/forms/submissions/${encodeURIComponent(visitDraftId)}`, {cache: "no-store"},
+          );
+          if (response.data.status === "draft") draft = response.data;
+        } else if (!resolvedFormVersionId) {
+          const response = await apiFetch<{data: Array<Record<string, unknown>>}>(
+            `/api/workspaces/${workspaceId}/forms/submissions?workItemId=${encodeURIComponent(workItemId)}&status=draft`,
+            {cache: "no-store"},
+          );
+          draft = response.data[0];
+        }
+        if (draft) {
+          const recoveredId = draft.id as string;
+          draftId.current = recoveredId;
           const raw = draft.answers_json as string | undefined;
           let parsed: Record<string, unknown> = {};
           if (raw) {
@@ -430,7 +440,7 @@ function MobileFormPage() {
           }
           if (Object.keys(parsed).length > 0) {
             setDraftPrompt({
-              id: draftId,
+              id: recoveredId,
               answers: parsed,
               updatedAt:
                 (draft.updated_at as string) ??
@@ -458,101 +468,81 @@ function MobileFormPage() {
 
   // ── Submit handler ──
 
-  const handleSubmit = useCallback(
-    async (rawAnswers: Record<string, unknown>) => {
-      if (!workItem || !formDefId || !schema) return;
-
-      try {
-        setState("submitting");
-
-        // Transform answers to backend-expected format
-        const transformed = transformAnswers(schema.blocks, rawAnswers);
-
-        // 1. Submit the form (creates an immutable, revisioned submission)
-        const subJson = await apiPost<{ success: boolean; error?: { message: string } }>(
-          `/api/workspaces/${workspaceId}/forms/submissions`,
-          {
-            formDefinitionId: formDefId,
-            subjectType: workItem.subject_type ?? undefined,
-            subjectId: workItem.subject_id ?? undefined,
-            workItemId: workItem.id,
-            bindingId: workItem.form_binding_id ?? undefined,
-            formVersionId: formVersionId ?? undefined,
-            answers: transformed,
-            draftSubmissionId: draftSubmissionId ?? undefined,
-          }
-        );
-        if (!subJson.success) {
-          throw new Error(
-            subJson.error?.message ?? "Form submission failed"
-          );
-        }
-
-        // 2. Initial delivery completes the work item. A correction revision
-        // edits the immutable submission chain without reopening or replaying
-        // an already-completed execution task.
-        if (workItem.status !== "completed") {
-          const completeJson = await apiPost<{ success: boolean; error?: { message: string } }>(
-            `/api/workspaces/${workspaceId}/work-items/${workItem.id}/complete`,
-            {
-              expectedVersion: workItem.version,
-            }
-          );
-          if (!completeJson.success) {
-            // The form was submitted but the work item couldn't be completed.
-            // Per v0.5.1 Spec §5.4: "The UI MUST never claim a governed action
-            // succeeded until the server command succeeds."
-            throw new Error(
-              completeJson.error?.message ??
-                "Work item completion failed. The form was saved but the work item could not be completed. Contact your administrator."
-            );
-          }
-        }
-
-        notifyWorkspaceDataChanged();
-        setState("success");
-      } catch (e) {
-        showToast(
-          "error",
-          e instanceof Error ? e.message : "Submission failed"
-        );
-        setState("ready");
+  const finishTask = useCallback(async (item: WorkItemDetail) => {
+    setFinishing(true);
+    setErrorMessage(null);
+    try {
+      if (item.status !== "completed") {
+        await apiPost(`/api/workspaces/${workspaceId}/work-items/${item.id}/complete`, {
+          expectedVersion: item.version,
+        });
       }
-    },
-    [workItem, formDefId, formVersionId, schema, workspaceId, showToast, draftSubmissionId]
-  );
+      notifyWorkspaceDataChanged();
+      setState("success");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : t("mobile.errorOccurred"));
+      setState("delivery-pending");
+    } finally {
+      setFinishing(false);
+    }
+  }, [workspaceId, t]);
 
-  // ── Draft auto-save (v0.5.1 Spec §5.4) ──
-  //
-  // Called by MobileFormRenderer (debounced) to persist the current answers as
-  // a draft via the `form_submission.save_draft` command. Answers are
-  // transformed to the backend format (same as submit) so a recovered draft
-  // round-trips cleanly. Never throws — failures surface only in the
-  // renderer's status indicator.
+  const handleSubmit = useCallback(async (rawAnswers: Record<string, unknown>) => {
+    if (!workItem || !formDefId || !schema || submitting.current) return;
+    submitting.current = true;
+    setState("submitting");
+    try {
+      // An in-flight autosave may have just created the draft we must promote.
+      await savingDraft.current;
+      await apiPost(`/api/workspaces/${workspaceId}/forms/submissions`, {
+        formDefinitionId: formDefId,
+        subjectType: workItem.subject_type ?? undefined,
+        subjectId: workItem.subject_id ?? undefined,
+        workItemId: workItem.id,
+        bindingId: workItem.form_binding_id ?? undefined,
+        formVersionId: formVersionId ?? undefined,
+        answers: transformAnswers(schema.blocks, rawAnswers),
+        draftSubmissionId: draftId.current ?? undefined,
+      }, formVersionId ? {
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "Idempotency-Key": `visit-form:${workItem.id}:${draftId.current ?? "initial"}`,
+        },
+      } : undefined);
+      await finishTask(workItem);
+    } catch (error) {
+      showToast("error", error instanceof Error ? error.message : t("mobile.errorOccurred"));
+      setState("ready");
+    } finally {
+      submitting.current = false;
+    }
+  }, [workItem, formDefId, formVersionId, schema, workspaceId, showToast, finishTask, t]);
 
-  const handleSaveDraft = useCallback(
-    async (rawAnswers: Record<string, unknown>): Promise<boolean> => {
-      if (!workItem || !formDefId || !schema) return false;
-      try {
-        const transformed = transformAnswers(schema.blocks, rawAnswers);
-        const json = await apiPost<{ success: boolean }>(
-          `/api/workspaces/${workspaceId}/commands/form_submission.save_draft`,
-          {
-            formDefinitionId: formDefId,
-            subjectType: workItem.subject_type ?? undefined,
-            subjectId: workItem.subject_id ?? undefined,
-            workItemId: workItem.id,
-            bindingId: workItem.form_binding_id ?? undefined,
-            answers: transformed,
-          }
-        );
-        return Boolean(json.success);
-      } catch {
-        return false;
-      }
-    },
-    [workItem, formDefId, schema, workspaceId]
-  );
+  const handleSaveDraft = useCallback(async (rawAnswers: Record<string, unknown>): Promise<boolean> => {
+    if (!workItem || !formDefId || !schema || submitting.current) return false;
+    if (savingDraft.current) await savingDraft.current;
+    if (submitting.current) return false;
+    const operation = apiPost<{data: {submissionId: string}}>(
+      `/api/workspaces/${workspaceId}/commands/form_submission.save_draft`, {
+        formDefinitionId: formDefId,
+        subjectType: workItem.subject_type ?? undefined,
+        subjectId: workItem.subject_id ?? undefined,
+        workItemId: workItem.id,
+        bindingId: workItem.form_binding_id ?? undefined,
+        answers: transformAnswers(schema.blocks, rawAnswers),
+      },
+    ).then((response) => {
+      draftId.current = response.data.submissionId;
+      return true;
+    }).catch(() => false);
+    savingDraft.current = operation;
+    try {
+      return await operation;
+    } finally {
+      if (savingDraft.current === operation) savingDraft.current = null;
+    }
+  }, [workItem, formDefId, schema, workspaceId]);
 
   // ── Draft recovery handlers ──
 
@@ -605,9 +595,9 @@ function MobileFormPage() {
             <ArrowLeft size={20} />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="app-eyebrow">{t("forms.eyebrow")}</p>
+            <p className="app-eyebrow">{workItem?.subject_type === "service_visit" ? (locale === "zh" ? "现场记录" : "Field record") : t("forms.eyebrow")}</p>
             <h1 className="mt-0.5 truncate text-base font-bold text-slate-900">
-              {formName || "Form"}
+              {fieldRecordLabel(formName, locale) || (locale === "zh" ? "表单" : "Form")}
             </h1>
           </div>
         </div>
@@ -645,6 +635,22 @@ function MobileFormPage() {
               </button>
             </div>
           </div>
+        )}
+
+        {state === "delivery-pending" && workItem && (
+          <section className="mx-auto max-w-sm space-y-4 px-5 py-12" aria-live="polite">
+            <h2 className="text-lg font-semibold">{locale === "zh" ? "现场记录已保存" : "Field record saved"}</h2>
+            <p className="text-sm text-slate-600">{locale === "zh" ? "请完成交付任务，已填写的内容会保留。" : "Finish the delivery task. Your submitted record is saved."}</p>
+            {errorMessage && <p role="alert" className="text-sm text-red-700">{errorMessage}</p>}
+            <button disabled={finishing} className="min-h-11 rounded-lg bg-indigo-700 px-4 text-sm font-semibold text-white disabled:opacity-50" onClick={async () => {
+              try {
+                const {data: item} = await apiFetch<{data: WorkItemDetail}>(`/api/workspaces/${workspaceId}/my-work/${workItemId}`, {cache: "no-store"});
+                await finishTask(item);
+              } catch (error) {
+                setErrorMessage(error instanceof Error ? error.message : t("mobile.errorOccurred"));
+              }
+            }}>{locale === "zh" ? "完成交付任务" : "Finish delivery task"}</button>
+          </section>
         )}
 
         {state === "success" && (
@@ -719,12 +725,12 @@ function MobileFormPage() {
           </div>
         )}
 
-        {state === "ready" && schema && !draftPrompt && (
+        {(state === "ready" || state === "submitting") && schema && !draftPrompt && (
           <MobileFormRenderer
             schema={schema}
             initialAnswers={initialAnswers}
             onSubmit={(answers) => void handleSubmit(answers)}
-            submitting={false}
+            submitting={state === "submitting"}
             workspaceId={workspaceId}
             draftContext={
               workItem && formDefId
@@ -742,24 +748,14 @@ function MobileFormPage() {
         )}
 
         {state === "submitting" && schema && (
-          <div className="relative">
-            <div className="pointer-events-none opacity-60">
-              <MobileFormRenderer
-                schema={schema}
-                onSubmit={() => {}}
-                submitting={true}
-                workspaceId={workspaceId}
-              />
-            </div>
             <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/20">
               <div className="flex flex-col items-center gap-3 rounded-2xl bg-white px-8 py-6 shadow-xl">
                 <Loader2 size={28} className="animate-spin text-indigo-600" />
                 <p className="text-sm font-semibold text-slate-700">
-                  Submitting form…
+                  {locale === "zh" ? "正在提交表单…" : "Submitting form…"}
                 </p>
               </div>
             </div>
-          </div>
         )}
       </div>
     </div>

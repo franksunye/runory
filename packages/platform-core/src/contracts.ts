@@ -128,6 +128,7 @@ export const TABLES = {
   formDefinitionVersions: `${PREFIXES.runoryRuntime}form_definition_versions`,
   formBindings: `${PREFIXES.runoryRuntime}form_bindings`,
   formSubmissions: `${PREFIXES.runoryRuntime}form_submissions`,
+  fieldReportDrafts: `${PREFIXES.runoryRuntime}field_report_drafts`,
   attachments: `${PREFIXES.runoryRuntime}attachments`,
 
   // v0.5 Assignment & Schedule.

@@ -3,9 +3,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer, TOOL_COUNT } from "./server";
 
-// ── Expected v0.4.4 stable operation surface ──
+// ── Expected v0.5.0 operation surface ──
 //
-// The 21 tools that constitute the stable MCP operation surface. Any change
+// The 23 tools that constitute the stable MCP operation surface. Any change
 // to this list is a breaking change and requires a version bump.
 const EXPECTED_TOOLS = [
   // Workspace
@@ -30,6 +30,8 @@ const EXPECTED_TOOLS = [
   // Operation history / Audit
   "agent_operation.history",
   "audit.search",
+  "field_handoff.inspect",
+  "field_handoff.prepare",
   // Record CRUD
   "record.create",
   "record.list",
@@ -53,7 +55,7 @@ async function connectClient(): Promise<Client> {
   return client;
 }
 
-describe("Runory MCP Server — v0.4.4 stable operation surface", () => {
+describe("Runory MCP Server — v0.5.0 operation surface", () => {
   it("registers exactly TOOL_COUNT tools", async () => {
     const client = await connectClient();
     const { tools } = await client.listTools();

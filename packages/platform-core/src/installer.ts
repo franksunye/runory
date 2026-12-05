@@ -600,16 +600,20 @@ async function seedPackDemoData(workspaceId: string, packId: string): Promise<nu
       // story or before current-date-safe report dates. Patch demo-only
       // presentation fields in place so the same workspace can still pass the
       // commercial walkthrough without deleting and recreating records.
-      await execute(
+      const refreshed = await queryOne(
         `UPDATE ${businessTable("service_report")}
          SET photos = COALESCE(NULLIF(photos, ''), ?),
              completed_at = COALESCE(?, completed_at),
              updated_at = ?
-         WHERE workspace_id = ? AND id = ?`,
-        [data.photos ?? null, data.completed_at ?? null, now(), workspaceId, row.id]
+         WHERE workspace_id = ? AND id = ?
+           AND NOT EXISTS (SELECT 1 FROM ${TABLES.fieldReportDrafts} WHERE workspace_id = ? AND report_id = ?)
+         RETURNING id`,
+        [data.photos ?? null, data.completed_at ?? null, now(), workspaceId, row.id, workspaceId, row.id]
       );
-      row.photos = row.photos || data.photos;
-      row.completed_at = data.completed_at || row.completed_at;
+      if (refreshed) {
+        row.photos = row.photos || data.photos;
+        row.completed_at = data.completed_at || row.completed_at;
+      }
     }
     if (record.alias) aliases.set(record.alias, { ...row, objectKey: record.object });
   }
