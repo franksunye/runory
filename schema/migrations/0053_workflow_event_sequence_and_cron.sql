@@ -1,5 +1,6 @@
 -- 0053_workflow_event_sequence_and_cron.sql
 -- Workflow event sequence allocator + dedupe_key + cron lease table
+-- Transaction: required
 --
 -- Per architectural decision:
 --   1. Replace SELECT MAX(sequence)+1 with a per-instance counter column.

@@ -38,6 +38,7 @@
       "sharp"
     ],
     "overrides": {
+      "cross-spawn": "7.1.1",
       "next>sharp": "^0.35.5",
       "next>postcss": "^8.5.23",
       "@vercel/cli-config>zod": "^4.6.7"

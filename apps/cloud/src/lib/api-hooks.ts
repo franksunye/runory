@@ -239,10 +239,11 @@ export function useNavigation(workspaceId: string) {
 export function useRecord(
   workspaceId: string,
   objectKey: string,
-  recordId: string
+  recordId: string,
+  enabled = true
 ) {
   const { data, error, isLoading, mutate } = useSWR<WorkspaceRecord>(
-    workspaceKey(workspaceId, `objects/${objectKey}/records/${recordId}`)
+    enabled ? workspaceKey(workspaceId, `objects/${objectKey}/records/${recordId}`) : null
   );
   return { data, error, isLoading, mutate };
 }

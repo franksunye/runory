@@ -71,7 +71,8 @@ export async function POST(
         submissionId,
         userId,
         idempotencyKey,
-        ctx.requestId
+        ctx.requestId,
+        { id: userId, type: ctx.principal?.authMethod === "api_key" ? "api_key" : "user" }
       );
       return successResponse(result, 200, ctx.requestId);
     }

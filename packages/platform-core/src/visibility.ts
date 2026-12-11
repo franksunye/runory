@@ -92,6 +92,9 @@ const SHARED_OBJECTS = new Set([
  * If the user has ANY permission in the set (or `*`), they can read the object.
  */
 const OBJECT_READ_PERMISSIONS: Record<string, string[]> = {
+  voice_call: ["voice_intake.read", "voice_intake.review"],
+  voice_intake_session: ["voice_intake.read", "voice_intake.review"],
+  voice_follow_up: ["voice_intake.read", "voice_intake.review"],
   work_order: ["work_order.read", "work_order.triage", "work_order.start", "work_order.complete", "work_order.reopen"],
   service_visit: ["visit.execute", "service_visit.read"],
   service_report: ["service_report.read", "work_order.read", "work_order.complete"],

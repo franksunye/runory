@@ -26,7 +26,7 @@ vi.mock("../permission-groups", () => ({
   getUserPermissionGroups: vi.fn().mockResolvedValue([]),
 }));
 
-import { queryOne } from "../db";
+import { queryOne, type BatchStatement } from "../db";
 import {
   claimWorkItemHandler,
   cancelWorkItemHandler,
@@ -119,6 +119,24 @@ const mockDefVersionRow: WorkflowDefinitionVersionRow = {
 
 const mockedQueryOne = vi.mocked(queryOne);
 
+/** Legacy writers may have appended events after the counter was backfilled. */
+function expectAtomicEventAppend(statements: BatchStatement[], offset: number) {
+  const [reconcile, insert, increment] = statements.slice(offset, offset + 3);
+  // Reconcile before consuming the sequence, without moving the counter back.
+  expect(reconcile.sql).toMatch(/UPDATE.*workflow_instances.*SET next_event_sequence = MAX\(next_event_sequence,/is);
+  expect(reconcile.sql).toMatch(/SELECT COALESCE\(MAX\(sequence\), 0\) \+ 1 FROM .*workflow_events.*WHERE instance_id = \?/is);
+  expect(reconcile.sql).toMatch(/WHERE id = \? AND workspace_id = \?/i);
+  expect(reconcile.args).toEqual(["wfi-1", "wfi-1", "ws-1"]);
+  expect(reconcile.expectedRowsAffected).toBe(1);
+  // The event consumes that reconciled counter; only then does it advance.
+  expect(insert.sql).toMatch(/INSERT INTO .*workflow_events/is);
+  expect(insert.sql).toMatch(/SELECT next_event_sequence FROM .*workflow_instances WHERE id = \?/is);
+  expect(insert.args?.slice(1, 4)).toEqual(["ws-1", "wfi-1", "wfi-1"]);
+  expect(increment.sql).toMatch(/UPDATE.*workflow_instances.*SET next_event_sequence = next_event_sequence \+ 1/is);
+  expect(increment.args).toEqual(["wfi-1"]);
+  expect(increment.expectedRowsAffected).toBe(1);
+}
+
 beforeEach(() => {
   mockedQueryOne.mockReset();
 });
@@ -148,11 +166,10 @@ describe("claimWorkItemHandler", () => {
     // newVersion is expectedVersion + 1
     expect(result.newVersion).toBe(2);
 
-    // statements: UPDATE work item + INSERT workflow event + UPDATE next_event_sequence
-    expect(result.statements).toHaveLength(3);
+    // UPDATE work item, then reconcile counter + INSERT event + advance counter.
+    expect(result.statements).toHaveLength(4);
     expect(result.statements[0].sql).toMatch(/UPDATE/i);
-    expect(result.statements[1].sql).toMatch(/INSERT/i);
-    expect(result.statements[2].sql).toMatch(/UPDATE.*next_event_sequence/is);
+    expectAtomicEventAppend(result.statements, 1);
 
     // aggregate reflects the claimed state
     expect(result.aggregate).toMatchObject({
@@ -189,11 +206,10 @@ describe("cancelWorkItemHandler", () => {
     expect(result.newVersion).toBe(2);
 
     // statements: UPDATE work item + UPDATE instance + UPDATE remaining items
-    //           + UPDATE timers + INSERT event + UPDATE next_event_sequence
-    expect(result.statements).toHaveLength(6);
+    //           + UPDATE timers + reconcile counter + INSERT event + advance counter
+    expect(result.statements).toHaveLength(7);
     expect(result.statements[0].sql).toMatch(/UPDATE.*work_items/is);
-    expect(result.statements[4].sql).toMatch(/INSERT/i);
-    expect(result.statements[5].sql).toMatch(/UPDATE.*next_event_sequence/is);
+    expectAtomicEventAppend(result.statements, 4);
 
     // aggregate reflects the cancelled state
     expect(result.aggregate).toMatchObject({
@@ -275,9 +291,10 @@ describe("returnWorkItemHandler", () => {
     expect(updateStatements.length).toBe(1);
 
     // Total statements: UPDATE existing work item + UPDATE cancel SLA timer
-    //                 + INSERT event + UPDATE next_event_sequence
+    //                 + reconcile counter + INSERT event + advance counter
     //                 + INSERT new work item
-    expect(result.statements).toHaveLength(5);
+    expect(result.statements).toHaveLength(6);
+    expectAtomicEventAppend(result.statements, 2);
 
     // Verify the SLA timer cancellation statement is present
     const timerStatements = result.statements.filter(

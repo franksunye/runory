@@ -28,6 +28,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { fieldRecordLabel } from "./field-record-label";
 import { useI18n } from "@/i18n/locale-provider";
 import type { AttachmentUploadPolicy } from "@/lib/attachment-upload-policy";
 
@@ -81,6 +82,10 @@ interface EvidenceEntry {
 // the `form_submission.save_draft` command. Saving is fully non-blocking: it
 // never awaits or prevents form submission. Failures surface only in the
 // subtle status indicator in the form header — never as a modal or toast.
+
+function uploadedEvidenceCount(files: EvidenceEntry[]): number {
+  return new Set(files.filter((file) => file.status === "uploaded").map((file) => file.id)).size;
+}
 
 type DraftSaveStatus = "idle" | "saving" | "saved" | "error";
 
@@ -186,7 +191,9 @@ export function MobileFormRenderer({
     initialAnswers ?? {}
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale === "zh";
+  const localized = (value: string | undefined) => fieldRecordLabel(value ?? "", locale);
   const [uploadPolicy, setUploadPolicy] = useState<AttachmentUploadPolicy | null>(null);
   const [uploadPolicyError, setUploadPolicyError] = useState(false);
   const [policyRetry, setPolicyRetry] = useState(0);
@@ -242,11 +249,12 @@ export function MobileFormRenderer({
     if (!dirtyRef.current) return;
     setDraftStatus("saving");
     try {
-      const ok = await onSaveDraftRef.current(answersRef.current);
-      if (ok) {
+      const snapshot = answersRef.current;
+      const ok = await onSaveDraftRef.current(snapshot);
+      if (ok && answersRef.current === snapshot) {
         dirtyRef.current = false;
         setDraftStatus("saved");
-      } else {
+      } else if (!ok) {
         setDraftStatus("error");
       }
     } catch {
@@ -344,21 +352,15 @@ export function MobileFormRenderer({
         }
 
         case "evidence": {
-          const required = block.required_count ?? 0;
+          const required = block.required_count ?? (block.required ? 1 : 0);
           const files = (answers[block.id] as EvidenceEntry[]) ?? [];
-          if (required > 0 && files.length < required) {
-            nextErrors[block.id] = `At least ${required} attachment(s) required`;
-            break;
-          }
-          // Block submit while any attachment is still uploading or has failed.
-          // Evidence ids must be real attachment ids before they are stored
-          // against the submission revision (Spec §5.5).
-          const pending = files.filter((f) => f.status !== "uploaded");
-          if (pending.length > 0) {
-            const hasFailed = pending.some((f) => f.status === "error");
-            nextErrors[block.id] = hasFailed
-              ? "Some attachments failed to upload — retry or remove them"
-              : "Wait for uploads to finish";
+          const pending = files.filter((file) => file.status !== "uploaded");
+          if (pending.length) {
+            nextErrors[block.id] = pending.some((file) => file.status === "error")
+              ? (zh ? "部分附件上传失败，请重试或移除。" : "Retry or remove the attachments that failed to upload.")
+              : (zh ? "请等待附件上传完成。" : "Wait for uploads to finish.");
+          } else if (uploadedEvidenceCount(files) < required) {
+            nextErrors[block.id] = zh ? `请添加至少 ${required} 个不同的文件。` : `Add at least ${required} distinct files.`;
           }
           break;
         }
@@ -379,7 +381,7 @@ export function MobileFormRenderer({
     }
 
     return nextErrors;
-  }, [schema.blocks, answers]);
+  }, [schema.blocks, answers, zh]);
 
   // ── Submit handler ──
   const handleSubmit = useCallback(() => {
@@ -700,7 +702,7 @@ export function MobileFormRenderer({
   const renderHeader = (block: FormBlock) => (
     <div className="px-1 py-2" data-error-key={block.id}>
       <h2 className="text-lg font-bold tracking-tight text-slate-950">
-        {block.label}
+        {localized(block.label)}
       </h2>
     </div>
   );
@@ -710,6 +712,7 @@ export function MobileFormRenderer({
     const value = getFieldAnswer(block);
     const error = errors[key];
     const inputId = `field-${block.id}`;
+    const isVisitNote = draftContext?.subjectType === "service_visit" && ["work_performed", "test_result"].includes(key);
 
     return (
       <div data-error-key={key}>
@@ -717,18 +720,34 @@ export function MobileFormRenderer({
           htmlFor={inputId}
           className="mb-1.5 flex items-center gap-1 text-sm font-semibold text-slate-700"
         >
-          {block.label}
+          {localized(block.label)}
           {block.required && <span className="text-red-500">*</span>}
         </label>
 
-        {block.field_type === "text" && (
+        {block.field_type === "text" && isVisitNote && (
+          <>
+            <textarea
+              id={inputId}
+              rows={4}
+              value={(value as string) ?? ""}
+              onChange={(e) => setAnswer(key, e.target.value)}
+              aria-describedby={key === "work_performed" ? `${inputId}-help` : undefined}
+              className="app-input w-full resize-y leading-6"
+            />
+            {key === "work_performed" && <p id={`${inputId}-help`} className="mt-1.5 text-xs leading-5 text-slate-500">
+              {zh ? "记录现场处理。如已试机，请写下观察到的结果。" : "Describe the work performed. If you tested the equipment, record what you observed."}
+            </p>}
+          </>
+        )}
+
+        {block.field_type === "text" && !isVisitNote && (
           <input
             id={inputId}
             type="text"
             value={(value as string) ?? ""}
             onChange={(e) => setAnswer(key, e.target.value)}
             className="app-input min-h-[48px]"
-            placeholder={block.label}
+            placeholder={localized(block.label)}
           />
         )}
 
@@ -744,7 +763,7 @@ export function MobileFormRenderer({
               )
             }
             className="app-input min-h-[48px]"
-            placeholder={block.label}
+            placeholder={localized(block.label)}
             inputMode="numeric"
           />
         )}
@@ -766,10 +785,10 @@ export function MobileFormRenderer({
             onChange={(e) => setAnswer(key, e.target.value)}
             className="app-input min-h-[48px]"
           >
-            <option value="">Select…</option>
+            <option value="">{zh ? "请选择…" : "Select…"}</option>
             {(block.options ?? []).map((opt) => (
               <option key={opt} value={opt}>
-                {opt}
+                {key === "system_status_after_service" ? localized(opt) : opt}
               </option>
             ))}
           </select>
@@ -820,7 +839,7 @@ export function MobileFormRenderer({
     return (
       <div data-error-key={block.id}>
         <div className="mb-3 flex items-center gap-1 text-sm font-semibold text-slate-700">
-          {block.label}
+          {localized(block.label)}
         </div>
 
         <div className="space-y-3">
@@ -840,7 +859,7 @@ export function MobileFormRenderer({
               >
                 <div className="flex items-start gap-2">
                   <p className="flex-1 text-sm font-medium text-slate-800">
-                    {item.label}
+                    {localized(item.label)}
                     {item.required && (
                       <span className="ml-1 text-red-500">*</span>
                     )}
@@ -853,9 +872,9 @@ export function MobileFormRenderer({
                     const isActive = itemAns.result === res;
                     const styles = PFN_STYLES[res];
                     const labels: Record<string, string> = {
-                      pass: "Pass",
-                      fail: "Fail",
-                      na: "N/A",
+                      pass: zh ? "通过" : "Pass",
+                      fail: zh ? "未通过" : "Fail",
+                      na: zh ? "不适用" : "N/A",
                     };
                     return (
                       <button
@@ -882,7 +901,7 @@ export function MobileFormRenderer({
                   onChange={(e) =>
                     setChecklistItem(block, item.id, { notes: e.target.value })
                   }
-                  placeholder="Notes (optional)…"
+                  placeholder={zh ? "备注（选填）" : "Notes (optional)…"}
                   className="mt-2 min-h-[44px] w-full resize-none rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none placeholder:text-slate-400 focus:border-indigo-500"
                   rows={2}
                 />
@@ -904,8 +923,9 @@ export function MobileFormRenderer({
   const renderEvidence = (block: FormBlock) => {
     const files = getEvidenceFiles(block);
     const error = errors[block.id];
-    const required = block.required_count ?? 0;
-    const uploadedCount = files.filter((f) => f.status === "uploaded").length;
+    const required = block.required_count ?? (block.required ? 1 : 0);
+    const uploadedCount = uploadedEvidenceCount(files);
+    const hasDuplicates = files.filter((file) => file.status === "uploaded").length > uploadedCount;
     const isUploading = files.some((f) => f.status === "uploading");
 
     // Gallery input accepts the full server whitelist unless the form author
@@ -920,7 +940,7 @@ export function MobileFormRenderer({
       <div data-error-key={block.id}>
         <div className="mb-1.5 flex items-center justify-between">
           <label className="flex items-center gap-1 text-sm font-semibold text-slate-700">
-            {block.label}
+            {localized(block.label)}
             {required > 0 && (
               <span className="ml-1 text-xs font-normal text-slate-400">
                 ({uploadedCount}/{required})
@@ -929,6 +949,9 @@ export function MobileFormRenderer({
           </label>
         </div>
 
+        {hasDuplicates && <p role="status" className="mb-2 text-xs text-amber-800">
+          {zh ? "相同文件只计一次。请选用不同的现场照片或附件。" : "Duplicate files count once. Choose different field photos or files."}
+        </p>}
         {/* Upload buttons */}
         <div className="flex gap-2">
           <button
@@ -938,7 +961,7 @@ export function MobileFormRenderer({
             className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border border-indigo-300 bg-indigo-50 text-sm font-semibold text-indigo-700 active:bg-indigo-100 disabled:opacity-50"
           >
             <Camera size={16} />
-            Take Photo
+            {zh ? "拍摄照片" : "Take Photo"}
           </button>
           <button
             type="button"
@@ -947,13 +970,13 @@ export function MobileFormRenderer({
             className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 active:bg-slate-50 disabled:opacity-50"
           >
             <Upload size={16} />
-            Attach File
+            {zh ? "添加附件" : "Attach File"}
           </button>
         </div>
 
         <p className="mt-2 text-xs text-slate-500" aria-live="polite">
           {uploadPolicy
-            ? `Maximum ${uploadPolicy.maxFileSizeBytes / (1024 * 1024)} MiB per file.`
+            ? (zh ? `每个文件最大 ${uploadPolicy.maxFileSizeBytes / (1024 * 1024)} MiB。` : `Maximum ${uploadPolicy.maxFileSizeBytes / (1024 * 1024)} MiB per file.`)
             : uploadPolicyError ? "Upload limits are unavailable." : "Loading upload limits…"}
           {uploadPolicyError && (
             <button type="button" onClick={() => setPolicyRetry((value) => value + 1)} className="ml-2 font-medium text-indigo-700 underline">
@@ -1130,14 +1153,14 @@ export function MobileFormRenderer({
     return (
       <div data-error-key={block.id}>
         <div className="mb-2 flex items-center gap-1 text-sm font-semibold text-slate-700">
-          {block.label}
+          {localized(block.label)}
         </div>
 
         {/* Acknowledgment text */}
         {block.acknowledgment_text && (
           <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
             <p className="text-sm leading-relaxed text-slate-600">
-              {block.acknowledgment_text}
+              {localized(block.acknowledgment_text)}
             </p>
           </div>
         )}
@@ -1149,7 +1172,7 @@ export function MobileFormRenderer({
           onChange={(e) =>
             setSignatureField(block, { signerLabel: e.target.value })
           }
-          placeholder="Signer name (e.g. Customer Name)"
+          placeholder={zh ? "签收人姓名" : "Signer name (e.g. Customer Name)"}
           className="app-input min-h-[48px]"
         />
 
@@ -1174,14 +1197,14 @@ export function MobileFormRenderer({
           >
             {sig.acknowledged && <Check size={14} />}
           </span>
-          I acknowledge
+          {zh ? "我已确认" : "I acknowledge"}
         </button>
 
         {/* Timestamp display */}
         {sig.timestamp && (
           <p className="mt-2 flex items-center gap-1 text-xs text-slate-400">
             <FileText size={11} />
-            Signed at {new Date(sig.timestamp).toLocaleString()}
+            {zh ? "签收时间" : "Signed at"} {new Date(sig.timestamp).toLocaleString(zh ? "zh-CN" : "en-US")}
           </p>
         )}
 
@@ -1272,7 +1295,7 @@ export function MobileFormRenderer({
         {hasErrors && (
           <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
             <AlertCircle size={13} />
-            Please fix the highlighted errors before submitting.
+            {zh ? "请检查标记的字段后提交。" : "Please fix the highlighted errors before submitting."}
           </p>
         )}
         <button
@@ -1286,7 +1309,7 @@ export function MobileFormRenderer({
           ) : (
             <Check size={18} />
           )}
-          {submitting ? "Submitting…" : "Submit Form"}
+          {submitting ? (zh ? "正在提交…" : "Submitting…") : (zh ? "提交表单" : "Submit Form")}
         </button>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { queryAll, TABLES } from "@runory/platform-core";
+import { FIELD_REPORT_ITEM_AUTHOR_SQL, queryAll, TABLES } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 
@@ -62,13 +62,24 @@ export async function GET(
              AND candidate.binding_id = requirement.binding_id
              AND candidate.form_definition_id = requirement.form_definition_id
              AND candidate.form_version_id = requirement.form_version_id
+             AND candidate.work_item_id = item.id
              AND candidate.status != 'void'
+             AND ((${FIELD_REPORT_ITEM_AUTHOR_SQL})
+               OR (candidate.status = 'draft' AND EXISTS (
+                 SELECT 1 FROM ${TABLES.formSubmissions} original
+                 WHERE original.id = candidate.supersedes_submission_id
+                   AND original.workspace_id = candidate.workspace_id AND original.work_item_id = item.id
+                   AND original.form_version_id = requirement.form_version_id
+               ))
+               OR (item.status != 'completed' AND candidate.status IN ('draft', 'submitted')
+                 AND candidate.submitted_by = ? AND ? IN ('owner', 'admin')))
+
            ORDER BY candidate.revision_number DESC, candidate.created_at DESC
            LIMIT 1
          )
        WHERE requirement.workspace_id = ? AND requirement.visit_id = ?
        ORDER BY requirement.created_at ASC`,
-      [workspaceId, visitId]
+      [ctx.principal?.userId ?? "", ctx.workspaceRole ?? "", workspaceId, visitId]
     );
     const enriched = requirements.map((requirement) => {
       let postSubmissionPolicy = "reason_required";

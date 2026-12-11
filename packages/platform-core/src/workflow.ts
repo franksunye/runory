@@ -211,10 +211,11 @@ function resolveStepDueAt(step: WorkflowStep, baseTs: string): string | null {
 // the same write transaction.
 //
 // How it works:
-//   1. The INSERT uses a subquery to read the current next_event_sequence
-//      from workflow_instances.
-//   2. The UPDATE increments next_event_sequence by 1.
-//   Both statements are in the same batch/transaction, so SQLite's
+//   1. Reconcile the counter with committed events from older runtimes, which
+//      still append using MAX(sequence)+1 during staged upgrades/rollbacks.
+//   2. The INSERT reads next_event_sequence from workflow_instances.
+//   3. The UPDATE increments next_event_sequence by 1.
+//   All statements are in the same batch/transaction, so SQLite's
 //   serialized write transactions guarantee no two concurrent writes
 //   can observe the same sequence value.
 //
@@ -236,8 +237,9 @@ export interface WorkflowEventInput {
 /**
  * Produce the batch statements needed to append a workflow event.
  *
- * Returns [INSERT event, UPDATE counter]. The INSERT uses a subquery to read
- * the current `next_event_sequence`, and the UPDATE increments it.
+ * Returns [reconcile counter, INSERT event, increment counter]. Reconciliation
+ * never moves an existing counter backwards and is inside the write transaction,
+ * so legacy writes committed after migration backfill cannot cause a collision.
  *
  * The UPDATE carries `expectedRowsAffected: 1` to force the `batch()` function
  * to use the sequential transaction loop (not `db.batch()`), ensuring the
@@ -276,6 +278,15 @@ function makeWorkflowEventStatements(
   if (hasDedupeKey) args.push(event.dedupeKey);
 
   return [
+    {
+      sql: `UPDATE ${TABLES.workflowInstances}
+            SET next_event_sequence = MAX(next_event_sequence,
+              (SELECT COALESCE(MAX(sequence), 0) + 1 FROM ${TABLES.workflowEvents}
+               WHERE instance_id = ?))
+            WHERE id = ? AND workspace_id = ?`,
+      args: [instanceId, instanceId, workspaceId],
+      expectedRowsAffected: 1,
+    },
     {
       sql: `INSERT INTO ${TABLES.workflowEvents}
             (${columns.join(", ")})

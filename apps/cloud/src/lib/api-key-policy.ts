@@ -1,4 +1,5 @@
 import { AuthorizationError, requireApiKeyScope, type ApiKeyScope, type Principal } from "@runory/platform-core";
+import { voiceIntakeWriteRestriction } from "./voice-intake-write-policy";
 
 /**
  * Map the existing public key scopes to bounded operations, independently of
@@ -9,9 +10,21 @@ import { AuthorizationError, requireApiKeyScope, type ApiKeyScope, type Principa
 export function workspaceApiKeyScope(method: string, pathname: string): ApiKeyScope | null {
   const match = /^\/api\/workspaces\/[^/]+(\/.*)?$/.exec(pathname);
   if (!match) return null;
-  const path = match[1] ?? "";
+  // Route params are decoded by Next. Match the same values here so encoded
+  // object keys obey the same capability and customer publication rules.
+  let path: string;
+  try {
+    path = decodeURIComponent(match[1] ?? "");
+  } catch {
+    return null;
+  }
   if (/^\/(api-keys|access|permission-groups|integrations|lifecycle|restore|migration)(\/|$)/.test(path)) return null;
   if (["GET", "HEAD"].includes(method.toUpperCase())) return "workspace:read";
+  const recordPath = /^\/objects\/([^/]+)\/records(?:\/|$)/.exec(path);
+  if (recordPath && voiceIntakeWriteRestriction(recordPath[1])) return null;
+  // A service_report is immediately visible on authorized customer links.
+  // Agents prepare an internal handoff draft for the Owner instead.
+  if (/^\/objects\/service_report\/records(?:\/|$)/.test(path)) return null;
   // This bounded POST only resolves widget data; its body batches read queries.
   if (method.toUpperCase() === "POST" && path === "/widgets/batch") return "workspace:read";
 
@@ -25,6 +38,7 @@ export function workspaceApiKeyScope(method: string, pathname: string): ApiKeySc
     return "extensions:manage";
   }
   if (/^\/objects\/[^/]+\/records(?:\/[^/]+)?$/.test(path)
+    || (method.toUpperCase() === "POST" && /^\/work-orders\/[^/]+\/handoff$/.test(path))
     || /^\/commands\/[^/]+$/.test(path)
     || /^\/forms\/submissions(?:\/[^/]+(?:\/revise)?)?$/.test(path)
     || /^\/work-items\/[^/]+\/(claim|complete|decisions|release)$/.test(path)

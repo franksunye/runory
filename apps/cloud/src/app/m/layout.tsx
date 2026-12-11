@@ -194,7 +194,8 @@ export default function MobileLayout({
 
   // Tabs are only relevant inside a workspace context.
   // On /m (entry) and /m/account we render without the bottom nav.
-  const showBottomNav = Boolean(workspaceId);
+  // A visit form has its own sticky submit action and a back button.
+  const showBottomNav = Boolean(workspaceId) && !/\/work\/[^/]+\/form\/?$/.test(pathname);
 
   interface TabDef {
     key: string;

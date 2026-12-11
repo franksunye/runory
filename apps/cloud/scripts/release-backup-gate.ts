@@ -12,6 +12,7 @@ import {
   verifyDatabaseBackup,
   type DatabaseBackup,
 } from "../../../packages/platform-core/src/database-backup";
+import { summarizeReleaseBackupPreflight } from "./release-backup-preflight";
 
 type Environment = Record<string, string | undefined>;
 type Stage = "configuration" | "snapshot" | "recovery" | "upload" | "readback" | "cleanup";
@@ -158,6 +159,7 @@ export async function runReleaseBackup(env: Environment = process.env) {
       catalogItems: countRows("catalog_items"),
       catalogVersions: countRows("catalog_versions"),
       installations: countRows("runtime_installations"),
+      preflight: summarizeReleaseBackupPreflight(backup, env),
       bytes: archive.byteLength,
       archiveChecksum: backup.checksum,
       gzipChecksum,

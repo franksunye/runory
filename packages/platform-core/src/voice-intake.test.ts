@@ -8,6 +8,9 @@ import { getAuditEvents } from "./audit-service";
 import { runMigrations } from "./migrations";
 import { installPack } from "./installer";
 import { createRecord } from "./metadata";
+import { createRequestContext, type RequestContextInit } from "./context";
+import { actOnCallFollowUps, getCallFollowUps } from "./voice-follow-up";
+import { canReadObject } from "./visibility";
 import {
   createVoiceFollowUp,
   createVoiceWorkOrder,
@@ -225,5 +228,72 @@ describe("voice intake POC flows", () => {
     expect(result.accepted).toBe(true);
     const calls = await queryAll<{ review_status: string; outcome: string }>(`SELECT review_status, outcome FROM ${businessTable("voice_call")} WHERE workspace_id = ?`, [workspaceId]);
     expect(calls[0]).toMatchObject({ review_status: "needs_review", outcome: "follow_up_created" });
+  });
+});
+
+describe("human call follow-up", () => {
+  let callId: string;
+  const context = (overrides: RequestContextInit = {}) => createRequestContext({
+    workspaceId, workspaceRole: "admin", organizationRole: "owner", requestId: "request-human-review",
+    principal: { userId: "reviewer-1", email: "reviewer@example.test", displayName: "Reviewer", authMethod: "session" },
+    ...overrides,
+  });
+  const create = { action: "create", requestKey: "follow-up-request-0001", reason: "Confirm access to the plant room", priority: "high", callbackWindow: "Tomorrow morning" } as const;
+  beforeEach(async () => {
+    const call = await upsertVoiceCall(workspaceId, { providerCallId: "call_human_review", callerPhone: "+12125550124" });
+    callId = String(call.id);
+  });
+
+  it("uses the declared Voice Intake role to read calls and follow-ups without integration configuration access", () => {
+    const permissions = new Set(["voice_intake.read", "voice_intake.review"]);
+    for (const object of ["voice_call", "voice_intake_session", "voice_follow_up"]) expect(canReadObject(permissions, object)).toBe(true);
+    expect(canReadObject(permissions, "voice_provider_reference")).toBe(false);
+    expect(canReadObject(new Set(["visit.execute"]), "voice_call")).toBe(false);
+  });
+
+  it("persists one follow-up and one attributed audit event across a retried save", async () => {
+    const first = await actOnCallFollowUps(context(), callId, create);
+    const retry = await actOnCallFollowUps(context(), callId, create);
+    expect(retry).toEqual(first);
+    expect(first.items).toHaveLength(1);
+    expect(first.items[0]).toMatchObject({ reason: create.reason, callbackWindow: create.callbackWindow, status: "open" });
+    const refreshed = await getCallFollowUps(context(), callId);
+    expect(refreshed).toEqual(first);
+    const audits = (await getAuditEvents(workspaceId)).filter(event => event.entityType === "voice_follow_up");
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorId: "reviewer-1", actorType: "user" });
+  });
+
+  it("rejects a changed payload using a committed request key", async () => {
+    await actOnCallFollowUps(context(), callId, create);
+    await expect(actOnCallFollowUps(context(), callId, { ...create, reason: "Changed reason" })).rejects.toThrow("different details");
+    expect((await getCallFollowUps(context(), callId)).items[0].reason).toBe(create.reason);
+  });
+
+  it("keeps stale status changes and records from another call out of the transition", async () => {
+    const { items } = await actOnCallFollowUps(context(), callId, create);
+    const followUpId = items[0].id;
+    await actOnCallFollowUps(context(), callId, { action: "status", followUpId, expectedStatus: "open", status: "in_progress" });
+    await expect(actOnCallFollowUps(context(), callId, { action: "status", followUpId, expectedStatus: "open", status: "completed" })).rejects.toThrow("changed");
+    const other = await upsertVoiceCall(workspaceId, { providerCallId: "call_other", callerPhone: "+12125550125" });
+    await expect(actOnCallFollowUps(context(), String(other.id), { action: "status", followUpId, expectedStatus: "in_progress", status: "completed" })).rejects.toThrow("unavailable");
+    const done = await actOnCallFollowUps(context(), callId, { action: "status", followUpId, expectedStatus: "in_progress", status: "completed" });
+    expect(done.items[0].status).toBe("completed");
+    expect(await queryOne(`SELECT review_status FROM ${businessTable("voice_call")} WHERE id=? AND workspace_id=?`, [callId, workspaceId])).toMatchObject({ review_status: "resolved" });
+  });
+
+  it("keeps the call under review while another follow-up is open", async () => {
+    const first = await actOnCallFollowUps(context(), callId, create);
+    await actOnCallFollowUps(context(), callId, { ...create, requestKey: "follow-up-request-0002", reason: "Confirm the requested time" });
+    await actOnCallFollowUps(context(), callId, { action: "status", followUpId: first.items[0].id, expectedStatus: "open", status: "completed" });
+    expect(await queryOne(`SELECT review_status FROM ${businessTable("voice_call")} WHERE id=? AND workspace_id=?`, [callId, workspaceId])).toMatchObject({ review_status: "needs_review" });
+  });
+
+  it("denies a user without a business role and denies API-key mutations even for an admin", async () => {
+    await expect(getCallFollowUps(context({ workspaceRole: "member", organizationRole: "member" }), callId)).rejects.toThrow("PERMISSION_DENIED");
+    const keyContext = context({ principal: { userId: "reviewer-1", email: null, displayName: "Agent", authMethod: "api_key", apiKeyId: "key-review-test", apiKeyWorkspaceId: workspaceId, apiKeyScopes: ["workspace:read", "records:write"] } });
+    expect((await getCallFollowUps(keyContext, callId)).canManage).toBe(false);
+    await expect(actOnCallFollowUps(keyContext, callId, create)).rejects.toThrow("signed-in");
+    expect((await getCallFollowUps(context(), callId)).items).toHaveLength(0);
   });
 });

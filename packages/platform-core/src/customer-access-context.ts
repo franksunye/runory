@@ -330,7 +330,7 @@ export async function resolveCustomerAccessContext(
 
   // ── Work order status ──
   let workOrderDto: CustomerWorkOrderStatusDto | undefined;
-  if (workOrderId && has("work_order.view_status")) {
+  if (workOrderId) {
     const wo = await queryOne<WorkOrderRow>(
       `SELECT id, work_order_number, title, status, scheduled_start,
               scheduled_end, completed_at, company_id, contact_id, service_site_id
@@ -338,7 +338,11 @@ export async function resolveCustomerAccessContext(
        WHERE workspace_id = ? AND id = ?`,
       [grant.workspace_id, workOrderId],
     );
-    if (wo && subjectMatches(grant, wo)) {
+    // Resolve the current customer relationship before loading any child report
+    // or invoice, including for grants that only display the report.
+    if (!wo || !subjectMatches(grant, wo)) {
+      workOrderId = null;
+    } else if (has("work_order.view_status")) {
       // Visits are an optional installed capability. A Work Order-only
       // Workspace must still resolve its customer journey without querying a
       // table that has never been installed. Scope the capability lookup to

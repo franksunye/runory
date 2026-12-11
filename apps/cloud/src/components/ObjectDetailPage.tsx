@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -62,9 +63,12 @@ import {
   type CommandTone,
 } from "@/lib/record-commands";
 import { resolveCommandIcon } from "@/lib/command-icons";
+import { dispatchScheduleState, dispatchSuggestion, localDateTime, technicianForResource, type DispatchScheduleEntry } from "@/lib/dispatch-continuity";
 import { LoadingState, ErrorState, EmptyState } from "@/components/states";
 import { FieldDisplay } from "@/components/fields";
 import { Card, CardContent, SectionHeader } from "@/components/layout";
+
+const CustomerHandoffPanel = dynamic(() => import("./handoff/CustomerHandoffPanel"));
 
 // Maps object keys to i18n label keys for backlink panel labels.
 // Without this, backlink panels show the relation's child→parent label
@@ -1387,6 +1391,8 @@ export default function ObjectDetailPage({
 }: ObjectDetailPageProps) {
   const params = useParams();
   const router = useRouter();
+  const pathname = usePathname();
+  const query = useSearchParams();
   const workspaceId = params.workspaceId as string;
   const recordId = params.id as string;
   const { t, locale } = useI18n();
@@ -1394,7 +1400,7 @@ export default function ObjectDetailPage({
   const { data: objDetail, isLoading: loadingObj } = useFields(workspaceId, objectKey);
   const { data: views = [], isLoading: loadingViews } = useViews(workspaceId, objectKey);
   const { data: record, error: recordError, isLoading: loadingRecord, mutate: mutateRecord } = useRecord(workspaceId, objectKey, recordId);
-  const { data: recordCommands, mutate: mutateCommands } = useRecordCommands(workspaceId, objectKey, recordId);
+  const { data: recordCommands, error: commandsError, isLoading: loadingCommands, mutate: mutateCommands } = useRecordCommands(workspaceId, objectKey, recordId);
   const { data: relationsData } = useRelations(workspaceId, objectKey);
   const { data: workflowData } = useRecordWorkflow(workspaceId, objectKey, recordId);
 
@@ -1410,12 +1416,46 @@ export default function ObjectDetailPage({
   const [dispatchStart, setDispatchStart] = useState("");
   const [dispatchEnd, setDispatchEnd] = useState("");
   const [dispatchNotes, setDispatchNotes] = useState("");
+  const [dispatchResourceResolved, setDispatchResourceResolved] = useState(false);
+  const [dispatchOutcome, setDispatchOutcome] = useState<{ state: "confirmed" | "conflict" | "unverified"; planningHref: string; visitId?: string } | null>(null);
+  const dispatchRequested = objectKey === "work_order" && query.get("dispatch") === "1";
+  const suggestion = dispatchRequested ? dispatchSuggestion(query) : null;
+  const suggestedResource = suggestion?.resourceId ?? "";
+  const suggestedStart = suggestion?.startsAt ?? "";
+  const suggestedEnd = suggestion?.endsAt ?? "";
+  const sourceCallId = objectKey === "work_order" ? query.get("fromCall") ?? "" : "";
+  const sourceCallHref = sourceCallId ? `/w/${encodeURIComponent(workspaceId)}/calls/${encodeURIComponent(sourceCallId)}` : "";
+  useEffect(() => {
+    setDispatchOpen(dispatchRequested);
+    setDispatchTechnicianId("");
+    setDispatchStart(localDateTime(suggestedStart));
+    setDispatchEnd(localDateTime(suggestedEnd));
+    setDispatchNotes("");
+    setDispatchResourceResolved(false);
+    setDispatchOutcome(null);
+  }, [workspaceId, recordId, objectKey, dispatchRequested, suggestedResource, suggestedStart, suggestedEnd, sourceCallId]);
   // The roster is only used by Plan & dispatch. Other detail pages must not
   // fetch it or revalidate it on every commercial/field Command.
   const { data: technicians = [], isLoading: loadingTechnicians, error: techniciansError, mutate: reloadTechnicians } = useRecords(
-    workspaceId, "technician", { sortBy: "name", sortOrder: "asc" },
+    workspaceId, "technician", { sortBy: "name", sortOrder: "asc", limit: 200 },
     objectKey === "work_order" && dispatchOpen,
   );
+  // A calendar resource ID is not a technician record ID. Resolve the exact
+  // mapping even when that technician falls outside the first roster page.
+  const matchingTechnicians = useRecords(workspaceId, "technician", {
+    filters: { resource_id: suggestedResource }, limit: 2,
+  }, dispatchOpen && Boolean(suggestedResource));
+  useEffect(() => {
+    if (dispatchResourceResolved || !suggestedResource || !matchingTechnicians.data) return;
+    setDispatchTechnicianId(technicianForResource(matchingTechnicians.data, suggestedResource));
+    setDispatchResourceResolved(true);
+  }, [suggestedResource, matchingTechnicians.data, dispatchResourceResolved]);
+  const dispatchTechnicians = [...technicians, ...(matchingTechnicians.data ?? [])]
+    .filter((technician, index, rows) => rows.findIndex(row => row.id === technician.id) === index);
+  const dispatchOption = recordCommands.find(option => option.key === "work_order.create_visit");
+  const triageOption = recordCommands.find(option => option.key === "work_order.triage");
+  const dispatchWindowValid = Number.isFinite(Date.parse(dispatchStart)) && Date.parse(dispatchEnd) > Date.parse(dispatchStart);
+  const dispatchCopy = (zh: string, en: string) => locale === "zh" ? zh : en;
 
   const loading = loadingObj || loadingViews || loadingRecord;
   const fields: FieldDefinition[] = objDetail?.fields ?? [];
@@ -1437,6 +1477,17 @@ export default function ObjectDetailPage({
   // Manual props take precedence; metadata fills in the rest.
   const metadataRelations = relationsData?.relations ?? [];
   const metadataBacklinks = relationsData?.backlinks ?? [];
+  const hasHandoff = objectKey === "work_order" && metadataBacklinks.some(
+    (link) => link.objectKey === "service_report" && link.foreignKey === "work_order_id"
+  );
+  const handoffOpen = hasHandoff && query.get("tab") === "handoff";
+  const [handoffDirty, setHandoffDirty] = useState(false);
+  function sectionHref(handoff: boolean) {
+    const next = new URLSearchParams(query.toString());
+    if (handoff) next.set("tab", "handoff");
+    else next.delete("tab");
+    return next.size ? pathname + "?" + next.toString() : pathname;
+  }
 
   const parentLinks = useMemo(() => {
     const manualKeys = new Set(manualParentLinks.map((p) => p.foreignKey));
@@ -1589,6 +1640,11 @@ export default function ObjectDetailPage({
     // and only then submit once those fields are filled.
     if (option.key === "work_order.create_visit" && !dispatchOpen) {
       setDispatchOpen(true);
+      setDispatchOutcome(null);
+      return;
+    }
+    if (option.key === "work_order.create_visit" && (!dispatchOption || !dispatchWindowValid || !dispatchTechnicianId)) {
+      setError(dispatchCopy("请核对派工权限、技师和起止时间。", "Review dispatch access, the technician and the time window."));
       return;
     }
     const reasonPrompt = commandReasonPrompt(option, t);
@@ -1601,7 +1657,7 @@ export default function ObjectDetailPage({
       const json = await apiFetch<{
         success: boolean;
         error?: { message: string };
-        data?: { aggregate?: WorkspaceRecord & { id?: string } };
+        data?: { aggregate?: WorkspaceRecord & { id?: string }; workItemIds?: string[] };
       }>(
         `/api/workspaces/${workspaceId}/commands/${option.key}`,
         {
@@ -1653,6 +1709,35 @@ export default function ObjectDetailPage({
       if (option.key === "work_order.create_visit") {
         setDispatchOpen(false);
         setDispatchNotes("");
+        const planningParams = new URLSearchParams({ date: dispatchStart.slice(0, 10) });
+        const planningHref = () => `/w/${encodeURIComponent(workspaceId)}/planning?${planningParams}`;
+        setDispatchOutcome({ state: "unverified", planningHref: planningHref() });
+        // The command returns the execution item followed by the required
+        // form work items. Read a returned form item to identify this exact
+        // Visit, rather than guessing from the newest work-order record.
+        const fieldWorkItemId = json.data?.workItemIds?.at(-1);
+        if (fieldWorkItemId) {
+          try {
+            const task = await apiFetch<{ success: boolean; data?: { subject_type: string; subject_id: string } }>(
+              `/api/workspaces/${encodeURIComponent(workspaceId)}/my-work/${encodeURIComponent(fieldWorkItemId)}`, { cache: "no-store" },
+            );
+            if (task.success && task.data?.subject_type === "service_visit" && task.data.subject_id) {
+              const visitId = task.data.subject_id;
+              const scheduleQuery = new URLSearchParams({ from: new Date(dispatchStart).toISOString(), to: new Date(dispatchEnd).toISOString(), overlap: "true", subjectType: "service_visit" });
+              const resourceId = dispatchTechnicians.find(technician => technician.id === dispatchTechnicianId)?.resource_id;
+              if (typeof resourceId === "string" && resourceId) scheduleQuery.set("resourceIds", resourceId);
+              const calendar = await apiFetch<{ success: boolean; data?: { entries: DispatchScheduleEntry[] } }>(
+                `/api/workspaces/${encodeURIComponent(workspaceId)}/planning/entries?${scheduleQuery}`, { cache: "no-store" },
+              );
+              const entry = calendar.success ? calendar.data?.entries.find(row => row.subjectType === "service_visit" && row.subjectId === visitId) : undefined;
+              if (entry) planningParams.set("entry", entry.id);
+              setDispatchOutcome({ state: dispatchScheduleState(entry), planningHref: planningHref(), visitId });
+            }
+          } catch {
+            // The mutation succeeded. A failed follow-up read must not invite
+            // another dispatch or claim a confirmed appointment.
+          }
+        }
       }
       router.refresh();
     } catch (e) {
@@ -1832,7 +1917,7 @@ export default function ObjectDetailPage({
             </h1>
           </div>
         </div>
-        {!editing && (
+        {!editing && !handoffOpen && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 xl:self-start">
             {inlineActions.map((option) => {
               const ActionIcon = resolveCommandIcon(option);
@@ -1908,9 +1993,29 @@ export default function ObjectDetailPage({
         )}
       </header>
 
+      {hasHandoff && !editing && (
+        <nav className="flex gap-5 border-b border-slate-200" aria-label={locale === "zh" ? "工单视图" : "Work order views"}>
+          {[
+            { label: locale === "zh" ? "工单概览" : "Overview", handoff: false },
+            { label: locale === "zh" ? "客户交接" : "Customer handoff", handoff: true },
+          ].map((section) => (
+            <Link key={section.label} href={sectionHref(section.handoff)} scroll={false}
+              aria-current={section.handoff === handoffOpen ? "page" : undefined}
+              onClick={(event) => {
+                if (!section.handoff && handoffDirty && !window.confirm(locale === "zh" ? "放弃尚未保存的报告修改？" : "Discard your unsaved report changes?")) event.preventDefault();
+              }}
+              className={`border-b-2 py-2.5 text-sm font-semibold ${section.handoff === handoffOpen ? "border-indigo-700 text-indigo-800" : "border-transparent text-slate-500 hover:text-slate-900"}`}>
+              {section.label}
+            </Link>
+          ))}
+        </nav>
+      )}
+      {sourceCallHref && !dispatchOpen && !dispatchOutcome && <Link href={sourceCallHref} className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700"><ArrowLeft size={14}/>{dispatchCopy("返回原来电", "Return to the source call")}</Link>}
       {error && <div className="app-error">{error}</div>}
 
-      {editing && viewConfig ? (
+      {handoffOpen && !editing ? (
+        <CustomerHandoffPanel key={workspaceId + "/" + recordId} workspaceId={workspaceId} workOrderId={recordId} onDirtyChange={setHandoffDirty} />
+      ) : editing && viewConfig ? (
         <SchemaForm
           fields={fields}
           viewConfig={viewConfig}
@@ -1947,32 +2052,57 @@ export default function ObjectDetailPage({
             />
           )}
 
+          {dispatchOutcome && objectKey === "work_order" && <section role="status" className={`rounded-xl border p-4 ${dispatchOutcome.state === "confirmed" ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+            <p className="text-sm font-semibold">{dispatchOutcome.state === "confirmed"
+              ? dispatchCopy("上门记录已创建，排期已确认。", "Visit created and schedule confirmed.")
+              : dispatchOutcome.state === "conflict"
+                ? dispatchCopy("上门记录已创建，但排班存在冲突；请核对并调整后再执行。", "Visit created with a schedule conflict. Review and adjust the arrangement before field execution.")
+                : dispatchCopy("上门记录已创建；请打开调度日历核实排期状态。", "Visit created. Open planning to verify its schedule status.")}</p>
+            <div className="mt-2 flex flex-wrap gap-4 text-sm font-semibold text-indigo-700">
+              <Link href={dispatchOutcome.planningHref}>{dispatchCopy("查看调度日历", "Open dispatch calendar")} →</Link>
+              {dispatchOutcome.visitId && <Link href={`/w/${encodeURIComponent(workspaceId)}/service-visits/${encodeURIComponent(dispatchOutcome.visitId)}`}>{dispatchCopy("查看上门记录", "Open visit")} →</Link>}
+              {sourceCallHref && <Link href={sourceCallHref}>{dispatchCopy("返回来电", "Return to call")} →</Link>}
+            </div>
+          </section>}
+
           {dispatchOpen && objectKey === "work_order" && (
             <section className="app-card p-5 sm:p-6" aria-labelledby="plan-dispatch-title">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                 <div>
-                  <h2 id="plan-dispatch-title" className="text-base font-bold text-slate-900">Plan &amp; dispatch</h2>
+                  <h2 id="plan-dispatch-title" className="text-base font-bold text-slate-900">{dispatchCopy("计划与派工", "Plan & dispatch")}</h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    Creates the visit, assignment, confirmed appointment, execution work, and required evidence together.
+                    {dispatchCopy("核对技师和时段后，创建上门安排、执行任务和必需现场记录。保存时会重新检查排班冲突。", "Review the technician and window to create the visit, execution work and required field records. Schedule conflicts are checked again when saving.")}
                   </p>
+                  {sourceCallHref && <Link href={sourceCallHref} className="mt-2 inline-flex text-sm font-semibold text-indigo-700">{dispatchCopy("返回原来电", "Return to the source call")} →</Link>}
                 </div>
                 <button type="button" onClick={() => setDispatchOpen(false)} className="text-sm font-semibold text-slate-500 hover:text-slate-800">
-                  Cancel
+                  {dispatchCopy("取消", "Cancel")}
                 </button>
               </div>
+              {dispatchRequested && <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">{suggestion
+                ? dispatchCopy("已带入来电中比较的候选时段，尚未创建预约。请核对班次、资质和客户确认结果。", "The proposed window from the call is filled in; no visit has been booked yet. Verify shifts, qualifications and the customer’s confirmation.")
+                : dispatchCopy("候选时段链接无效，请重新选择或手动填写。", "The proposed-window link is invalid. Choose a window again or enter it manually.")}</p>}
+              {!dispatchOption && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+                <p>{loadingCommands ? dispatchCopy("正在读取可用操作…", "Reading available actions…")
+                  : commandsError ? dispatchCopy("无法读取派工权限，请重试。", "Dispatch actions could not be loaded. Try again.")
+                    : triageOption ? dispatchCopy("此工单需先受理并进入计划，之后可以确认派工。候选时段会保留。", "Accept this work order for planning before dispatching. The proposed window will stay filled in.")
+                      : dispatchCopy("当前账户或工单状态不允许派工。请由有权限的负责人继续处理。", "This account or work order state does not currently allow dispatch. An authorized team member must continue.")}</p>
+                {triageOption && <button type="button" className="mt-2 font-semibold underline" disabled={runningCommand !== null} onClick={() => void executeBusinessCommand(triageOption)}>{commandLabel(triageOption, t)}</button>}
+                {commandsError && <button type="button" className="mt-2 font-semibold underline" onClick={() => void mutateCommands()}>{dispatchCopy("重试", "Try again")}</button>}
+              </div>}
               <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <label className="text-sm font-semibold text-slate-700">
-                  Technician
+                  {dispatchCopy("技师", "Technician")}
                   <select
                     value={dispatchTechnicianId}
-                    disabled={loadingTechnicians || Boolean(techniciansError)}
-                    aria-busy={loadingTechnicians}
-                    onChange={(event) => setDispatchTechnicianId(event.target.value)}
+                    disabled={loadingTechnicians || Boolean(techniciansError) || matchingTechnicians.isLoading}
+                    aria-busy={loadingTechnicians || matchingTechnicians.isLoading}
+                    onChange={(event) => { setDispatchTechnicianId(event.target.value); setDispatchResourceResolved(true); }}
                     className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                     required
                   >
-                    <option value="">{loadingTechnicians ? "Loading technicians…" : "Select a technician"}</option>
-                    {technicians.map((technician) => (
+                    <option value="">{loadingTechnicians || matchingTechnicians.isLoading ? dispatchCopy("正在读取技师…", "Loading technicians…") : dispatchCopy("选择技师", "Select a technician")}</option>
+                    {dispatchTechnicians.map((technician) => (
                       <option key={String(technician.id)} value={String(technician.id)}>
                         {String(technician.name ?? technician.id)}
                       </option>
@@ -1980,12 +2110,13 @@ export default function ObjectDetailPage({
                   </select>
                   {techniciansError && (
                     <button type="button" className="mt-1 block text-xs text-red-600 underline" onClick={() => void reloadTechnicians()}>
-                      Unable to load technicians. Retry
+                      {dispatchCopy("无法读取技师，请重试", "Unable to load technicians. Retry")}
                     </button>
                   )}
+                  {suggestedResource && !matchingTechnicians.isLoading && !dispatchTechnicianId && (matchingTechnicians.error || matchingTechnicians.data) && <span className="mt-1 block text-xs font-normal text-amber-700">{dispatchCopy("候选资源无法唯一匹配到可用技师，请重新选择。", "The proposed resource could not be matched to one available technician. Select a technician.")}</span>}
                 </label>
                 <label className="text-sm font-semibold text-slate-700">
-                  Scheduled start
+                  {dispatchCopy("计划开始时间", "Scheduled start")}
                   <input
                     type="datetime-local"
                     value={dispatchStart}
@@ -1995,7 +2126,7 @@ export default function ObjectDetailPage({
                   />
                 </label>
                 <label className="text-sm font-semibold text-slate-700">
-                  Scheduled end
+                  {dispatchCopy("计划结束时间", "Scheduled end")}
                   <input
                     type="datetime-local"
                     value={dispatchEnd}
@@ -2005,7 +2136,7 @@ export default function ObjectDetailPage({
                   />
                 </label>
                 <label className="text-sm font-semibold text-slate-700">
-                  Dispatch notes <span className="font-normal text-slate-400">(optional)</span>
+                  {dispatchCopy("派工备注", "Dispatch notes")} <span className="font-normal text-slate-400">{dispatchCopy("（选填）", "(optional)")}</span>
                   <input
                     value={dispatchNotes}
                     onChange={(event) => setDispatchNotes(event.target.value)}
@@ -2013,18 +2144,19 @@ export default function ObjectDetailPage({
                   />
                 </label>
               </div>
+              <p className="mt-3 text-xs text-slate-500">{dispatchCopy("显示时区", "Times in")} {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
+              {dispatchStart && dispatchEnd && !dispatchWindowValid && <p role="alert" className="mt-2 text-sm text-red-700">{dispatchCopy("结束时间必须晚于开始时间。", "The end must be after the start.")}</p>}
               <div className="mt-5 flex justify-end">
                 <button
                   type="button"
-                  disabled={loadingTechnicians || Boolean(techniciansError) || !dispatchTechnicianId || !dispatchStart || !dispatchEnd || runningCommand !== null}
+                  disabled={loadingCommands || !dispatchOption || loadingTechnicians || Boolean(techniciansError) || matchingTechnicians.isLoading || !dispatchTechnicianId || !dispatchWindowValid || runningCommand !== null}
                   onClick={() => {
-                    const option = recordCommands.find((entry) => entry.key === "work_order.create_visit");
-                    if (option) void executeBusinessCommand(option);
+                    if (dispatchOption) void executeBusinessCommand(dispatchOption);
                   }}
                   className="app-button-primary"
                 >
                   {runningCommand === "work_order.create_visit" ? <Loader2 size={15} className="animate-spin" /> : <Calendar size={15} />}
-                  Dispatch visit
+                  {dispatchCopy("确认派工", "Dispatch visit")}
                 </button>
               </div>
             </section>

@@ -459,11 +459,13 @@ export async function createAndScheduleVoiceWork(workspaceId: string, input: Ser
   return result;
 }
 
-export async function createVoiceFollowUp(workspaceId: string, input: { providerCallId: string; reason: string; priority?: Urgency; callbackWindow?: string }, idempotencyKey: string) {
+export async function createVoiceFollowUp(workspaceId: string, input: { providerCallId: string; callId?: string; reason: string; priority?: Urgency; callbackWindow?: string }, idempotencyKey: string) {
   const prior = await replay<Record<string, unknown>>(workspaceId, idempotencyKey);
   if (prior) return prior;
-  const call = await queryOne<Record<string, unknown>>(`SELECT * FROM ${businessTable("voice_call")} WHERE workspace_id = ? AND provider_call_id = ?`, [workspaceId, input.providerCallId]);
-  if (!call) throw new Error("VOICE_CALL_NOT_FOUND");
+  const call = input.callId
+    ? await getRecord(workspaceId, "voice_call", input.callId)
+    : await queryOne<Record<string, unknown>>(`SELECT * FROM ${businessTable("voice_call")} WHERE workspace_id = ? AND provider_call_id = ?`, [workspaceId, input.providerCallId]);
+  if (!call || call.provider_call_id !== input.providerCallId) throw new Error("VOICE_CALL_NOT_FOUND");
   const followUp = await createRecord(workspaceId, "voice_follow_up", {
     voice_call_id: call.id, contact_id: call.contact_id, work_order_id: call.work_order_id,
     reason: input.reason, priority: input.priority ?? "high", callback_window: input.callbackWindow, status: "open",

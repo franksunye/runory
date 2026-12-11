@@ -22,6 +22,7 @@ import {
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, notFound, errorResponse, getOrCreateRequestId } from "@/lib/http";
 import { enrichUserReferences, listUserReferenceFieldKeys } from "@/lib/identity";
+import { voiceIntakeWriteRestriction } from "@/lib/voice-intake-write-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -111,6 +112,10 @@ export async function PUT(
   try {
     const { id, objectKey, recordId } = await params;
     const { ctx, workspaceId } = await requireWorkspaceContext(request, id, "member");
+    const voiceRestriction = voiceIntakeWriteRestriction(objectKey);
+    if (voiceRestriction) {
+      return errorResponse(ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND, voiceRestriction, 409, ctx.requestId);
+    }
     if (COMMAND_ONLY_OBJECTS.has(objectKey)) {
       return errorResponse(
         ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND,
@@ -210,6 +215,10 @@ export async function DELETE(
   try {
     const { id, objectKey, recordId } = await params;
     const { ctx, workspaceId } = await requireWorkspaceContext(request, id, "member");
+    const voiceRestriction = voiceIntakeWriteRestriction(objectKey);
+    if (voiceRestriction) {
+      return errorResponse(ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND, voiceRestriction, 409, ctx.requestId);
+    }
     if (COMMAND_ONLY_OBJECTS.has(objectKey)) {
       return errorResponse(
         ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND,
@@ -284,6 +293,10 @@ export async function PATCH(
   try {
     const { id, objectKey, recordId } = await params;
     const { ctx, workspaceId } = await requireWorkspaceContext(request, id, "member");
+    const voiceRestriction = voiceIntakeWriteRestriction(objectKey);
+    if (voiceRestriction) {
+      return errorResponse(ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND, voiceRestriction, 409, ctx.requestId);
+    }
     if (COMMAND_ONLY_OBJECTS.has(objectKey)) {
       return errorResponse(
         ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND,

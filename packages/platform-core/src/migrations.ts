@@ -92,7 +92,13 @@ const ACCEPTED_HISTORICAL_CHECKSUMS: Readonly<Record<string, readonly string[]>>
   // those with events at sequence > 1. The original backfill left
   // next_event_sequence = 1 for instances with a single event at sequence 1,
   // causing a UNIQUE(instance_id, sequence) collision on the next append.
-  "0053": ["e5c6694f76f2d0fe0d55419780a71e10556b52ec3df99dc19d33822ff930cb83"],
+  // The second historical checksum has the corrected backfill SQL but predates
+  // the transaction marker. Fully applied databases already have the same
+  // schema; only new applications need the atomic DDL + ledger transaction.
+  "0053": [
+    "e5c6694f76f2d0fe0d55419780a71e10556b52ec3df99dc19d33822ff930cb83",
+    "061139834096ffc1067a1ad49a5df21fdcedd2dbc8a905fb48b36a42c3259af4",
+  ],
 };
 
 function checksumMatches(file: MigrationFile, stored: string): boolean {

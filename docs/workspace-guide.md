@@ -54,6 +54,22 @@ The workspace navigation shell reads its entries from the navigation API. Only i
 - Shows the record's fields, relations, and an extension panel for custom fields.
 - Relations resolve to labels where available. During preview, some relations may surface raw IDs where labels are not yet available — this is a known current limitation, not a bug.
 
+## Calls, dispatch and customer handoff
+
+The field-service experience keeps the same work order across these role-specific surfaces:
+
+| Person | Entry | Work |
+| --- | --- | --- |
+| Call reviewer | Calls → a call | Read recorded intake evidence; record, start and close human follow-ups. The optional Voice Intake pack and the appropriate business role are required. |
+| Dispatcher | Call availability → linked work order → Plan & dispatch | Confirm the technician and time using the normal dispatch command. A candidate time is an estimate; the command reports any conflict in the current schedule. Triage and dispatch permissions still apply. |
+| Technician | Mobile workspace → assigned Visit → completion form | Submit the dispatch-pinned field record, work performed and required evidence. Submitted records remain available from the Visit. |
+| Organization Owner | Work order → Customer handoff | Compare the field record with the report draft, edit the customer wording, then approve and publish. Authorized Agents can inspect evidence and prepare the draft. |
+| Customer | Previously issued access link | Read only the published report allowed by that link. Drafts and internal notes remain private. |
+
+Call and calendar details also find Visits through their linked work order, so manual dispatch remains visible. When a work order has several Visits, the call page lets you choose the one to inspect. Human follow-up records are persistent team work records; saving one does not place a call or send a notification. Closing every follow-up marks the call resolved.
+
+Candidate availability currently compares visible Runory calendar entries. Qualification checks, external calendar reservations and customer notifications require their own verified integrations.
+
 ## Customize
 
 `/w/[workspaceId]/customize`

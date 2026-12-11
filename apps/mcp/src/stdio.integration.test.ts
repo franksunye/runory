@@ -51,11 +51,11 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     await client.connect(transport, { timeout: 5_000 });
     childPid = transport.pid;
     expect(childPid).toBeGreaterThan(0);
-    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.4.4" });
+    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.5.0" });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
     const { tools } = await client.listTools({}, { timeout: 5_000 });
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(23);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
       "workspace.list", "workspace.inspect", "pack.install", "extension.plan",
       "extension.preview", "extension.apply", "extension.rollback", "audit.search",
@@ -68,6 +68,9 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
       return [tool.name, validator.getValidator(tool.inputSchema as JsonSchemaType)] as const;
     }));
     const accepts = (name: string, input: unknown) => schemas.get(name)!(input).valid;
+    expect(accepts("field_handoff.inspect", { workOrderId: "wo-1" })).toBe(true);
+    expect(accepts("field_handoff.prepare", { workOrderId: "wo-1" })).toBe(false);
+    expect(accepts("field_handoff.prepare", { workOrderId: "wo-1", submissionId: "evidence-1" })).toBe(true);
     expect(accepts("workspace.list", {})).toBe(true);
     expect(accepts("workspace.list", [])).toBe(false);
     expect(accepts("pack.install", { packId: "crm-lite-pack", includeDemoData: false })).toBe(true);
