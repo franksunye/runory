@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { ReleaseBackupError, runReleaseBackup } from "./release-backup-gate";
+import { formatReleaseBackupLogs } from "./release-backup-log";
 
 try {
-  console.log(JSON.stringify({ operation: "release-database-backup", ...await runReleaseBackup() }));
+  const result = await runReleaseBackup();
+  for (const line of formatReleaseBackupLogs(result)) console.log(line);
 } catch (error) {
   console.error(JSON.stringify({
     operation: "release-database-backup",
