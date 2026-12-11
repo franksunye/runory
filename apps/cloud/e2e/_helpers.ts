@@ -630,12 +630,8 @@ export async function fillServiceVisitCompletionForm(
   await page.locator('[title="Demo identity"]').evaluate((el) => {
     (el as HTMLElement).style.display = "none";
   }).catch(() => undefined);
-  await page.locator('nav[aria-label="Mobile navigation"]').evaluate((el) => {
-    (el as HTMLElement).style.display = "none";
-  }).catch(() => undefined);
 
   const submitButton = page.getByRole("button", { name: /^(Submit Form|提交表单)$/ });
-  await submitButton.scrollIntoViewIfNeeded();
   // The mobile flow saves the form and then completes its work item. Register
   // both listeners before clicking so navigation cannot race the second POST.
   await Promise.all([
@@ -666,7 +662,7 @@ export async function fillServiceVisitCompletionForm(
       expect(body.data?.aggregate?.id, "completed form work item id").toBe(workItemId);
       expect(body.data?.aggregate?.status, "form work item reaches completed").toBe("completed");
     }),
-    submitButton.evaluate((el: HTMLButtonElement) => el.click()),
+    submitButton.click(),
   ]);
   await expect(page.getByRole("heading", { name: /^(Form submitted|表单已提交)$/ })).toBeVisible({ timeout: 30_000 });
 }

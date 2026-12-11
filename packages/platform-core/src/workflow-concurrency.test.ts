@@ -213,6 +213,35 @@ describe("Workflow Atomicity & Concurrency Guarantees", () => {
   // ────────────────────────────────────────────────────────────
 
   describe("§1 Event sequence allocator", () => {
+    it.each([1, 2])("catches up a stale counter at %i after an old runtime appends events", async (counter) => {
+      const instanceId = await createInstance();
+      // 2 is the correct migration backfill; 1 also covers the historical
+      // single-event backfill bug. Neither old runtime maintains this column.
+      await execute(`UPDATE ${TABLES.workflowInstances} SET next_event_sequence = ? WHERE id = ?`, [counter, instanceId]);
+      const appendFromOldRuntime = () => execute(
+        `INSERT INTO ${TABLES.workflowEvents}
+         (id, workspace_id, instance_id, sequence, event_type, actor_type, actor_id, payload_json, occurred_at)
+         VALUES (?, ?, ?,
+           (SELECT COALESCE(MAX(sequence), 0) + 1 FROM ${TABLES.workflowEvents} WHERE instance_id = ?),
+           'workflow.legacy_event', 'system', 'legacy-runtime', '{}', ?)`,
+        [genId("wfe"), workspaceId, instanceId, instanceId, now()],
+      );
+
+      await appendFromOldRuntime();
+      await createOverdueTimer(instanceId);
+      await expect(fireOverdueTimers(workspaceId, 100)).resolves.toEqual({ fired: 1 });
+
+      // An old deployment can still receive a request during the cutover.
+      // Reconciliation must happen per append, not only once at startup.
+      await appendFromOldRuntime();
+      await createOverdueTimer(instanceId);
+      await expect(fireOverdueTimers(workspaceId, 100)).resolves.toEqual({ fired: 1 });
+      expect((await getEvents(instanceId)).map(event => event.sequence)).toEqual([1, 2, 3, 4, 5]);
+      expect(await queryOne<{ version: number; next_event_sequence: number }>(
+        `SELECT version, next_event_sequence FROM ${TABLES.workflowInstances} WHERE id = ?`, [instanceId],
+      )).toEqual({ version: 1, next_event_sequence: 6 });
+    });
+
     it("should allocate unique sequential numbers for 60 sequential timer events", async () => {
       const instanceId = await createInstance();
 

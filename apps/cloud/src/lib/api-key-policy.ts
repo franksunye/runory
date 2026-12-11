@@ -1,4 +1,5 @@
 import { AuthorizationError, requireApiKeyScope, type ApiKeyScope, type Principal } from "@runory/platform-core";
+import { voiceIntakeWriteRestriction } from "./voice-intake-write-policy";
 
 /**
  * Map the existing public key scopes to bounded operations, independently of
@@ -19,6 +20,8 @@ export function workspaceApiKeyScope(method: string, pathname: string): ApiKeySc
   }
   if (/^\/(api-keys|access|permission-groups|integrations|lifecycle|restore|migration)(\/|$)/.test(path)) return null;
   if (["GET", "HEAD"].includes(method.toUpperCase())) return "workspace:read";
+  const recordPath = /^\/objects\/([^/]+)\/records(?:\/|$)/.exec(path);
+  if (recordPath && voiceIntakeWriteRestriction(recordPath[1])) return null;
   // A service_report is immediately visible on authorized customer links.
   // Agents prepare an internal handoff draft for the Owner instead.
   if (/^\/objects\/service_report\/records(?:\/|$)/.test(path)) return null;

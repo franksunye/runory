@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getRecord } from "@runory/platform-core";
+import { getRecord, requirePrincipal } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { getOrCreateRequestId, handleError, notFound } from "@/lib/http";
 
@@ -21,8 +21,11 @@ export async function GET(
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const { id, callId } = await params;
-    const { workspaceId } = await requireWorkspaceContext(request, id, "viewer");
-    const call = await getRecord(workspaceId, "voice_call", callId);
+    const { workspaceId, ctx } = await requireWorkspaceContext(request, id, "viewer");
+    const principal = requirePrincipal(ctx);
+    const call = await getRecord(workspaceId, "voice_call", callId, {
+      visibilityScope: { userId: principal.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
+    });
     if (!call) return notFound(`Voice call ${callId} not found`, requestId);
     const recordingUrl = typeof call.recording_reference === "string" ? call.recording_reference : "";
     if (!recordingUrl) return notFound("Recording not available", requestId);

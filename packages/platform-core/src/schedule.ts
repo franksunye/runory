@@ -354,21 +354,26 @@ export async function cancelSchedule(
 
 // ── Queries ──
 
-/**
- * Query schedule entries with filters.
- */
-export async function getScheduleEntries(
-  workspaceId: string,
-  filters: {
-    resourceId?: string;
-    subjectType?: string;
-    subjectId?: string;
-    status?: string;
-    from?: string;
-    to?: string;
-    limit?: number;
-  }
-): Promise<ScheduleEntry[]> {
+interface ScheduleFilters {
+  resourceId?: string;
+  subjectType?: string;
+  subjectId?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  overlap?: boolean;
+  limit?: number;
+}
+
+export async function getScheduleEntries(workspaceId: string, filters: ScheduleFilters): Promise<ScheduleEntry[]> {
+  return (await getScheduleEntryPage(workspaceId, filters)).entries;
+}
+
+/** By default, dates bound the entire visit. Overlap mode includes any part of a visit within [from, to). */
+export async function getScheduleEntryPage(workspaceId: string, filters: ScheduleFilters): Promise<{
+  entries: ScheduleEntry[];
+  hasMore: boolean;
+}> {
   const conditions: string[] = ["workspace_id = ?"];
   const args: unknown[] = [workspaceId];
 
@@ -389,11 +394,11 @@ export async function getScheduleEntries(
     args.push(filters.status);
   }
   if (filters.from) {
-    conditions.push("start_at >= ?");
+    conditions.push(filters.overlap ? "julianday(end_at) > julianday(?)" : "start_at >= ?");
     args.push(filters.from);
   }
   if (filters.to) {
-    conditions.push("end_at <= ?");
+    conditions.push(filters.overlap ? "julianday(start_at) < julianday(?)" : "end_at <= ?");
     args.push(filters.to);
   }
 
@@ -401,14 +406,14 @@ export async function getScheduleEntries(
   const limit = Number.isFinite(requestedLimit)
     ? Math.max(1, Math.min(Math.trunc(requestedLimit!), 2_000))
     : 1_000;
-  args.push(limit);
+  args.push(limit + 1);
 
   const sql = `SELECT * FROM ${TABLES.scheduleEntries}
                WHERE ${conditions.join(" AND ")}
                ORDER BY start_at ASC
                LIMIT ?`;
   const rows = await queryAll<ScheduleEntryRow>(sql, args);
-  return rows.map(mapScheduleEntry);
+  return { entries: rows.slice(0, limit).map(mapScheduleEntry), hasMore: rows.length > limit };
 }
 
 /**

@@ -1,0 +1,26 @@
+.panel { min-width: 0; display: grid; gap: .8rem; padding-top: 1.2rem; border-top: 1px solid var(--dispatch-line, #e7e4ec); }
+.heading { display: flex; align-items: center; gap: .45rem; color: var(--dispatch-ink, #252332); }
+.heading h2 { margin: 0; font-size: .875rem; font-weight: 650; }
+.list { list-style: none; padding: 0; margin: 0; display: grid; gap: .65rem; }
+.item { border: 1px solid var(--dispatch-line, #e7e4ec); border-radius: .6rem; padding: .75rem; display: grid; gap: .5rem; background: var(--surface, white); }
+.meta, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.meta { justify-content: space-between; color: var(--dispatch-muted, #656172); font-size: .7rem; }
+.status { display: inline-flex; align-items: center; gap: .3rem; border-radius: 3rem; padding: .18rem .5rem; color: #574985; background: #f4f2fa; }
+.status[data-closed="true"] { color: #44685a; background: #eef5f0; }
+.reason { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8125rem; line-height: 1.55; }
+.muted, .message, .hint { margin: 0; font-size: .75rem; line-height: 1.55; color: var(--dispatch-muted, #656172); overflow-wrap: anywhere; }
+.hint { font-size: .6875rem; }
+.message[data-error="true"] { color: #a13d3d; }
+.form { display: grid; gap: .7rem; }
+.form label { display: grid; gap: .35rem; font-size: .75rem; color: var(--dispatch-muted, #656172); }
+.form :is(input, textarea, select) { min-width: 0; width: 100%; font: inherit; font-size: .8125rem; color: var(--dispatch-ink, #252332); padding: .55rem .65rem; border: 1px solid var(--dispatch-line, #e7e4ec); border-radius: .4rem; background: var(--surface, white); }
+.form textarea { resize: vertical; min-height: 5rem; }
+.addButton, .saveButton, .textButton, .quietButton, .workLink { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; min-height: 2.3rem; padding: .3rem .2rem; font-size: .75rem; line-height: 1.4; cursor: pointer; }
+.textButton, .workLink { color: #4936a8; }
+.quietButton { color: var(--dispatch-muted, #656172); }
+.workLink { width: fit-content; }
+.addButton { border: 1px solid var(--dispatch-line, #e7e4ec); border-radius: .4rem; color: #4936a8; background: var(--surface, white); }
+.saveButton { border: 1px solid #4936a8; border-radius: .4rem; padding-inline: .7rem; background: #4936a8; color: white; }
+.panel button:disabled { opacity: .55; cursor: wait; }
+.panel :is(button, a, input, textarea, select):focus-visible { outline: 2px solid #4936a8; outline-offset: 3px; }
+@media (pointer: coarse) { .addButton, .saveButton, .textButton, .quietButton, .workLink, .form :is(input, select) { min-height: 2.75rem; } }

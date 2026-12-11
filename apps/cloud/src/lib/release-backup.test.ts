@@ -43,8 +43,8 @@ beforeEach(async () => {
   const source = actual.createClient({ url: `file:${sourcePath}`, intMode: "bigint" });
   try {
     await source.executeMultiple(`
-      CREATE TABLE sys_schema_migrations (id TEXT PRIMARY KEY);
-      INSERT INTO sys_schema_migrations VALUES ('synthetic-migration');
+      CREATE TABLE sys_schema_migrations (version TEXT PRIMARY KEY, name TEXT, checksum TEXT, applied_at TEXT);
+      INSERT INTO sys_schema_migrations VALUES ('0001', 'synthetic-migration', '${"b".repeat(64)}', '2026-12-11');
       CREATE TABLE cat_catalog_items (id TEXT PRIMARY KEY);
       INSERT INTO cat_catalog_items VALUES ('synthetic-module');
       CREATE TABLE cat_catalog_versions (id TEXT PRIMARY KEY);
@@ -136,6 +136,13 @@ describe("production release database backup gate", () => {
       catalogItems: 1, catalogVersions: 1, installations: 1,
       sourceWrites: false, reopenedAndVerified: true, remoteReadbackVerified: true,
       attachmentBytesIncluded: false, providerDisasterRecoveryVerified: false,
+      preflight: {
+        migrations: {
+          tableFound: true, schemaRecognized: true, totalRows: 1,
+          applied: [{ version: "0001", checksum: "b".repeat(64) }], unrecognizedRows: 0, omittedRows: 0,
+        },
+        attachments: { tableFound: false, schemaRecognized: false, totalRows: 0, attachmentBytesVerified: false },
+      },
     });
     expect(digest(await readFile(sourcePath))).toBe(sourceDigest);
     expect(opened).toHaveLength(3);

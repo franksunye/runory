@@ -4,6 +4,17 @@ This changelog covers Runory Cloud and the self-hosted engineering preview. Runo
 
 For the v0.1 release definition and acceptance matrix, see [v0.1.0 Cloud Early Access](./releases/v0.1.0-cloud-early-access.md). For concepts and terminology used here, see [Concepts](./concepts.md).
 
+## Product experience release candidate — 2026-12-11
+
+This candidate connects call intake, dispatch and field handoff in the existing product. Production promotion is tracked in [release issue #16](https://github.com/franksunye/runory/issues/16) and requires the exact commit's Release Gate and a verified production database backup.
+
+- **Calls and dispatch.** Calls show recorded customer, site, equipment and intake evidence. A candidate technician/time opens the linked work order's existing Plan & dispatch form for confirmation. The governed command creates the real Visit and its execution tasks; conflicts remain tentative and visible. Call and calendar views retain links through the work order, including multiple Visits.
+- **Human follow-up.** Call reviewers can save a reason, priority and callback window, start handling it, and complete or cancel it. Changes persist with the signed-in reviewer's audit identity. Closing all follow-ups marks the call resolved. These records do not send a notification or place a call.
+- **Field evidence and customer handoff.** Technicians submit the dispatch-pinned completion form from the mobile Visit. Authorized Agents can inspect field evidence and prepare a report through the two new `field_handoff` MCP tools. An organization Owner edits and publishes the customer version in the work order's Customer handoff tab. Existing customer access links expose published reports only.
+- **Release compatibility.** The production dependency update and browser-journey fix preserve the existing release gate. Migration compatibility is verified before promotion because the deployed product predates this candidate.
+
+Availability cards compare visible Runory calendar entries. They do not certify technician qualifications, reserve an external calendar, or notify the customer. Rule-changing through an Agent remains outside this release.
+
 ## Self-hosted B1 engineering preview — 2026-11-25
 
 The source-pinned preview bundles FSM and Sales Quote for a single Linux amd64 Docker/Compose instance with local SQLite and attachment storage. Two separate Codex sessions installed the public bundle, used real Owner authorization, and verified a synthetic customer in the browser and packaged MCP before and after restart. Both trials verified read-only write denial and immediate rejection of revoked keys. The release is scoped to engineering evaluation with synthetic data. [Official prerelease](https://github.com/franksunye/runory/releases/tag/self-host-preview-4263776cac8451c0bda3488a8d87406c6d120ab7) · [Installation guide](../deploy/self-host/AGENT-INSTALL.md) · [Acceptance record](./releases/agent-first-b1-acceptance-2026-11-25.md)
