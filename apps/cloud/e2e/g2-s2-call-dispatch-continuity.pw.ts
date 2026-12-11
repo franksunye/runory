@@ -142,7 +142,7 @@ test.describe("G2-S2 call follow-up and dispatch continuity", () => {
     });
 
     await test.step("Return to the same call and find the persisted visit and calendar backlink", async () => {
-      await page.getByRole("link", { name: /^(Return to call|返回来电)$/ }).click();
+      await page.getByRole("link", { name: /^(Return to call|返回来电)(?:\s*→)?$/ }).click();
       await expect(page).toHaveURL(new RegExp(`/calls/${fixture.callId}$`));
       await expect(page.getByRole("link", { name: /^(Visit record|查看上门记录)$/ })).toHaveAttribute("href", new RegExp(`/service-visits/${visitId}$`));
       await expect(page.getByText(/^(Schedule confirmed|排期已确认)$/)).toBeVisible();
