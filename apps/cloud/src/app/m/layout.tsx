@@ -236,7 +236,7 @@ export default function MobileLayout({
       {isOffline && (
         <div
           className="fixed left-1/2 top-0 z-[60] w-full max-w-[480px] -translate-x-1/2 bg-amber-500"
-          style={{ paddingTop: "env(safe-area-inset-top)" }}
+          style={{ paddingTop: "env(safe-area-inset-top)", top: "var(--runory-demo-banner-height, 0px)" }}
           role="status"
           aria-live="polite"
         >
@@ -256,7 +256,9 @@ export default function MobileLayout({
           onClick={handleRefresh}
           className="fixed left-1/2 z-[61] w-full max-w-[480px] -translate-x-1/2 bg-indigo-600"
           style={{
-            top: isOffline ? "calc(env(safe-area-inset-top) + 34px)" : "env(safe-area-inset-top)",
+            top: isOffline
+              ? "calc(var(--runory-demo-banner-height, 0px) + env(safe-area-inset-top) + 34px)"
+              : "calc(var(--runory-demo-banner-height, 0px) + env(safe-area-inset-top))",
           }}
           role="status"
           aria-live="polite"

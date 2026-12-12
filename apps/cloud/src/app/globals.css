@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
+/* The Demo notice remains visible above existing fixed navigation and sticky
+   record headers. Normal Cloud pages do not set this attribute or offset. */
+body[data-runory-demo] {
+  --runory-demo-banner-height: 2.25rem;
+}
+body[data-runory-demo] header.sticky {
+  top: var(--runory-demo-banner-height);
+}
+@media (min-width: 768px) {
+  body[data-runory-demo] header.md\:sticky {
+    top: var(--runory-demo-banner-height);
+  }
+}
+
 :root {
   /* ── Core Palette ── */
   --ink: #111827;

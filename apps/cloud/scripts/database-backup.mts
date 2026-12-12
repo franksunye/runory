@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { createDatabaseBackup, restoreDatabaseBackup, verifyDatabaseBackup, type DatabaseBackup } from "../../../packages/platform-core/src/database-backup";
+import { getDatabaseConnectionConfig } from "../../../packages/platform-core/src/database-connection-config";
 
 const [command, ...args] = process.argv.slice(2);
 function option(name: string): string | undefined {
@@ -41,8 +42,16 @@ async function main() {
   if (command === "restore") {
     backup = JSON.parse(gunzipSync(readFileSync(resolve(required("--input")))).toString("utf8"));
   } else {
-    const sourceUrl = option("--source") ?? process.env.LIBSQL_URL;
-    if (!sourceUrl) throw new Error("--source or LIBSQL_URL is required; there is no implicit database");
+    const explicitSource = option("--source");
+    // An explicitly local backup needs no remote credentials. For remote
+    // sources, credentials belong to the selected URL and must not be sent to
+    // an unrelated --source destination.
+    const configured = explicitSource?.startsWith("file:") ? undefined : getDatabaseConnectionConfig();
+    const sourceUrl = explicitSource ?? configured?.url;
+    if (!sourceUrl) throw new Error("--source, LIBSQL_URL or TURSO_DATABASE_URL is required; there is no implicit database");
+    if (explicitSource && configured?.authToken && explicitSource !== configured.url) {
+      throw new Error("Explicit remote source must match the configured database URL");
+    }
     sourceKind = sourceUrl.startsWith("file:") ? "local" : "remote-read-only";
     if (sourceKind === "local") {
       const sourcePath = sourceUrl.startsWith("file://") ? fileURLToPath(sourceUrl) : resolve(sourceUrl.slice(5));
@@ -50,7 +59,7 @@ async function main() {
     }
     const source = createClient({
       url: sourceUrl, intMode: "bigint",
-      ...(sourceKind === "local" ? {} : { authToken: process.env.LIBSQL_AUTH_TOKEN }),
+      ...(sourceKind === "local" ? {} : { authToken: configured?.authToken }),
     });
     try { backup = await createDatabaseBackup(source); } finally { source.close(); }
     save(resolve(required("--output")), gzipSync(JSON.stringify(backup)));

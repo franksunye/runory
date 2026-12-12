@@ -1,0 +1,36 @@
+id: demo-review-pack
+name: Demo Review Pack
+version: 1.0.0
+coreCompatibility: ">=0.1.0"
+description: "Explicit read-only review role for the dedicated synthetic service demonstration."
+recommended: false
+# The existing CRM/FSM/Quote/Voice Packs own all business records. This Pack
+# only composes their declared reads with the service-operations read model.
+modules: []
+permissionGroups:
+  - key: service_viewer
+    label: Demo Service Viewer
+    description: "Browse synthetic customers, calls, service records and team progress without changing them."
+    permissions:
+      - service_operations.read
+      - company.read
+      - contact.read
+      - task.read
+      - service_site.read
+      - asset.read
+      - technician.read
+      - work_order.read
+      - service_visit.read
+      - service_report.read
+      - voice_intake.read
+      - quote.read
+      - invoice.read
+workspaceSurfaces:
+  - key: planning
+    audience: [service_viewer]
+  - key: activity
+    audience: [service_viewer]
+marketplace:
+  category: field_service
+  license: runory_official
+  publisher: runory

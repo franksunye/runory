@@ -7,6 +7,7 @@ export * from "./tenancy";
 export * from "./migrations";
 export * from "./contracts";
 export * from "./platform-config";
+export * from "./database-connection-config";
 export * from "./db";
 export * from "./context";
 export * from "./errors";
@@ -81,3 +82,4 @@ export * from "./upgrade-policy";
 
 export * from "./field-handoff";
 export * from "./voice-follow-up";
+export * from "./demo-session";

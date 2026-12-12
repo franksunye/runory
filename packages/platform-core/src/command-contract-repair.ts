@@ -108,15 +108,16 @@ async function getExpectedSources(workspaceId: string): Promise<ExpectedSource[]
         sourceVersion: installation.module_version,
         contracts: manifest.domain?.commands ?? [],
       };
-    })
-    .filter((source) => source.contracts.length > 0);
+    });
   const platformServices = listPlatformServiceContractManifests().map((manifest) => ({
     sourceKind: "platform_service" as const,
     sourceId: manifest.id,
     sourceVersion: manifest.version,
     contracts: manifest.domain.commands,
   }));
-  return [...modules, ...platformServices];
+  // Snapshots represent Commands, not source registrations. Permission-only
+  // sources need no snapshot; any persisted rows they own remain orphaned.
+  return [...modules, ...platformServices].filter((source) => source.contracts.length > 0);
 }
 
 export async function inspectWorkspaceCommandContractRepair(

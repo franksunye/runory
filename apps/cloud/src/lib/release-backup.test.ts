@@ -111,6 +111,34 @@ describe("production release database backup gate", () => {
     expect(mocks.get).not.toHaveBeenCalled();
   });
 
+  it("backs up the native Turso pair using its own credential", async () => {
+    const result = await runReleaseBackup({
+      ...config, LIBSQL_URL: undefined, LIBSQL_AUTH_TOKEN: undefined,
+      TURSO_DATABASE_URL: config.LIBSQL_URL, TURSO_AUTH_TOKEN: "synthetic-native-turso-secret",
+    });
+    expect(result.status).toBe("PASS");
+    expect(opened[0].config).toMatchObject({ url: config.LIBSQL_URL, authToken: "synthetic-native-turso-secret" });
+    expect(JSON.stringify(result)).not.toContain("synthetic-native-turso-secret");
+  });
+
+  it("keeps the existing LIBSQL source when a different native Turso pair is present", async () => {
+    await runReleaseBackup({
+      ...config, TURSO_DATABASE_URL: "libsql://unused-native.invalid", TURSO_AUTH_TOKEN: "unused-native-token",
+    });
+    expect(opened[0].config).toMatchObject({ url: config.LIBSQL_URL, authToken: config.LIBSQL_AUTH_TOKEN });
+  });
+
+  it.each([
+    { LIBSQL_URL: undefined, TURSO_DATABASE_URL: config.LIBSQL_URL, TURSO_AUTH_TOKEN: "native-token" },
+    { LIBSQL_AUTH_TOKEN: undefined, TURSO_DATABASE_URL: config.LIBSQL_URL, TURSO_AUTH_TOKEN: "native-token" },
+    { LIBSQL_URL: undefined, LIBSQL_AUTH_TOKEN: undefined, TURSO_DATABASE_URL: config.LIBSQL_URL },
+    { LIBSQL_URL: undefined, LIBSQL_AUTH_TOKEN: undefined, TURSO_AUTH_TOKEN: "native-token" },
+  ])("rejects a partial selected pair without borrowing credentials or opening a source", async (overrides) => {
+    await expect(runReleaseBackup({ ...config, ...overrides })).rejects.toMatchObject({ stage: "configuration" });
+    expect(mocks.createClient).not.toHaveBeenCalled();
+    expect(mocks.put).not.toHaveBeenCalled();
+  });
+
   it.each([
     { LIBSQL_URL: undefined },
     { LIBSQL_AUTH_TOKEN: undefined },

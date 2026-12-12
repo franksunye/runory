@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TABLES } from "./contracts";
 import { db, execute, genId, now } from "./db";
 import { runMigrations } from "./migrations";
-import { loadModuleManifest } from "./installer";
+import { installPack, loadModuleManifest } from "./installer";
 import { syncWorkspaceCommandContracts } from "./command-contracts";
+import { listPlatformServiceContractManifests } from "./platform-service-contracts";
+import { getPackPermissionGroups } from "./permission-groups";
 import {
   inspectWorkspaceCommandContractRepair,
   repairWorkspaceCommandContracts,
@@ -100,6 +102,23 @@ describe("Workspace Command Contract repair", () => {
     expect(second.repairedSources).toEqual([]);
     expect(second.before.requiresRepair).toBe(false);
     expect(second.after.requiresRepair).toBe(false);
+  });
+
+  it("retains permission-only Platform Services without requiring Command snapshots", async () => {
+    const service = listPlatformServiceContractManifests()
+      .find((manifest) => manifest.id === "runory.service-operations")!;
+    expect(service.domain.commands).toEqual([]);
+    expect(service.permissions).toContain("service_operations.read");
+
+    await installPack(workspaceId, "demo-review-pack");
+    const groups = await getPackPermissionGroups(workspaceId, "demo-review-pack");
+    expect(groups.find((group) => group.groupKey === "service_viewer")?.permissions)
+      .toContain("service_operations.read");
+
+    const report = await inspectWorkspaceCommandContractRepair(workspaceId);
+    expect(report.sources.some((source) => source.sourceId === service.id)).toBe(false);
+    expect(report.requiresRepair).toBe(false);
+    expect((await repairWorkspaceCommandContracts(workspaceId)).repairedSources).toEqual([]);
   });
 
   it("detects and repairs incomplete and outdated source snapshots", async () => {

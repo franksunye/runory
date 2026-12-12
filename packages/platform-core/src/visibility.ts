@@ -58,11 +58,15 @@ const OPERATIONAL_OBJECTS = new Set([
   "service_report",
 ]);
 
-// These permissions are intentionally team-scoped. They represent dispatch
-// and supervisory work, which cannot be performed against an individual's
-// assigned queue only. Field execution permissions (for example visit.execute)
-// are deliberately excluded and remain resource-scoped.
+// These permissions are intentionally team-scoped: the explicit read model,
+// dispatch and supervisory work cannot use only an individual's assigned queue.
+// Field execution permissions (for example visit.execute) are deliberately
+// excluded and remain resource-scoped.
 const OPERATIONAL_TEAM_SCOPE_PERMISSIONS = new Set([
+  // The service-operations Platform Service declares explicit team queue and
+  // schedule reads. Business-record endpoints additionally require *.read.
+  // This grants no command, assignment or scheduling mutation.
+  "service_operations.read",
   "work_order.triage",
   "assignment.manage",
   "schedule.manage",

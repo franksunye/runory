@@ -65,6 +65,8 @@ Scopes are a ceiling on the creator's current permissions, not a replacement for
 
 Permission groups are pack-aware. A pack can declare `permissionGroups` (for example the CRM Lite Pack declares `sales_admin`, `sales_agent`, `sales_viewer`), each with a set of permissions like `company.read`, `deal.create`. Assignments are managed through the workspace permission-group assignment surface.
 
+The `runory.service-operations` Platform Service declares `service_operations.read` for team-wide operational queues and schedule projections inside the authorized Workspace. Business record endpoints still require the relevant object read permission. This capability grants no dispatch, assignment, form submission, approval or other write action; API-key scopes and tenant membership remain independent ceilings. The dedicated Demo assigns the manifest-declared `demo-review-pack:service_viewer` group while keeping its account's Workspace role `viewer`. An unassigned Viewer or Technician does not gain this team scope implicitly.
+
 Permission groups were added in v0.3.6 and let you scope members to a pack's capabilities without custom roles. Custom roles, field ACL, and record ACL are **not** available yet.
 
 A non-admin member with no assigned business role has no business-command permissions. Removing the last role revokes its authority immediately; it does not restore legacy unrestricted access. For workspaces created before this rule, an administrator must explicitly assign the intended installed business role before members resume governed actions. No automatic blanket grant is applied during migration.
