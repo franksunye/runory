@@ -8,6 +8,7 @@ import { Users, Check, ChevronDown, ChevronRight, Loader2, LogIn } from "lucide-
 import { useI18n } from "@/i18n/locale-provider";
 import type { MessageKey } from "@/i18n/messages";
 import UserAvatar from "./UserAvatar";
+import { clearDeviceDrafts } from "@/lib/mobile-device-draft";
 
 interface Persona {
   id: string;
@@ -151,6 +152,7 @@ export default function PersonaSwitcher({ variant = "floating" }: { variant?: "f
           body: JSON.stringify({ personaId }),
         });
         if (res.ok) {
+          clearDeviceDrafts();
           // Reload the page so all data is re-fetched with the new identity
           window.location.reload();
         }

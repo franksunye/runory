@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ApiFetchError, apiFetch, apiPost, apiPatch, apiDelete } from "@/lib/api-fetch";
+import { activateDeviceDraftIdentity, deviceDraftSnapshot, isDeviceDraftIdentityActive, readDeviceDraft, writeDeviceDraft, type DeviceDraftScope } from "@/lib/mobile-device-draft";
 
 // ── Helpers ──
 
@@ -18,6 +19,7 @@ function mockResponse(ok: boolean, status: number, body: unknown): Response {
     ok,
     status,
     statusText: statusTexts[status] ?? "Unknown",
+    headers: new Headers(),
     json: async () => body,
     clone: function () {
       return this;
@@ -39,6 +41,7 @@ function mockHtmlResponse(status: number): Response {
     ok: false,
     status,
     statusText: statusTexts[status] ?? "Unknown",
+    headers: new Headers(),
     json: async () => {
       throw new SyntaxError(
         "Unexpected token '<', '<!DOCTYPE'... is not valid JSON",
@@ -53,6 +56,7 @@ function mockHtmlResponse(status: number): Response {
 beforeEach(() => {
   vi.restoreAllMocks();
 });
+afterEach(() => vi.unstubAllGlobals());
 
 // ── apiFetch ──
 
@@ -317,5 +321,83 @@ describe("apiDelete", () => {
 
     const result = await apiDelete("/api/test");
     expect(result).toEqual(mockData);
+  });
+});
+
+describe("device recovery follows authoritative authentication and workspace access", () => {
+  function device() {
+    const data = new Map<string, string>();
+    const storage = {
+      get length() { return data.size; },
+      key: (index: number) => [...data.keys()][index] ?? null,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+      removeItem: (key: string) => { data.delete(key); },
+    };
+    vi.stubGlobal("window", {localStorage: storage, dispatchEvent: vi.fn()});
+    const scope: DeviceDraftScope = {
+      userId: "tech-a", workspaceId: "workspace-a", workspaceRouteId: "friendly-a", workItemId: "task-a", workItemVersion: 1,
+      formDefinitionId: "form", formVersionId: null, subjectType: null, subjectId: null,
+      schema: JSON.stringify({blocks: [{id: "note", block_type: "field", field_type: "text"}]}),
+    };
+    const lease = activateDeviceDraftIdentity(scope.userId)!;
+    writeDeviceDraft(scope, lease, deviceDraftSnapshot([{id: "note", block_type: "field", field_type: "text"}], {note: "Unsent"}));
+    return {storage, scope, lease};
+  }
+
+  it("pauses expired sessions without exposing copies and permits same-user recovery after fresh authentication", async () => {
+    const {scope, lease} = device();
+    vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({error: {message: "Sign in"}}), {status: 401}));
+    await expect(apiFetch("/api/workspaces/workspace-a/my-work/task-a")).rejects.toThrow("Sign in");
+    expect(isDeviceDraftIdentityActive(lease)).toBe(false);
+    expect(readDeviceDraft(scope, lease).status).toBe("unavailable");
+    const reauthenticated = activateDeviceDraftIdentity(scope.userId)!;
+    expect(readDeviceDraft(scope, reauthenticated).status).toBe("found");
+  });
+
+  it("also pauses when the session endpoint returns authenticated:false with HTTP 200", async () => {
+    const {scope, lease} = device();
+    vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({success: true, data: {authenticated: false}})));
+    await apiFetch("/api/auth/me");
+    expect(isDeviceDraftIdentityActive(lease)).toBe(false);
+    expect(readDeviceDraft(scope, activateDeviceDraftIdentity(scope.userId)!).status).toBe("found");
+  });
+
+  it.each(["/api/auth/logout", "/api/auth/sessions"])("clears all device copies on acknowledged sign-out through %s", async (url) => {
+    const {storage, lease} = device();
+    vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({success: true})));
+    await apiPost(url);
+    expect(storage.length).toBe(0);
+    expect(isDeviceDraftIdentityActive(lease)).toBe(false);
+  });
+
+  it("honors the server's explicit UI-clear header", async () => {
+    const {storage} = device();
+    vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({success: true}), {headers: {"X-Runory-Clear-UI-State": "true"}}));
+    await apiFetch("/api/auth/logout");
+    expect(storage.length).toBe(0);
+  });
+
+  it.each([403, 404])("clears revoked/removed workspace copies on an authoritative access response %s, keeping another workspace", async (status) => {
+    const {scope, lease} = device();
+    const other = {...scope, workspaceId: "workspace-b", workspaceRouteId: "friendly-b"};
+    writeDeviceDraft(other, lease, deviceDraftSnapshot([{id: "note", block_type: "field"}], {note: "Keep"}));
+    vi.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({error: {message: "Unavailable"}}), {status}));
+    await expect(apiFetch("/api/workspaces/friendly-a", {cache: "no-store"})).rejects.toThrow("Unavailable");
+    expect(isDeviceDraftIdentityActive(lease)).toBe(false);
+    const fresh = activateDeviceDraftIdentity(scope.userId)!;
+    expect(readDeviceDraft(scope, fresh).status).toBe("none");
+    expect(readDeviceDraft(other, fresh).status).toBe("found");
+  });
+
+  it("does not erase unsent inputs for ordinary command permission errors or network failures", async () => {
+    const {scope, lease} = device();
+    const fetch = vi.spyOn(global, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({error: {message: "Forbidden"}}), {status: 403}));
+    await expect(apiPost("/api/workspaces/workspace-a/commands/form_submission.save_draft", {})).rejects.toThrow("Forbidden");
+    expect(readDeviceDraft(scope, lease).status).toBe("found");
+    fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(apiFetch("/api/workspaces/workspace-a")).rejects.toThrow("Failed to fetch");
+    expect(readDeviceDraft(scope, lease).status).toBe("found");
+    expect(isDeviceDraftIdentityActive(lease)).toBe(true);
   });
 });

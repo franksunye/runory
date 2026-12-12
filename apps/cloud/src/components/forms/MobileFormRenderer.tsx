@@ -31,6 +31,11 @@ import {
 import { fieldRecordLabel } from "./field-record-label";
 import { useI18n } from "@/i18n/locale-provider";
 import type { AttachmentUploadPolicy } from "@/lib/attachment-upload-policy";
+import {
+  acknowledgeDeviceDraft, DEVICE_DRAFT_CLEAR_EVENT, DEVICE_DRAFT_IDENTITY_KEY,
+  deviceDraftSnapshot, discardDeviceDraft, enableDeviceDraft, hasDeviceDraftIdentityChanged, readDeviceDraft, writeDeviceDraft,
+  type DeviceDraftLease, type DeviceDraftScope, type DeviceDraftWrite,
+} from "@/lib/mobile-device-draft";
 
 // ── Internal answer value types ──
 
@@ -87,7 +92,7 @@ function uploadedEvidenceCount(files: EvidenceEntry[]): number {
   return new Set(files.filter((file) => file.status === "uploaded").map((file) => file.id)).size;
 }
 
-type DraftSaveStatus = "idle" | "saving" | "saved" | "error";
+type DraftSaveStatus = "idle" | "unsaved" | "saving" | "saved" | "error";
 
 export interface DraftContext {
   formDefinitionId: string;
@@ -114,6 +119,9 @@ export interface MobileFormRendererProps {
    */
   draftContext?: DraftContext;
   onSaveDraft?: (answers: Record<string, unknown>) => Promise<boolean>;
+  deviceDraft?: { scope: DeviceDraftScope; lease: DeviceDraftLease };
+  deviceDraftInitiallyEnabled?: boolean;
+  deviceDraftRecoveryWarning?: { incompleteEvidence: number; signatureOmitted: boolean };
 }
 
 // ── Helpers ──
@@ -186,6 +194,9 @@ export function MobileFormRenderer({
   workspaceId,
   draftContext,
   onSaveDraft,
+  deviceDraft,
+  deviceDraftInitiallyEnabled = false,
+  deviceDraftRecoveryWarning,
 }: MobileFormRendererProps) {
   const [answers, setAnswers] = useState<Record<string, unknown>>(
     initialAnswers ?? {}
@@ -230,23 +241,76 @@ export function MobileFormRenderer({
 
   // ── Draft auto-save (v0.5.1 Spec §5.4) ──
   const [draftStatus, setDraftStatus] = useState<DraftSaveStatus>("idle");
+  const [deviceEnabled, setDeviceEnabled] = useState(deviceDraftInitiallyEnabled);
+  const [deviceStatus, setDeviceStatus] = useState<DeviceDraftWrite | "idle" | "server">("idle");
+  const [identityEnded, setIdentityEnded] = useState(false);
+  const identityEndedRef = useRef(false);
+  const acknowledgedDeviceSnapshot = useRef<string | null>(null);
   const draftEnabled = Boolean(draftContext && onSaveDraft);
   // Latest answers/saver kept in refs so the save routine is stable and always
   // operates on current state without re-creating on every keystroke.
   const answersRef = useRef(answers);
   answersRef.current = answers;
+  const mountedAnswers = useRef(answers);
   const onSaveDraftRef = useRef(onSaveDraft);
   onSaveDraftRef.current = onSaveDraft;
   // Tracks whether there are unsaved edits since the last successful save.
   const dirtyRef = useRef(false);
+  const draftSaveInFlight = useRef(false);
   // Debounce timer for change-triggered saves.
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Guards against immediately re-saving a just-restored draft on first mount.
-  const skipFirstChangeRef = useRef(draftEnabled);
+  // Compare actual edits, including under Strict Mode's repeated effects.
+  // Restoring inputs or changing callback identity does not send a command.
+  const lastObservedAnswers = useRef(answers);
+
+  const snapshotForDevice = useCallback((raw: Record<string, unknown>) => {
+    const snapshot = deviceDraftSnapshot(schema.blocks, raw);
+    // Keep recovery warnings across another interruption. Missing Files cannot
+    // be inferred to have been replaced by a later, different upload.
+    snapshot.incompleteEvidence = Math.max(snapshot.incompleteEvidence, deviceDraftRecoveryWarning?.incompleteEvidence ?? 0);
+    snapshot.signatureOmitted ||= deviceDraftRecoveryWarning?.signatureOmitted ?? false;
+    return snapshot;
+  }, [schema.blocks, deviceDraftRecoveryWarning]);
+
+  const saveDeviceCopy = useCallback(() => {
+    if (!deviceEnabled || !deviceDraft || identityEndedRef.current) return;
+    if (!deviceDraftInitiallyEnabled && answersRef.current === mountedAnswers.current) return;
+    const snapshot = snapshotForDevice(answersRef.current);
+    if (acknowledgedDeviceSnapshot.current === JSON.stringify(snapshot)) return;
+    setDeviceStatus(writeDeviceDraft(deviceDraft.scope, deviceDraft.lease, snapshot));
+  }, [deviceEnabled, deviceDraft, snapshotForDevice, deviceDraftInitiallyEnabled]);
+
+  // Persist small JSON inputs after each edit. pagehide also captures the last
+  // edit; neither path sends a business request or stores a File/blob URL.
+  useEffect(() => { saveDeviceCopy(); }, [answers, saveDeviceCopy]);
+  useEffect(() => {
+    if (!deviceDraft) return;
+    const endIdentity = () => {
+      identityEndedRef.current = true;
+      dirtyRef.current = false;
+      setIdentityEnded(true);
+      setDeviceEnabled(false);
+      setAnswers({});
+    };
+    const onStorage = (event: StorageEvent) => {
+      if ((event.key === DEVICE_DRAFT_IDENTITY_KEY || event.key === null) && hasDeviceDraftIdentityChanged(deviceDraft.lease)) endIdentity();
+      else if (readDeviceDraft(deviceDraft.scope, deviceDraft.lease).status === "disabled") setDeviceEnabled(false);
+    };
+    window.addEventListener("pagehide", saveDeviceCopy);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(DEVICE_DRAFT_CLEAR_EVENT, endIdentity);
+    return () => {
+      window.removeEventListener("pagehide", saveDeviceCopy);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(DEVICE_DRAFT_CLEAR_EVENT, endIdentity);
+    };
+  }, [deviceDraft, saveDeviceCopy]);
 
   const doSaveDraft = useCallback(async () => {
     if (!draftContext || !onSaveDraftRef.current) return;
-    if (!dirtyRef.current) return;
+    if (identityEndedRef.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return;
+    if (!dirtyRef.current || draftSaveInFlight.current) return;
+    draftSaveInFlight.current = true;
     setDraftStatus("saving");
     try {
       const snapshot = answersRef.current;
@@ -254,25 +318,36 @@ export function MobileFormRenderer({
       if (ok && answersRef.current === snapshot) {
         dirtyRef.current = false;
         setDraftStatus("saved");
+        if (deviceDraft) {
+          const localSnapshot = snapshotForDevice(snapshot);
+          const cleared = acknowledgeDeviceDraft(deviceDraft.scope, deviceDraft.lease, localSnapshot);
+          if (cleared) {
+            acknowledgedDeviceSnapshot.current = JSON.stringify(localSnapshot);
+            setDeviceStatus("server");
+          }
+        }
       } else if (!ok) {
         setDraftStatus("error");
+      } else {
+        setDraftStatus("unsaved");
       }
     } catch {
       // Errors are surfaced only in the status indicator (Spec §5.4).
       setDraftStatus("error");
+    } finally {
+      draftSaveInFlight.current = false;
     }
-  }, [draftContext]);
+  }, [draftContext, deviceDraft, snapshotForDevice]);
 
   // Change-triggered debounced save (a few seconds after the user stops
   // editing). The first effect run after mount is skipped so a restored draft
   // is not immediately re-written back to the server.
   useEffect(() => {
     if (!draftEnabled) return;
-    if (skipFirstChangeRef.current) {
-      skipFirstChangeRef.current = false;
-      return;
-    }
+    if (lastObservedAnswers.current === answers) return;
+    lastObservedAnswers.current = answers;
     dirtyRef.current = true;
+    setDraftStatus("unsaved");
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       void doSaveDraft();
@@ -385,6 +460,7 @@ export function MobileFormRenderer({
 
   // ── Submit handler ──
   const handleSubmit = useCallback(() => {
+    if (identityEndedRef.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return;
     const validationErrors = validate();
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) {
@@ -397,7 +473,7 @@ export function MobileFormRenderer({
       return;
     }
     onSubmit(answers);
-  }, [validate, answers, onSubmit]);
+  }, [validate, answers, onSubmit, deviceDraft]);
 
   // ── Field answer getter ──
   const getFieldAnswer = useCallback(
@@ -1250,7 +1326,10 @@ export function MobileFormRenderer({
     let icon: React.ReactNode = null;
     let text = "";
     let className = "text-slate-400";
-    if (draftStatus === "saving") {
+    if (draftStatus === "unsaved") {
+      text = zh ? "有未保存的更改" : "Unsaved changes";
+      className = "text-amber-700";
+    } else if (draftStatus === "saving") {
       icon = <Loader2 size={12} className="animate-spin" />;
       text = t("form.draftSaving");
       className = "text-indigo-500";
@@ -1277,11 +1356,50 @@ export function MobileFormRenderer({
     );
   };
 
+  if (identityEnded) {
+    return <section role="alert" className="app-card m-4 p-4 text-sm">
+      <p>{zh ? "登录身份已改变，请重新载入后继续。" : "Your sign-in changed. Reload before continuing."}</p>
+      <button type="button" onClick={() => window.location.reload()} className="mt-3 min-h-11 font-semibold text-indigo-700">
+        {zh ? "重新载入" : "Reload"}
+      </button>
+    </section>;
+  }
+
   return (
     <div className="flex min-h-[100dvh] flex-col">
       {/* Form body */}
       <div className="flex-1 space-y-4 px-4 py-4">
+        {deviceDraft && <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+          <label className="flex min-h-11 items-start gap-3">
+            <input type="checkbox" checked={deviceEnabled} className="mt-1 h-5 w-5" onChange={(event) => {
+              const enabled = event.target.checked;
+              setDeviceEnabled(enabled);
+              acknowledgedDeviceSnapshot.current = null;
+              if (enabled) enableDeviceDraft(deviceDraft.scope, deviceDraft.lease);
+              if (!enabled) { discardDeviceDraft(deviceDraft.scope, deviceDraft.lease); setDeviceStatus("idle"); }
+            }} />
+            <span>{zh ? "在此设备保留未发送的输入，最长 24 小时。" : "Keep unsent entries on this device for up to 24 hours."}
+              <span className="mt-1 block text-xs text-slate-500">{zh ? "仅在私人设备开启。照片文件和签名不会保留；退出登录会清除副本。" : "Use a private device. Photo files and signatures are not retained; signing out clears copies."}</span>
+            </span>
+          </label>
+          {deviceEnabled && <p role="status" aria-live="polite" className={`mt-2 text-xs ${deviceStatus === "full" || deviceStatus === "unavailable" ? "text-red-600" : "text-slate-600"}`}>
+            {deviceStatus === "saved" ? (zh ? "已保留设备副本，尚未确认提交。" : "Device copy kept. Submission is not confirmed.")
+              : deviceStatus === "server" ? (zh ? "草稿已保存到服务器，设备副本已清除。" : "Draft saved to the server; device copy cleared.")
+              : deviceStatus === "full" || deviceStatus === "unavailable" ? (zh ? "无法保留设备副本。请保持此页面打开并重试服务器保存。" : "Device copy unavailable. Keep this page open and retry the server save.")
+              : deviceStatus === "closed" ? (zh ? "此任务已有提交，请重新载入。" : "This task already has a submission. Reload it.")
+              : deviceStatus === "disabled" ? (zh ? "此设备上的恢复功能已关闭。可重新勾选以开启。" : "Recovery was turned off on this device. Select the option again to enable it.")
+              : (zh ? "设备副本仅用于恢复输入，不会自动提交。" : "Recovery keeps inputs only; it never submits automatically.")}
+          </p>}
+        </section>}
+        {deviceDraftRecoveryWarning && (deviceDraftRecoveryWarning.incompleteEvidence > 0 || deviceDraftRecoveryWarning.signatureOmitted) &&
+          <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+            {deviceDraftRecoveryWarning.incompleteEvidence > 0 && (zh ? "部分照片尚未上传，无法从设备副本恢复。请重新选择并上传。 " : "Some photos had not finished uploading and could not be recovered. Select and upload them again. ")}
+            {deviceDraftRecoveryWarning.signatureOmitted && (zh ? "请重新填写签名确认。" : "Enter the signature acknowledgement again.")}
+          </p>}
         {renderDraftIndicator()}
+        {(draftStatus === "error" || (deviceDraftInitiallyEnabled && draftStatus === "idle")) && <button type="button" disabled={submitting} onClick={() => { dirtyRef.current = true; void doSaveDraft(); }} className="min-h-11 text-sm font-semibold text-indigo-700">
+          {draftStatus === "error" ? (zh ? "重试保存草稿" : "Retry saving draft") : (zh ? "将恢复的输入保存为草稿" : "Save recovered entries as a draft")}
+        </button>}
         {renderedBlocks}
       </div>
 

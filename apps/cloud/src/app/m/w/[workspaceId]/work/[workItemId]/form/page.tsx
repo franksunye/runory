@@ -7,7 +7,7 @@
 // renders the MobileFormRenderer, and on submit creates an immutable form
 // submission then completes the work item.
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -24,6 +24,11 @@ import { MobileFormRenderer } from "@/components/forms/MobileFormRenderer";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
 import { apiFetch, apiPost } from "@/lib/api-fetch";
+import {
+  activateDeviceDraftIdentity, canRecoverDeviceDraft, discardDeviceDraft, hasDeviceDraftIdentityChanged, readDeviceDraft,
+  DEVICE_DRAFT_CLEAR_EVENT, DEVICE_DRAFT_IDENTITY_KEY,
+  type DeviceDraftAccess, type DeviceDraftLease, type DeviceDraftScope, type DeviceDraftSnapshot,
+} from "@/lib/mobile-device-draft";
 
 export const dynamic = "force-dynamic";
 
@@ -291,6 +296,18 @@ function MobileFormPage() {
   const [initialAnswers, setInitialAnswers] = useState<
     Record<string, unknown> | undefined
   >(undefined);
+  const [deviceDraft, setDeviceDraft] = useState<{ scope: DeviceDraftScope; lease: DeviceDraftLease }>();
+  const [devicePrompt, setDevicePrompt] = useState<{ snapshot: DeviceDraftSnapshot; updatedAt: number } | null>(null);
+  const [deviceRecovered, setDeviceRecovered] = useState<DeviceDraftSnapshot | null>(null);
+  const [deviceNotice, setDeviceNotice] = useState<"stale" | "unavailable" | null>(null);
+  const loadRun = useRef(0);
+  const draftContext = useMemo(() => workItem && formDefId ? {
+    formDefinitionId: formDefId,
+    bindingId: workItem.form_binding_id ?? undefined,
+    subjectType: workItem.subject_type ?? undefined,
+    subjectId: workItem.subject_id ?? undefined,
+    workItemId: workItem.id,
+  } : undefined, [workItem, formDefId]);
 
   const showToast = useCallback(
     (type: "success" | "error", message: string) => {
@@ -303,25 +320,39 @@ function MobileFormPage() {
   // ── Load work item + form definition ──
 
   const load = useCallback(async () => {
+    const run = ++loadRun.current;
+    const current = () => run === loadRun.current;
     try {
       setState("loading");
       setErrorMessage(null);
+      setDeviceDraft(undefined);
+      setDevicePrompt(null);
+      setDeviceRecovered(null);
+      setDeviceNotice(null);
+      setDraftPrompt(null);
+      setInitialAnswers(undefined);
+      draftId.current = null;
 
-      // 1. Fetch the work item
-      const wiJson = await apiFetch<{
-        success: boolean;
-        error?: { message: string };
-        data: WorkItemDetail;
-      }>(
-        `/api/workspaces/${workspaceId}/my-work/${workItemId}`,
-        { cache: "no-store" }
-      );
+      // 1. Revalidate identity and the task online before inspecting any device
+      // copy. The service worker does not cache either authenticated response.
+      const [wiJson, accessJson] = await Promise.all([
+        apiFetch<{success: boolean; error?: {message: string}; data: WorkItemDetail}>(
+          `/api/workspaces/${workspaceId}/my-work/${workItemId}`, { cache: "no-store" },
+        ),
+        apiFetch<{success: boolean; data: DeviceDraftAccess}>(
+          `/api/workspaces/${workspaceId}`, { cache: "no-store" },
+        ),
+      ]);
+      if (!current()) return;
       if (!wiJson.success) {
         throw new Error(
           wiJson.error?.message ?? "Failed to load work item"
         );
       }
       const item = wiJson.data as WorkItemDetail;
+      if (!accessJson.success || !accessJson.data.currentUser?.userId) throw new Error("Sign in again to open this form.");
+      const access = accessJson.data;
+      const lease = activateDeviceDraftIdentity(access.currentUser!.userId);
       setWorkItem(item);
 
       // Visits submit against the version pinned by Plan & dispatch, not a
@@ -339,6 +370,7 @@ function MobileFormPage() {
           `/api/workspaces/${workspaceId}/service-visits/${item.subject_id}/execution`,
           { cache: "no-store" }
         );
+        if (!current()) return;
         const requirement = executionJson.data?.requirements?.find((entry) => entry.id === item.step_id);
         if (!requirement?.form_version_id) {
           throw new Error("The dispatched form snapshot is unavailable. Refresh the visit or contact dispatch.");
@@ -374,6 +406,7 @@ function MobileFormPage() {
             { cache: "no-store" }
           ),
         ]);
+        if (!current()) return;
         if (!bindingsJson.success || !definitionsJson.success) {
           throw new Error("Failed to load form bindings or definitions");
         }
@@ -393,6 +426,7 @@ function MobileFormPage() {
         `/api/workspaces/${workspaceId}/forms/definitions/${formKey}${resolvedFormVersionId ? `?versionId=${encodeURIComponent(resolvedFormVersionId)}` : ""}`,
         { cache: "no-store" }
       );
+      if (!current()) return;
       if (!defJson.success) {
         throw new Error("Failed to load form definition schema");
       }
@@ -418,12 +452,14 @@ function MobileFormPage() {
           const response = await apiFetch<{data: Record<string, unknown>}>(
             `/api/workspaces/${workspaceId}/forms/submissions/${encodeURIComponent(visitDraftId)}`, {cache: "no-store"},
           );
+          if (!current()) return;
           if (response.data.status === "draft") draft = response.data;
         } else if (!resolvedFormVersionId) {
           const response = await apiFetch<{data: Array<Record<string, unknown>>}>(
             `/api/workspaces/${workspaceId}/forms/submissions?workItemId=${encodeURIComponent(workItemId)}&status=draft`,
             {cache: "no-store"},
           );
+          if (!current()) return;
           draft = response.data[0];
         }
         if (draft) {
@@ -453,8 +489,28 @@ function MobileFormPage() {
         // Draft recovery is best-effort; never block form rendering on it.
       }
 
+      if (!current()) return;
+      if (lease && hasDeviceDraftIdentityChanged(lease)) throw new Error("Your sign-in changed. Reload before continuing.");
+      if (canRecoverDeviceDraft(access, item)) {
+        if (!lease) setDeviceNotice("unavailable");
+        else {
+          const scope: DeviceDraftScope = {
+            userId: access.currentUser!.userId, workspaceId: access.id,
+            workspaceRouteId: workspaceId,
+            workItemId: item.id, workItemVersion: item.version,
+            formDefinitionId: definition.id, formVersionId: resolvedFormVersionId,
+            subjectType: item.subject_type, subjectId: item.subject_id,
+            schema: JSON.stringify(formSchema),
+          };
+          setDeviceDraft({scope, lease});
+          const recovery = readDeviceDraft(scope, lease);
+          if (recovery.status === "found") setDevicePrompt(recovery);
+          if (recovery.status === "stale" || recovery.status === "unavailable") setDeviceNotice(recovery.status);
+        }
+      }
       setState("ready");
     } catch (e) {
+      if (!current()) return;
       setErrorMessage(
         e instanceof Error ? e.message : "An unexpected error occurred"
       );
@@ -464,11 +520,37 @@ function MobileFormPage() {
 
   useEffect(() => {
     void load();
+    return () => { loadRun.current += 1; };
   }, [load]);
+
+  useEffect(() => {
+    const endIdentity = () => {
+      // Also cancel an older in-flight load so logout cannot reactivate a
+      // storage lease from a response requested before the sign-in changed.
+      loadRun.current += 1;
+      setInitialAnswers(undefined);
+      setDevicePrompt(null);
+      setDraftPrompt(null);
+      setDeviceRecovered(null);
+      setDeviceDraft(undefined);
+      setErrorMessage(locale === "zh" ? "登录身份已改变，请重新载入后继续。" : "Your sign-in changed. Reload before continuing.");
+      setState("error");
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === DEVICE_DRAFT_IDENTITY_KEY || event.key === null) endIdentity();
+    };
+    window.addEventListener(DEVICE_DRAFT_CLEAR_EVENT, endIdentity);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(DEVICE_DRAFT_CLEAR_EVENT, endIdentity);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [locale]);
 
   // ── Submit handler ──
 
   const finishTask = useCallback(async (item: WorkItemDetail) => {
+    const run = loadRun.current;
     setFinishing(true);
     setErrorMessage(null);
     try {
@@ -477,23 +559,28 @@ function MobileFormPage() {
           expectedVersion: item.version,
         });
       }
+      if (run !== loadRun.current) return;
       notifyWorkspaceDataChanged();
       setState("success");
     } catch (error) {
+      if (run !== loadRun.current) return;
       setErrorMessage(error instanceof Error ? error.message : t("mobile.errorOccurred"));
       setState("delivery-pending");
     } finally {
-      setFinishing(false);
+      if (run === loadRun.current) setFinishing(false);
     }
   }, [workspaceId, t]);
 
   const handleSubmit = useCallback(async (rawAnswers: Record<string, unknown>) => {
     if (!workItem || !formDefId || !schema || submitting.current) return;
+    if (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease)) return;
+    const run = loadRun.current;
     submitting.current = true;
     setState("submitting");
     try {
       // An in-flight autosave may have just created the draft we must promote.
       await savingDraft.current;
+      if (run !== loadRun.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return;
       await apiPost(`/api/workspaces/${workspaceId}/forms/submissions`, {
         formDefinitionId: formDefId,
         subjectType: workItem.subject_type ?? undefined,
@@ -510,19 +597,26 @@ function MobileFormPage() {
           "Idempotency-Key": `visit-form:${workItem.id}:${draftId.current ?? "initial"}`,
         },
       } : undefined);
+      if (run !== loadRun.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return;
+      // A successful submission closes recovery even if completing the task
+      // needs a later retry. No form data is ever replayed by recovery itself.
+      if (deviceDraft) discardDeviceDraft(deviceDraft.scope, deviceDraft.lease, undefined, true);
       await finishTask(workItem);
     } catch (error) {
+      if (run !== loadRun.current) return;
       showToast("error", error instanceof Error ? error.message : t("mobile.errorOccurred"));
       setState("ready");
     } finally {
       submitting.current = false;
     }
-  }, [workItem, formDefId, formVersionId, schema, workspaceId, showToast, finishTask, t]);
+  }, [workItem, formDefId, formVersionId, schema, workspaceId, showToast, finishTask, t, deviceDraft]);
 
   const handleSaveDraft = useCallback(async (rawAnswers: Record<string, unknown>): Promise<boolean> => {
     if (!workItem || !formDefId || !schema || submitting.current) return false;
+    if (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease)) return false;
+    const run = loadRun.current;
     if (savingDraft.current) await savingDraft.current;
-    if (submitting.current) return false;
+    if (run !== loadRun.current || submitting.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return false;
     const operation = apiPost<{data: {submissionId: string}}>(
       `/api/workspaces/${workspaceId}/commands/form_submission.save_draft`, {
         formDefinitionId: formDefId,
@@ -533,6 +627,7 @@ function MobileFormPage() {
         answers: transformAnswers(schema.blocks, rawAnswers),
       },
     ).then((response) => {
+      if (run !== loadRun.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return false;
       draftId.current = response.data.submissionId;
       return true;
     }).catch(() => false);
@@ -542,7 +637,7 @@ function MobileFormPage() {
     } finally {
       if (savingDraft.current === operation) savingDraft.current = null;
     }
-  }, [workItem, formDefId, schema, workspaceId]);
+  }, [workItem, formDefId, schema, workspaceId, deviceDraft]);
 
   // ── Draft recovery handlers ──
 
@@ -643,10 +738,13 @@ function MobileFormPage() {
             <p className="text-sm text-slate-600">{locale === "zh" ? "请完成交付任务，已填写的内容会保留。" : "Finish the delivery task. Your submitted record is saved."}</p>
             {errorMessage && <p role="alert" className="text-sm text-red-700">{errorMessage}</p>}
             <button disabled={finishing} className="min-h-11 rounded-lg bg-indigo-700 px-4 text-sm font-semibold text-white disabled:opacity-50" onClick={async () => {
+              const run = loadRun.current;
               try {
                 const {data: item} = await apiFetch<{data: WorkItemDetail}>(`/api/workspaces/${workspaceId}/my-work/${workItemId}`, {cache: "no-store"});
+                if (run !== loadRun.current) return;
                 await finishTask(item);
               } catch (error) {
+                if (run !== loadRun.current) return;
                 setErrorMessage(error instanceof Error ? error.message : t("mobile.errorOccurred"));
               }
             }}>{locale === "zh" ? "完成交付任务" : "Finish delivery task"}</button>
@@ -689,7 +787,37 @@ function MobileFormPage() {
           </div>
         )}
 
-        {state === "ready" && schema && draftPrompt && (
+        {state === "ready" && devicePrompt && deviceDraft && (
+          <section className="mx-auto max-w-md space-y-4 px-6 py-12">
+            <h2 className="text-lg font-bold">{locale === "zh" ? "恢复此设备上的输入？" : "Recover entries from this device?"}</h2>
+            <p className="text-sm text-slate-600">
+              {locale === "zh" ? "这些输入尚未确认提交。" : "These entries are not a confirmed submission."}{" "}
+              {new Date(devicePrompt.updatedAt).toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}
+            </p>
+            <p className="text-sm text-slate-600">{locale === "zh" ? "恢复后请检查内容，再手动保存草稿或提交。设备副本最长保留 24 小时，可随时关闭。" : "Review recovered entries before saving a draft or submitting. Device copies expire after 24 hours and can be turned off."}</p>
+            {devicePrompt.snapshot.incompleteEvidence > 0 && <p className="text-sm text-amber-800">{locale === "zh" ? "未完成上传的照片无法恢复，请重新选择并上传。" : "Unfinished photo uploads cannot be recovered. Select and upload them again."}</p>}
+            {devicePrompt.snapshot.signatureOmitted && <p className="text-sm text-amber-800">{locale === "zh" ? "签名确认没有保存在设备上，请重新填写。" : "Signature acknowledgements were not kept on this device. Enter them again."}</p>}
+            <button type="button" className="min-h-11 w-full rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white" onClick={() => {
+              if (hasDeviceDraftIdentityChanged(deviceDraft.lease)) { void load(); return; }
+              setInitialAnswers(devicePrompt.snapshot.answers);
+              setDeviceRecovered(devicePrompt.snapshot);
+              setDraftPrompt(null);
+              setDevicePrompt(null);
+            }}>{locale === "zh" ? "恢复设备输入" : "Recover device entries"}</button>
+            <button type="button" className="min-h-11 w-full rounded-xl border border-slate-200 px-4 py-3 font-semibold" onClick={() => {
+              discardDeviceDraft(deviceDraft.scope, deviceDraft.lease);
+              setDevicePrompt(null);
+            }}>{locale === "zh" ? "清除设备副本并继续" : "Discard device copy and continue"}</button>
+          </section>
+        )}
+
+        {state === "ready" && deviceNotice && <p role="status" className="mx-4 mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {deviceNotice === "stale"
+            ? (locale === "zh" ? "设备副本已过期，或任务及表单已更改。请使用当前表单。" : "The device copy expired, or the task or form changed. Use the current form.")
+            : (locale === "zh" ? "此浏览器无法保留设备副本。请保持页面打开，并在线保存草稿。" : "Device recovery is unavailable in this browser. Keep this page open and save a draft online.")}
+        </p>}
+
+        {state === "ready" && schema && draftPrompt && !devicePrompt && (
           <div className="flex flex-col items-center justify-center gap-5 px-6 py-16">
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-indigo-100">
               <Clock size={32} className="text-indigo-600" />
@@ -725,25 +853,19 @@ function MobileFormPage() {
           </div>
         )}
 
-        {(state === "ready" || state === "submitting") && schema && !draftPrompt && (
+        {(state === "ready" || state === "submitting") && schema && !draftPrompt && !devicePrompt && (
           <MobileFormRenderer
+            key={`${workspaceId}:${workItemId}:${deviceDraft?.lease.epoch ?? "server"}`}
             schema={schema}
             initialAnswers={initialAnswers}
             onSubmit={(answers) => void handleSubmit(answers)}
             submitting={state === "submitting"}
             workspaceId={workspaceId}
-            draftContext={
-              workItem && formDefId
-                ? {
-                    formDefinitionId: formDefId,
-                    bindingId: workItem.form_binding_id ?? undefined,
-                    subjectType: workItem.subject_type ?? undefined,
-                    subjectId: workItem.subject_id ?? undefined,
-                    workItemId: workItem.id,
-                  }
-                : undefined
-            }
+            draftContext={draftContext}
             onSaveDraft={handleSaveDraft}
+            deviceDraft={deviceDraft}
+            deviceDraftInitiallyEnabled={Boolean(deviceRecovered)}
+            deviceDraftRecoveryWarning={deviceRecovered ?? undefined}
           />
         )}
 

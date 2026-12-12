@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, LogOut, Monitor, Plus, ShieldCheck, User } from "lucide-react";
 import Link from "next/link";
 import { useI18n } from "@/i18n/locale-provider";
+import { clearDeviceDrafts, suspendDeviceDrafts } from "@/lib/mobile-device-draft";
 
 interface WorkspaceEntry {
   workspaceId: string;
@@ -51,6 +52,7 @@ export default function DashboardPage() {
       const sessJson = await sessRes.json();
 
       if (!meJson.success || !meJson.data?.authenticated) {
+        suspendDeviceDrafts();
         router.replace("/login");
         return;
       }
@@ -101,12 +103,14 @@ export default function DashboardPage() {
   };
 
   const handleLogout = async () => {
+    clearDeviceDrafts();
     await fetch("/api/auth/logout", { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" } });
     router.push("/login");
     router.refresh();
   };
 
   const handleLogoutAll = async () => {
+    clearDeviceDrafts();
     await fetch("/api/auth/sessions", { method: "POST", headers: { "X-Requested-With": "XMLHttpRequest" } });
     router.push("/login");
     router.refresh();

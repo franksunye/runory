@@ -1,3 +1,5 @@
+import { clearDeviceDrafts, clearWorkspaceDeviceDrafts, suspendDeviceDrafts } from "./mobile-device-draft";
+
 /**
  * Unified client-side fetch wrapper.
  *
@@ -42,6 +44,16 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const res = await fetch(url, init);
 
+  if (res.headers.get("X-Runory-Clear-UI-State") === "true"
+    || (res.ok && init?.method?.toUpperCase() === "POST" && ["/api/auth/logout", "/api/auth/sessions"].includes(url))) {
+    clearDeviceDrafts();
+  } else if (res.status === 401 && /^\/api\/(workspaces\/|auth\/)/.test(url)) {
+    suspendDeviceDrafts();
+  } else if ((res.status === 403 || res.status === 404) && (!init?.method || init.method.toUpperCase() === "GET")) {
+    const workspace = url.match(/^\/api\/workspaces\/([^/?]+)\/?(?:\?.*)?$/)?.[1];
+    if (workspace) clearWorkspaceDeviceDrafts(decodeURIComponent(workspace));
+  }
+
   if (!res.ok) {
     // Try to parse a JSON error body; fall back to HTTP status.
     // Note: the throw must happen OUTSIDE the try/catch, otherwise the
@@ -59,6 +71,7 @@ export async function apiFetch<T = unknown>(
   }
 
   const json = await res.json();
+  if (url === "/api/auth/me" && (!init?.method || init.method.toUpperCase() === "GET") && json?.data?.authenticated === false) suspendDeviceDrafts();
   return json as T;
 }
 
