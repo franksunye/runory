@@ -10,7 +10,7 @@ body[data-runory-demo] header.sticky {
   top: var(--runory-demo-banner-height);
 }
 body .runory-mobile-content header.sticky {
-  top: calc(var(--runory-demo-banner-height, 0px) + var(--runory-mobile-status-height, 0px));
+  top: calc(env(safe-area-inset-top, 0px) + var(--runory-demo-banner-height, 0px) + var(--runory-mobile-status-height, 0px));
 }
 @media (min-width: 768px) {
   body[data-runory-demo] header.md\:sticky {
