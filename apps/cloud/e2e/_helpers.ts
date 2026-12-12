@@ -308,7 +308,10 @@ export async function expectCommandDeniedFromUi(
     ]);
     expect(mobileRecord.status()).toBe(hidden ? 404 : 200);
     if (hidden) {
-      await expect(page.getByText(notFoundMessage, { exact: true })).toBeVisible();
+      // Mobile combines hidden and missing records without exposing a raw ID.
+      expect(await mobileRecord.json()).toMatchObject({ success: false, error: { code: "NOT_FOUND" } });
+      await expect(page.getByRole("status").filter({ hasText: /Record unavailable or access denied\.|记录不可用或无权查看。/ })).toBeVisible();
+      await expect(page.getByText(notFoundMessage, { exact: true })).toHaveCount(0);
       await expect(recordHeading).toHaveCount(0);
     } else {
       await expect(recordHeading).toBeVisible();
