@@ -74,7 +74,7 @@ async function fixture(page: Page) {
         return json({
           id: "first", workspace_id: "workspace", subject_type: "service_visit", subject_id: state.wrongVisit ? "other" : "visit",
           binding_id: "binding", work_item_id: "task", form_definition_id: "definition", form_version_id: "pinned",
-          revision_number: 1, submitted_at: "2026-11-01T00:00:00Z", submitted_by: "original-author",
+          revision_number: 1, submitted_at: "2026-11-01T00:00:00Z", submitted_by: state.submitted ? "tech" : "original-author",
           status: state.historical ? "returned" : "submitted", return_reason: state.historical ? "Repeat test" : null,
           answers_json: JSON.stringify(state.body.answers ?? {
             work_performed: state.work, checks: { a: { result: "fail", notes: failureNote } },
@@ -188,4 +188,99 @@ test("failed optional photo stays visible, blocks submission, allows retry and r
   await expect(page.getByText("No photos attached")).toBeVisible();
   expect(state.body.answers).toEqual({ work_performed: "Reviewed" });
   expect(state.unexpected).toEqual([]);
+});
+
+for (const retryRead of [false, true]) {
+  test(`lost submit response reconciles the saved record ${retryRead ? "after a failed read" : "on the first read"} without another write`, async ({ page }) => {
+    const state = await fixture(page);
+    let checks = 0;
+    await page.route("**/api/**", async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (!state.submitted && request.method() === "POST" && path === api + "/forms/submissions") {
+        // Commit the original, then lose the acknowledgement on the way back.
+        state.calls.push("/forms/submissions");
+        state.submitted = true;
+        state.key = request.headers()["idempotency-key"];
+        state.body = request.postDataJSON();
+        return route.abort("connectionreset");
+      }
+      if (state.submitted && request.method() === "GET" && path === api + "/service-visits/visit/execution") {
+        checks++;
+        if (retryRead && checks === 1) {
+          return route.fulfill({ status: 503, json: { success: false, error: { message: "Read interrupted" } } });
+        }
+      }
+      return route.fallback();
+    });
+    await page.clock.install({ time: new Date("2026-11-01T00:00:00Z") });
+    await page.goto(entry);
+    const work = page.getByLabel(/^Work performed/);
+    await expect(work).toBeVisible();
+    await page.clock.pauseAt(new Date("2026-11-01T01:00:00Z"));
+    await work.fill("Verified before signal loss");
+    const submit = page.getByRole("button", { name: "Submit record", exact: true });
+    await submit.click();
+    await expect.poll(() => checks).toBe(1);
+    const finish = page.getByRole("button", { name: "Finish delivery task" });
+    if (retryRead) {
+      const retry = page.getByRole("button", { name: "Check submission status", exact: true });
+      await expect(retry).toBeEnabled();
+      await expect(submit.and(page.locator(":enabled"))).toHaveCount(0);
+      await expect(finish).toHaveCount(0);
+      // Cross both the edit debounce and periodic save while the outcome is unknown.
+      await page.clock.runFor(31_000);
+      expect(state.calls).toEqual(["/forms/submissions"]);
+      await retry.click();
+    }
+    await expect(finish).toBeEnabled();
+    await expect(page.getByRole("link", { name: "View submitted record" })).toHaveAttribute("href", receipt);
+    await expect(submit).toHaveCount(0);
+    await page.clock.runFor(31_000);
+    expect(checks).toBe(retryRead ? 2 : 1);
+    expect(state.key).toBe("visit-form:task:initial");
+    expect(state.calls).toEqual(["/forms/submissions"]);
+    await page.clock.resume();
+    await finish.click();
+    await expect(page).toHaveURL(receipt);
+    await expect(page.getByText("Verified before signal loss", { exact: true })).toBeVisible();
+    expect(state.calls).toEqual(["/forms/submissions", "/work-items/task/complete"]);
+    expect(state.unexpected).toEqual([]);
+  });
+}
+
+test("a lost request retries unchanged only after checking the pinned execution", async ({ page }) => {
+  const state = await fixture(page);
+  const requests: { key: string; body: string | null }[] = [];
+  await page.route("**/forms/submissions", async route => {
+    const req = route.request();
+    requests.push({ key: req.headers()["idempotency-key"], body: req.postData() });
+    if (requests.length === 1) return route.abort("connectionreset");
+    return route.fallback();
+  });
+  await page.goto(entry);
+  await page.getByLabel(/^Work performed/).fill("No changes between attempts");
+  await page.getByRole("button", { name: "Submit record", exact: true }).click();
+  await expect(page.getByText(/No submission found/)).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page).toHaveURL(receipt);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toEqual(requests[1]);
+  expect(state.calls).toEqual(["/forms/submissions", "/work-items/task/complete"]);
+});
+
+test("a different submission from another tab cannot acknowledge local answers", async ({page}) => {
+  const state = await fixture(page);
+  await page.route("**/forms/submissions", route => {
+    state.submitted = true;
+    return route.abort("connectionreset");
+  });
+  await page.goto(entry);
+  await page.getByLabel(/^Work performed/).fill("Local work");
+  await page.getByRole("button", {name:"Submit record", exact:true}).click();
+  await expect(page.locator("section[role=alert]")).toContainText("A different submission exists");
+  await expect(page.getByText("Field record saved")).toHaveCount(0);
+  await expect(page.getByLabel(/^Work performed/)).toHaveValue("Local work");
+  expect(state.calls).toEqual([]);
 });

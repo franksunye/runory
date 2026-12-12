@@ -23,11 +23,11 @@ import type { FormBlock } from "@runory/contracts";
 import { fieldRecordLabel } from "@/components/forms/field-record-label";
 import { MobileFormRenderer } from "@/components/forms/MobileFormRenderer";
 import { FieldRecordContext, MobileFieldRecordFrame } from "@/components/forms/MobileFieldRecordFrame";
-import { loadVisitFieldContext, type VisitFieldContext, type VisitFieldRequirement } from "@/components/forms/visit-field-record-data";
+import { requireReceiptContext, type FieldRecordSubmission, loadVisitFieldContext, type VisitFieldContext, type VisitFieldRequirement } from "@/components/forms/visit-field-record-data";
 import { restoreMobileDraftAnswers, transformMobileFormAnswers } from "@/components/forms/mobile-form-answers";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
-import { apiFetch, apiPost, type ApiResult } from "@/lib/api-fetch";
+import { ApiFetchError, apiFetch, apiPost, type ApiResult } from "@/lib/api-fetch";
 import {
   activateDeviceDraftIdentity, canRecoverDeviceDraft, discardDeviceDraft, hasDeviceDraftIdentityChanged, readDeviceDraft,
   DEVICE_DRAFT_CLEAR_EVENT, DEVICE_DRAFT_IDENTITY_KEY,
@@ -127,6 +127,12 @@ function MobileFormPage() {
   const draftId = useRef<string | null>(null);
   const savingDraft = useRef<Promise<boolean> | null>(null);
   const submitting = useRef(false);
+  // A lost response is not a rejected submission. Hold the same answers and
+  // draft key until the pinned execution has been checked, including on retry.
+  const uncertain = useRef<Record<string, unknown> | null>(null);
+  const checking = useRef(false);
+  const actor = useRef<string | null>(null);
+  const [recovery, setRecovery] = useState<"check" | "retry" | "conflict" | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [initialAnswers, setInitialAnswers] = useState<
     Record<string, unknown> | undefined
@@ -175,6 +181,8 @@ function MobileFormPage() {
     const run = ++loadRun.current;
     const current = () => run === loadRun.current;
     try {
+      uncertain.current = null;
+      setRecovery(null);
       setState("loading");
       setErrorMessage(null);
       setWorkItem(null);
@@ -213,6 +221,7 @@ function MobileFormPage() {
       if (!accessJson.success || !accessJson.data.currentUser?.userId) throw new Error("Sign in again to open this form.");
       const access = accessJson.data;
       if (item.id !== workItemId || item.workspace_id !== access.id) throw new Error("The selected task is unavailable.");
+      actor.current = access.currentUser!.userId;
       const lease = activateDeviceDraftIdentity(access.currentUser!.userId);
       setWorkItem(item);
 
@@ -400,6 +409,7 @@ function MobileFormPage() {
       // Also cancel an older in-flight load so logout cannot reactivate a
       // storage lease from a response requested before the sign-in changed.
       loadRun.current += 1;
+      uncertain.current = null;
       setInitialAnswers(undefined);
       setDevicePrompt(null);
       setDraftPrompt(null);
@@ -452,11 +462,75 @@ function MobileFormPage() {
     }
   }, [workspaceId, t, router]);
 
+  const reconcileVisit = useCallback(async () => {
+    if (checking.current || !uncertain.current || !workItem || !formVersionId || !schema) return;
+    const run = loadRun.current;
+    checking.current = true;
+    setRecovery(null);
+    try {
+      const execution = await apiFetch<ApiResult<{ requirements: VisitFieldRequirement[] }>>(
+        `/api/workspaces/${workspaceId}/service-visits/${encodeURIComponent(workItem.subject_id!)}/execution`,
+        { cache: "no-store" },
+      );
+      if (run !== loadRun.current) return;
+      const row = execution.data?.requirements?.find(entry => entry.id === workItem.step_id);
+      if (!execution.success || !row || row.work_item_id !== workItem.id ||
+        row.binding_id !== workItem.form_binding_id || row.form_definition_id !== formDefId ||
+        row.form_version_id !== formVersionId) throw new Error("Unverified execution");
+      if (row.submission_id && ["submitted", "accepted"].includes(row.submission_status ?? "")) {
+        const original = await apiFetch<ApiResult<FieldRecordSubmission>>(
+          `/api/workspaces/${workspaceId}/forms/submissions/${encodeURIComponent(row.submission_id)}`,
+          { cache: "no-store" },
+        );
+        if (run !== loadRun.current || !uncertain.current) return;
+        if (!original.success) throw new Error("Original unavailable");
+        const data = original.data;
+        requireReceiptContext({ workspaceId: workItem.workspace_id, visitId: workItem.subject_id!, submissionId: row.submission_id }, data, [row]);
+        // A different tab may have submitted this task while we were offline.
+        if ((draftId.current && data.id !== draftId.current) || data.submitted_by !== actor.current ||
+          !["submitted", "accepted"].includes(data.status) ||
+          data.answers_json !== JSON.stringify(transformMobileFormAnswers(schema.blocks, uncertain.current))) {
+          setRecovery("conflict");
+          return;
+        }
+        uncertain.current = null;
+        if (deviceDraft) discardDeviceDraft(deviceDraft.scope, deviceDraft.lease, undefined, true);
+        setSubmittedRecordId(row.submission_id);
+        if (row.work_item_status === "completed") {
+          setState("success");
+          router.replace(`/m/w/${encodeURIComponent(workspaceId)}/visits/${encodeURIComponent(workItem.subject_id!)}/records/${encodeURIComponent(row.submission_id)}`);
+        } else {
+          setState("delivery-pending");
+        }
+      } else if (row.submission_id === draftId.current &&
+        row.submission_status === (draftId.current ? "draft" : null)) {
+        // No new server version. Only an explicit retry may replay the exact
+        // same request. Do not let autosave promote this into a second key.
+        setRecovery("retry");
+      } else {
+        setState("error");
+        setErrorMessage(t("mobile.formLoadFailed"));
+      }
+    } catch (error) {
+      if (run !== loadRun.current) return;
+      if (error instanceof ApiFetchError && [401, 403, 404].includes(error.status)) {
+        uncertain.current = null;
+        setVisitContext(null);
+        setErrorMessage(t("mobile.formLoadFailed"));
+        setState("error");
+      } else setRecovery("check");
+    } finally {
+      checking.current = false;
+    }
+  }, [workItem, formDefId, formVersionId, deviceDraft, router, workspaceId, t, schema]);
+
   const handleSubmit = useCallback(async (rawAnswers: Record<string, unknown>) => {
     if (!workItem || !formDefId || !schema || submitting.current) return;
     if (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease)) return;
     const run = loadRun.current;
+    if (uncertain.current && uncertain.current !== rawAnswers) return;
     submitting.current = true;
+    setRecovery(null);
     setState("submitting");
     try {
       // An in-flight autosave may have just created the draft we must promote.
@@ -480,6 +554,11 @@ function MobileFormPage() {
       } : undefined);
       if (run !== loadRun.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return;
       if (!response.success || !response.data?.submissionId) {
+        if (formVersionId) {
+          uncertain.current = rawAnswers;
+          await reconcileVisit();
+          return;
+        }
         // Re-read the authoritative task before offering another submit.
         setErrorMessage(t("mobile.formLoadFailed"));
         setState("error");
@@ -488,24 +567,42 @@ function MobileFormPage() {
       // A successful submission closes recovery even if completing the task
       // needs a later retry. No form data is ever replayed by recovery itself.
       if (deviceDraft) discardDeviceDraft(deviceDraft.scope, deviceDraft.lease, undefined, true);
+      uncertain.current = null;
       const submissionId = response.data.submissionId;
       setSubmittedRecordId(submissionId);
       await finishTask(workItem, submissionId);
     } catch (error) {
       if (run !== loadRun.current) return;
+      if (formVersionId && error instanceof ApiFetchError && (error.code === "IDEMPOTENCY_KEY_REUSED" || error.message.startsWith("IDEMPOTENCY_KEY_REUSED"))) {
+        uncertain.current = rawAnswers;
+        setRecovery("conflict");
+        return;
+      }
+      if (formVersionId && (!(error instanceof ApiFetchError) || error.status >= 500 || [408, 409, 429].includes(error.status))) {
+        uncertain.current = rawAnswers;
+        await reconcileVisit();
+        return;
+      }
+      uncertain.current = null;
+      if (error instanceof ApiFetchError && [401, 403, 404].includes(error.status)) {
+        setVisitContext(null);
+        setState("error");
+        setErrorMessage(t("mobile.formLoadFailed"));
+        return;
+      }
       showToast("error", error instanceof Error ? error.message : t("mobile.errorOccurred"));
       setState("ready");
     } finally {
       submitting.current = false;
     }
-  }, [workItem, formDefId, formVersionId, schema, workspaceId, showToast, finishTask, t, deviceDraft]);
+  }, [workItem, formDefId, formVersionId, schema, workspaceId, showToast, finishTask, t, deviceDraft, reconcileVisit]);
 
   const handleSaveDraft = useCallback(async (rawAnswers: Record<string, unknown>): Promise<boolean> => {
-    if (!workItem || !formDefId || !schema || submitting.current) return false;
+    if (!workItem || !formDefId || !schema || submitting.current || uncertain.current) return false;
     if (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease)) return false;
     const run = loadRun.current;
     if (savingDraft.current) await savingDraft.current;
-    if (run !== loadRun.current || submitting.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return false;
+    if (run !== loadRun.current || submitting.current || uncertain.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return false;
     const operation = apiPost<ApiResult<{submissionId: string}>>(
       `/api/workspaces/${workspaceId}/commands/form_submission.save_draft`, {
         formDefinitionId: formDefId,
@@ -769,6 +866,7 @@ function MobileFormPage() {
         )}
 
         {(state === "ready" || state === "submitting") && schema && !draftPrompt && !devicePrompt && (
+          <div inert={state === "submitting"}>
           <MobileFormRenderer
             key={`${workspaceId}:${workItemId}:${deviceDraft?.lease.epoch ?? "server"}`}
             schema={schema}
@@ -783,16 +881,32 @@ function MobileFormPage() {
             deviceDraftRecoveryWarning={deviceRecovered ?? undefined}
             presentation={isVisitForm ? "field-record" : "default"}
           />
+          </div>
         )}
 
         {state === "submitting" && schema && (
             <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/20">
-              <div className="flex flex-col items-center gap-3 rounded-2xl bg-white px-8 py-6 shadow-xl">
+              {recovery === "conflict" ? (
+                <section role="alert" className="mx-5 max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+                  <p>{locale === "zh" ? "检测到另一份提交。当前输入尚未确认，请先核对上门记录。" : "A different submission exists. Your entries are unconfirmed. Compare the Visit record before continuing."}</p>
+                  <Link className="mt-3 flex min-h-11 items-center text-indigo-700 underline" target="_blank" rel="noopener" href={visitHref}>{t("mobile.backToVisit")}</Link>
+                </section>
+              ) : recovery ? (
+                <section role="alert" className="mx-5 max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+                  <p className="text-sm font-semibold text-slate-700">{recovery === "check"
+                    ? (locale === "zh" ? "提交结果尚未确认，请联网后重新检查。" : "Submission unconfirmed. Reconnect and check the status.")
+                    : (locale === "zh" ? "未查到已提交的记录。可用相同内容重试。" : "No submission found. Retry with the same answers.")}</p>
+                  <button autoFocus type="button" className="mt-4 min-h-11 rounded-xl bg-indigo-700 px-4 text-white" onClick={() => {
+                    if (recovery === "check") void reconcileVisit();
+                    else if (uncertain.current) void handleSubmit(uncertain.current);
+                  }}>{recovery === "check" ? (locale === "zh" ? "重新检查提交状态" : "Check submission status") : t("mobile.retry")}</button>
+                </section>
+              ) : <div className="flex flex-col items-center gap-3 rounded-2xl bg-white px-8 py-6 shadow-xl">
                 <Loader2 size={28} className="animate-spin text-indigo-600" />
                 <p className="text-sm font-semibold text-slate-700">
                   {locale === "zh" ? "正在提交表单…" : "Submitting form…"}
                 </p>
-              </div>
+              </div>}
             </div>
         )}
       </div>
