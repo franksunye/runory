@@ -15,6 +15,7 @@ const MARKETING_PATHS = [
   "/pricing",
   "/resources",
   "/solutions",
+  "/templates",
   "/voice",
   "/agent",
   "/platform",

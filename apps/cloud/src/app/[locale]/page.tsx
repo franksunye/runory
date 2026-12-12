@@ -12,7 +12,7 @@ export const generateMetadata = createMarketingMetadata({
 
 /**
  * Static homepage. No auth check, no client-side state — fully pre-rendered
- * at build time for each locale. The CTA always points to /pilot.
+ * at build time for each locale. The primary CTA opens the repair evaluation path.
  */
 export default function LandingPage() {
   return (

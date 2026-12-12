@@ -14,10 +14,13 @@ export const PUBLIC_MARKETING_PATHS = [
   "/resources/focused-fsm-pilot", "/resources/external-agents-for-sme-software",
   "/resources/crm-sales-fsm-operating-loop", "/resources/fsm-pilot-in-1-2-weeks",
   "/docs", "/packs", "/open-source", "/security",
+  "/solutions/repair-job-management", "/templates/repair-work-order",
 ] as const;
 
 export function publicPageLocales(path: string): readonly Locale[] {
-  // This existing page has English body copy in both URL variants. Do not
-  // advertise the duplicate /zh route as a Chinese translation.
-  return path === "/solutions/waterproofing-repair" ? ["en"] : SUPPORTED_LOCALES;
+  // English-first pages must not advertise an untranslated /zh variant.
+  const englishOnly = [
+    "/solutions/waterproofing-repair", "/solutions/repair-job-management", "/templates/repair-work-order",
+  ];
+  return englishOnly.includes(path) ? ["en"] : SUPPORTED_LOCALES;
 }

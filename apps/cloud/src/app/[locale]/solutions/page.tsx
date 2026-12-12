@@ -55,10 +55,10 @@ export default function SolutionsPage() {
             href: "/solutions/waterproofing",
           },
           {
-            title: "管道维修",
-            body: "将紧急电话转化为明确工单，协调技师，并在全过程持续通知客户。",
-            flow: "紧急来电 → 判断 → 派工 → 维修 → 回访",
-            href: null,
+            title: "管道维修（英文）",
+            body: "了解小型维修团队如何连接客户、服务地址、工单与上门任务。",
+            flow: "需求 → 工单 → 上门任务 → 现场记录 → 审核",
+            href: "/en/solutions/repair-job-management",
           },
           {
             title: "安装服务",
@@ -121,10 +121,10 @@ export default function SolutionsPage() {
             href: "/solutions/waterproofing",
           },
           {
-            title: "Plumbing",
-            body: "Convert urgent calls into identified work, coordinate technicians, and keep customers informed throughout.",
-            flow: "Urgent call → Triage → Dispatch → Repair → Follow-up",
-            href: null,
+            title: "Plumbing Repair",
+            body: "Explore a practical customer, site, work order and visit workflow for a small repair team.",
+            flow: "Request → Work order → Visit → Field evidence → Review",
+            href: "/en/solutions/repair-job-management",
           },
           {
             title: "Installation Services",
@@ -203,7 +203,7 @@ export default function SolutionsPage() {
               );
 
               return item.href ? (
-                <LocaleLink key={item.title} href={item.href} className="group rounded-[24px] border border-black/10 bg-[#fbf8f1] p-6 transition hover:-translate-y-1 hover:border-orange-300 hover:shadow-[0_24px_60px_rgba(50,35,20,.10)] sm:p-7">
+                <LocaleLink key={item.title} href={item.href} skipLocalePrefix={item.href.startsWith("/en/")} className="group rounded-[24px] border border-black/10 bg-[#fbf8f1] p-6 transition hover:-translate-y-1 hover:border-orange-300 hover:shadow-[0_24px_60px_rgba(50,35,20,.10)] sm:p-7">
                   {content}
                 </LocaleLink>
               ) : (

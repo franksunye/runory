@@ -47,13 +47,24 @@ Reuse existing URLs when they already serve the same purpose:
 
 Avoid near-identical trade pages or generic AI articles. Expand the set after observed intent and activation evidence. Screenshots and examples must come from the current implementation; label synthetic data.
 
+### First repair evaluation entry
+
+The first source-backed entry uses two English-first pages:
+
+- `/en/solutions/repair-job-management` explains a small repair team's customer → site → work order → visit → evidence/review workflow, with a clearly labeled synthetic plumbing example and the office PC / field PWA roles.
+- `/en/templates/repair-work-order` explains selected fields and relationships from `small-business-field-service@1.0.0` and `fsm-pack@1.0.0`, links the maintained manifests, and provides an evaluation brief for a supported Agent. A catalog-drift check verifies the described fields, relationships, role permissions, and source versions.
+
+The homepage's primary content action and the Plumbing Repair entry on the solutions index lead into this evaluation path. The two pages offer the verified release index and `AGENT-INSTALL.md` as the currently available installation route, with the engineering-preview profile stated in a separate availability section. They do not require a pilot request or expose the protected Demo.
+
+The template explanation is a guide to maintained assets, not a standalone import manifest or an accepted end-to-end Agent assembly guide. The source catalog can be newer than an installable bundle; the visitor must inspect the selected release's actual versions and tools. Independent Cloud activation remains gated by #36, and a reproducible assembly guide remains gated by #38. Publication, crawlability, indexation, and user conversion require separate deployment and market evidence.
+
 ## Technical discovery contract
 
 - `NEXT_PUBLIC_SITE_URL` is the optional canonical marketing origin. It takes precedence over `NEXT_PUBLIC_APP_URL`, which continues to own application return URLs. Both must be absolute HTTP(S) origins without credentials, path, query, or fragment for marketing use.
 - Preserve the existing `https://runory.vercel.app` fallback until the production canonical domain is verified. A configurable source fix is not proof of the live deployment's settings, domain redirects, crawlability, or index status.
 - Public marketing routes already use `/en` and `/zh`. Canonicals, Open Graph URLs, sitemap locations, language alternates, and machine-readable product links must point to those served URLs rather than the unprefixed locale redirect. English is the `x-default` destination.
 - Include existing public pages only. Do not generate `lastModified` from the current time or deployment time. Add it when a meaningful content revision date is maintained.
-- The sitemap and page alternates describe supported page translations. The existing waterproofing-repair page has English body copy only, so its duplicate /zh URL canonicalizes to /en and is not advertised as a Chinese translation. Locale URLs do not by themselves prove translation completeness or organic performance.
+- The sitemap and page alternates describe supported page translations. The waterproofing-repair, repair-job-management, and repair-work-order template pages have English body copy only, so their duplicate /zh URLs canonicalize to /en and are not advertised as Chinese translations. Entry links to the new repair pages use their canonical English URLs. Locale URLs do not by themselves prove translation completeness or organic performance.
 - Keep application routes, account access, customer access, mobile work, and Demo out of the public sitemap and mark their responses `noindex`. Robots directives are indexing hints; authorization remains the data-access boundary.
 - Demo deployments and Vercel previews do not publish a sitemap or Agent discovery text and reject indexing. Never remove Demo authentication to make an SEO check pass.
 - Public explanation pages remain readable without sign-in. Structured data must describe visible content; never invent prices, ratings, reviews, release status, or customer outcomes.
