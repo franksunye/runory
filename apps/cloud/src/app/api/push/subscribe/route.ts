@@ -8,7 +8,8 @@
  * never from caller-supplied fields.
  *
  * Request body:
- *   { endpoint, p256dh, auth, userAgentSummary? }
+ *   { endpoint, keys: { p256dh, auth }, userAgentSummary? }
+ * Legacy flat p256dh/auth keys remain supported.
  *
  * Returns a safe subscription view (no endpoint or key material).
  */
@@ -17,31 +18,26 @@ import { NextRequest } from "next/server";
 import { createPushSubscription, toSafeSubscription } from "@runory/platform-core";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 import { resolvePushPrincipal } from "../_principal";
+import { parseSubscription } from "../_payload";
 
 export const dynamic = "force-dynamic";
-
-interface SubscribeBody {
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-  userAgentSummary?: string;
-}
 
 export async function POST(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const principal = await resolvePushPrincipal(request);
 
-    let body: SubscribeBody;
+    let body: unknown;
     try {
       body = await request.json();
     } catch {
       return invalidInput("Invalid JSON body", principal.requestId);
     }
 
-    if (!body.endpoint || !body.p256dh || !body.auth) {
+    const input = parseSubscription(body);
+    if (!input) {
       return invalidInput(
-        "endpoint, p256dh, and auth are required",
+        "A valid HTTPS endpoint and subscription keys are required",
         principal.requestId,
       );
     }
@@ -50,10 +46,7 @@ export async function POST(request: NextRequest) {
       workspaceId: principal.workspaceId,
       principalType: principal.principalType,
       principalId: principal.principalId,
-      endpoint: body.endpoint,
-      p256dh: body.p256dh,
-      auth: body.auth,
-      userAgentSummary: body.userAgentSummary,
+      ...input,
     });
 
     return successResponse(

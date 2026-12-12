@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import {
   Building2, Globe, Info, ChevronRight, Monitor, Loader2,
   AlertTriangle, Shield,
@@ -42,7 +42,8 @@ export default function MobileAccountPageWrapper() {
 
 function MobileAccountPage() {
   const params = useParams();
-  const workspaceId = params?.workspaceId as string | undefined;
+  const searchParams = useSearchParams();
+  const workspaceId = (params?.workspaceId as string | undefined) || searchParams.get("w") || undefined;
   const { t, locale, setLocale } = useI18n();
 
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
@@ -58,7 +59,7 @@ function MobileAccountPage() {
         success: boolean;
         error?: { message: string };
         data?: WorkspaceInfo | null;
-      }>(`/api/workspaces/${workspaceId}`, { cache: "no-store" });
+      }>(`/api/workspaces/${encodeURIComponent(workspaceId)}`, { cache: "no-store" });
       if (!json.success) {
         throw new Error(json.error?.message ?? t("mobile.errorOccurred"));
       }
@@ -168,7 +169,7 @@ function MobileAccountPage() {
             </section>
 
             {/* Notifications settings */}
-            <NotificationsSettings />
+            <NotificationsSettings key={workspaceId ?? "none"} workspaceId={workspaceId} />
 
             {/* About */}
             <section>

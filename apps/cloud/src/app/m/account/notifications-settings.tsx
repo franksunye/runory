@@ -17,38 +17,19 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
 import type { MessageKey } from "@/i18n/messages";
-import { apiFetch, apiPost, apiPatch } from "@/lib/api-fetch";
+import type { PushPreferencesRecord, PushPreferencesUpdate, PushSubscriptionSafe } from "@runory/platform-core";
+import { disablePushDevice, loadPushSettings, savePushPreferences, sendPushTest, subscribePushDevice, type PushConfig } from "./push-settings-client";
 
-// ── Types ──
-
-interface PushConfig {
-  vapidConfigured: boolean;
-  publicKey?: string;
-}
-
-interface PushSubscriptionInfo {
-  id: string;
-  endpoint: string;
-  userAgent?: string;
-  createdAt?: string;
-  lastUsedAt?: string;
-}
-
-type Preferences = Record<string, boolean>;
-
-// ── Constants ──
-
+// Only expose the categories applicable to workspace members.
 const NOTIFICATION_CATEGORIES: ReadonlyArray<{
-  key: string;
+  key: keyof PushPreferencesUpdate;
   labelKey: MessageKey;
 }> = [
-  { key: "visits", labelKey: "mobile.notificationsCategoryVisits" },
-  { key: "workItems", labelKey: "mobile.notificationsCategoryWorkItems" },
-  { key: "messages", labelKey: "mobile.notificationsCategoryMessages" },
-  { key: "mentions", labelKey: "mobile.notificationsCategoryMentions" },
-  { key: "reminders", labelKey: "mobile.notificationsCategoryReminders" },
-  { key: "announcements", labelKey: "mobile.notificationsCategoryAnnouncements" },
-  { key: "reports", labelKey: "mobile.notificationsCategoryReports" },
+  { key: "globalEnabled", labelKey: "mobile.notificationsCategoryAll" },
+  { key: "workAssignmentEnabled", labelKey: "mobile.notificationsCategoryAssignment" },
+  { key: "scheduleChangeEnabled", labelKey: "mobile.notificationsCategorySchedule" },
+  { key: "workReturnedEnabled", labelKey: "mobile.notificationsCategoryReturned" },
+  { key: "approvalReadyEnabled", labelKey: "mobile.notificationsCategoryApproval" },
 ];
 
 // ── Helpers ──
@@ -87,24 +68,15 @@ function isStandalonePWA(): boolean {
   );
 }
 
-/**
- * Extract a short, human-readable label from a push endpoint URL.
- * e.g. "https://fcm.googleapis.com/fcm/send/abc123def456..." → "abc123de…ef456"
- */
-function endpointToLabel(endpoint: string): string {
-  const parts = endpoint.split("/");
-  const last = parts[parts.length - 1] ?? endpoint;
-  if (last.length <= 16) return last;
-  return `${last.slice(0, 8)}…${last.slice(-6)}`;
-}
-
 // ── Toggle sub-component ──
 
 function Toggle({
+  label,
   checked,
   onChange,
   disabled,
 }: {
+  label: string;
   checked: boolean;
   onChange: () => void;
   disabled?: boolean;
@@ -113,6 +85,7 @@ function Toggle({
     <button
       type="button"
       role="switch"
+      aria-label={label}
       aria-checked={checked}
       disabled={disabled}
       onClick={onChange}
@@ -131,7 +104,7 @@ function Toggle({
 
 // ── Main component ──
 
-export function NotificationsSettings() {
+export function NotificationsSettings({ workspaceId }: { workspaceId?: string }) {
   const { t } = useI18n();
 
   // Browser capability state
@@ -142,11 +115,11 @@ export function NotificationsSettings() {
 
   // API state
   const [config, setConfig] = useState<PushConfig | null>(null);
-  const [preferences, setPreferences] = useState<Preferences>({});
-  const [subscriptions, setSubscriptions] = useState<PushSubscriptionInfo[]>(
+  const [preferences, setPreferences] = useState<PushPreferencesRecord | null>(null);
+  const [subscriptions, setSubscriptions] = useState<PushSubscriptionSafe[]>(
     []
   );
-  const [localSubscriptionActive, setLocalSubscriptionActive] = useState(false);
+  const [currentSubscriptionId, setCurrentSubscriptionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Action state
@@ -156,43 +129,34 @@ export function NotificationsSettings() {
     text: string;
   } | null>(null);
 
-  // ── Load config, preferences, and subscriptions on mount ──
+  // Read the selected membership and reconcile the current browser endpoint
+  // without returning endpoint/key material or putting it in a URL.
   const loadAll = useCallback(async () => {
+    if (!workspaceId) {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
-      const [configRes, prefsRes, subsRes] = await Promise.all([
-        apiFetch<{ success: boolean; data?: PushConfig }>(
-          "/api/push/config",
-          { cache: "no-store" }
-        ).catch(() => null),
-        apiFetch<{ success: boolean; data?: Preferences }>(
-          "/api/push/preferences",
-          { cache: "no-store" }
-        ).catch(() => null),
-        apiFetch<{ success: boolean; data?: PushSubscriptionInfo[] }>(
-          "/api/push/subscriptions",
-          { cache: "no-store" }
-        ).catch(() => null),
-      ]);
-      if (configRes?.data) setConfig(configRes.data);
-      if (prefsRes?.data) setPreferences(prefsRes.data);
-      if (subsRes?.data) setSubscriptions(subsRes.data);
+      const registration = "serviceWorker" in navigator && "PushManager" in window
+        ? await navigator.serviceWorker.getRegistration()
+        : undefined;
+      const local = await registration?.pushManager.getSubscription();
+      const { config: nextConfig, status } = await loadPushSettings(workspaceId, local?.endpoint);
+      setConfig(nextConfig);
+      setPreferences(status.preferences);
+      setSubscriptions(status.subscriptions);
+      setCurrentSubscriptionId(status.currentSubscriptionId);
+    } catch (error) {
+      setConfig(null);
+      setPreferences(null);
+      setSubscriptions([]);
+      setCurrentSubscriptionId(null);
+      setStatusMessage({ type: "error", text: error instanceof Error ? error.message : t("mobile.errorOccurred") });
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  // ── Check local push subscription status ──
-  const checkLocalSubscription = useCallback(async () => {
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      setLocalSubscriptionActive(!!sub);
-    } catch {
-      // ignore — service worker may not be ready yet
-    }
-  }, []);
+  }, [workspaceId, t]);
 
   useEffect(() => {
     // Browser capability checks (client-side only)
@@ -208,153 +172,99 @@ export function NotificationsSettings() {
     setStandalone(isStandalonePWA());
 
     void loadAll();
-    void checkLocalSubscription();
-  }, [loadAll, checkLocalSubscription]);
+  }, [loadAll]);
 
-  // ── Enable push: request permission → get VAPID key → subscribe → send to server ──
+  // Permission is requested only from this explicit user action.
   const handleEnablePush = useCallback(async () => {
-    if (!pushSupported) return;
+    if (!workspaceId || !pushSupported || !config?.configured || !config.publicKey || notificationPermission === "denied") return;
     setStatusMessage(null);
     setActionLoading(true);
     try {
-      // Step 1: Request notification permission (only on user gesture)
       const permission = await Notification.requestPermission();
       setNotificationPermission(permission);
       if (permission !== "granted") {
-        setStatusMessage({
-          type: "error",
-          text: t("mobile.notificationsPermissionRequired"),
-        });
+        setStatusMessage({ type: "error", text: t("mobile.notificationsPermissionRequired") });
         return;
       }
-
-      // Step 2: Fetch VAPID public key from server
-      const configRes = await apiFetch<{
-        success: boolean;
-        data?: PushConfig;
-      }>("/api/push/config", { cache: "no-store" });
-      const publicKey = configRes.data?.publicKey;
-      if (!publicKey) {
-        setStatusMessage({
-          type: "error",
-          text: t("mobile.notificationsVapidNotConfigured"),
-        });
-        return;
-      }
-
-      // Step 3: Subscribe via pushManager
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration?.active) throw new Error(t("mobile.notificationsWorkerNotReady"));
+      const existing = await registration.pushManager.getSubscription();
+      const subscription = existing ?? await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
+        applicationServerKey: urlBase64ToUint8Array(config.publicKey),
       });
-
-      // Step 4: Send subscription to server
-      await apiPost("/api/push/subscribe", sub.toJSON());
-
-      setLocalSubscriptionActive(true);
-      setStatusMessage({
-        type: "success",
-        text: t("mobile.notificationsEnabled"),
-      });
-      void loadAll();
-    } catch (e) {
-      setStatusMessage({
-        type: "error",
-        text: e instanceof Error ? e.message : t("mobile.errorOccurred"),
-      });
+      const saved = await subscribePushDevice(workspaceId, subscription.toJSON());
+      setCurrentSubscriptionId(saved.id);
+      setStatusMessage({ type: "success", text: t("mobile.notificationsEnabled") });
+      await loadAll();
+    } catch (error) {
+      setStatusMessage({ type: "error", text: error instanceof Error ? error.message : t("mobile.errorOccurred") });
     } finally {
       setActionLoading(false);
     }
-  }, [pushSupported, t, loadAll]);
+  }, [workspaceId, pushSupported, config, notificationPermission, t, loadAll]);
 
-  // ── Disable push: unsubscribe locally + call server DELETE ──
   const handleDisablePush = useCallback(async () => {
+    if (!workspaceId || !currentSubscriptionId) return;
     setStatusMessage(null);
     setActionLoading(true);
     try {
-      // Unsubscribe locally first
-      if ("serviceWorker" in navigator) {
-        try {
-          const reg = await navigator.serviceWorker.ready;
-          const sub = await reg.pushManager.getSubscription();
-          if (sub) await sub.unsubscribe();
-        } catch {
-          // ignore local unsubscribe errors
-        }
-      }
-
-      // Notify server to remove the subscription
-      await apiFetch("/api/push/unsubscribe", {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Requested-With": "XMLHttpRequest",
-        },
-      });
-
-      setLocalSubscriptionActive(false);
-      setStatusMessage({
-        type: "success",
-        text: t("mobile.notificationsDisabled"),
-      });
-      void loadAll();
-    } catch (e) {
-      setStatusMessage({
-        type: "error",
-        text: e instanceof Error ? e.message : t("mobile.errorOccurred"),
-      });
+      // Disable only this membership's device registration. The browser endpoint
+      // may serve another workspace; unsubscribing it would disable those too.
+      await disablePushDevice(workspaceId, currentSubscriptionId);
+      setCurrentSubscriptionId(null);
+      setStatusMessage({ type: "success", text: t("mobile.notificationsDisabled") });
+      await loadAll();
+    } catch (error) {
+      setStatusMessage({ type: "error", text: error instanceof Error ? error.message : t("mobile.errorOccurred") });
     } finally {
       setActionLoading(false);
     }
-  }, [t, loadAll]);
+  }, [workspaceId, currentSubscriptionId, t, loadAll]);
 
-  // ── Toggle a preference category (optimistic update) ──
   const handleTogglePreference = useCallback(
-    async (category: string, enabled: boolean) => {
-      // Optimistic update
-      setPreferences((prev) => ({ ...prev, [category]: enabled }));
+    async (category: keyof PushPreferencesUpdate, enabled: boolean) => {
+      if (!workspaceId || !preferences) return;
+      const previous = preferences;
+      setPreferences({ ...previous, [category]: enabled });
+      setActionLoading(true);
       try {
-        const res = await apiPatch<{ success: boolean; data?: Preferences }>(
-          "/api/push/preferences",
-          { category, enabled }
-        );
-        if (res.data) setPreferences(res.data);
-      } catch (e) {
-        // Revert on error
-        setPreferences((prev) => ({ ...prev, [category]: !enabled }));
-        setStatusMessage({
-          type: "error",
-          text: e instanceof Error ? e.message : t("mobile.errorOccurred"),
-        });
+        setPreferences(await savePushPreferences(workspaceId, { [category]: enabled }));
+      } catch (error) {
+        setPreferences(previous);
+        setStatusMessage({ type: "error", text: error instanceof Error ? error.message : t("mobile.errorOccurred") });
+      } finally {
+        setActionLoading(false);
       }
     },
-    [t]
+    [workspaceId, preferences, t]
   );
 
-  // ── Send a test push notification ──
   const handleSendTest = useCallback(async () => {
+    if (!workspaceId) return;
     setStatusMessage(null);
     setActionLoading(true);
     try {
-      await apiPost("/api/push/test-remote");
+      const result = await sendPushTest(workspaceId);
       setStatusMessage({
-        type: "success",
-        text: t("mobile.notificationsTestSent"),
+        type: result.dispatched ? "success" : "error",
+        text: t(result.dispatched ? "mobile.notificationsTestSent" : "mobile.notificationsTestNotQueued"),
       });
-    } catch (e) {
-      setStatusMessage({
-        type: "error",
-        text: e instanceof Error ? e.message : t("mobile.errorOccurred"),
-      });
+    } catch (error) {
+      setStatusMessage({ type: "error", text: error instanceof Error ? error.message : t("mobile.errorOccurred") });
     } finally {
       setActionLoading(false);
     }
-  }, [t]);
+  }, [workspaceId, t]);
 
-  const pushEnabled =
-    localSubscriptionActive && notificationPermission === "granted";
-  const vapidConfigured = config?.vapidConfigured ?? false;
+  const pushEnabled = Boolean(currentSubscriptionId) && notificationPermission === "granted" && Boolean(preferences?.globalEnabled);
+  const vapidConfigured = config?.configured ?? false;
+
+  if (!workspaceId) {
+    return <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+      <a href="/m" className="font-semibold text-indigo-600">{t("mobile.notificationsSelectWorkspace")}</a>
+    </section>;
+  }
 
   return (
     <section>
@@ -437,7 +347,6 @@ export function NotificationsSettings() {
 
           {/* Hint: install as PWA for best push support */}
           {!loading &&
-            pushSupported &&
             notificationPermission !== "denied" &&
             !standalone && (
               <div className="mt-3 flex items-start gap-2 rounded-lg bg-blue-50 p-3">
@@ -486,10 +395,10 @@ export function NotificationsSettings() {
           {/* Action buttons */}
           {!loading && pushSupported && (
             <div className="mt-4 space-y-2">
-              {!pushEnabled ? (
+              {!currentSubscriptionId ? (
                 <button
                   onClick={() => void handleEnablePush()}
-                  disabled={actionLoading || !vapidConfigured}
+                  disabled={actionLoading || !vapidConfigured || notificationPermission === "denied"}
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition active:bg-indigo-700 disabled:opacity-50"
                 >
                   {actionLoading ? (
@@ -519,7 +428,7 @@ export function NotificationsSettings() {
               {pushEnabled && (
                 <button
                   onClick={() => void handleSendTest()}
-                  disabled={actionLoading}
+                  disabled={actionLoading || !vapidConfigured || !preferences?.globalEnabled || !preferences?.approvalReadyEnabled}
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition active:bg-slate-50 disabled:opacity-50"
                 >
                   {actionLoading ? (
@@ -553,14 +462,15 @@ export function NotificationsSettings() {
                   {t(cat.labelKey)}
                 </span>
                 <Toggle
-                  checked={preferences[cat.key] ?? true}
+                  label={t(cat.labelKey)}
+                  checked={preferences?.[cat.key] ?? true}
                   onChange={() =>
                     void handleTogglePreference(
                       cat.key,
-                      !(preferences[cat.key] ?? true)
+                      !(preferences?.[cat.key] ?? true)
                     )
                   }
-                  disabled={!pushEnabled}
+                  disabled={loading || actionLoading || !preferences || (cat.key !== "globalEnabled" && !preferences.globalEnabled)}
                 />
               </div>
             ))}
@@ -599,15 +509,15 @@ export function NotificationsSettings() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-mono text-xs font-semibold text-slate-700">
-                      {endpointToLabel(sub.endpoint)}
+                      {sub.id === currentSubscriptionId ? t("mobile.notificationsThisDevice") : `${t("mobile.notificationsDevice")} ${idx + 1}`}
                     </p>
                     <p className="truncate text-[11px] text-slate-400">
-                      {sub.userAgent || "—"}
+                      {sub.status}
                     </p>
                   </div>
-                  {sub.lastUsedAt && (
+                  {sub.lastAcceptedAt && (
                     <span className="shrink-0 text-[11px] text-slate-400">
-                      {new Date(sub.lastUsedAt).toLocaleDateString()}
+                      {new Date(sub.lastAcceptedAt).toLocaleDateString()}
                     </span>
                   )}
                 </div>

@@ -16,7 +16,7 @@
 // responses. Deployment MUST set sw.js to no-cache, no-store, must-revalidate,
 // clean old named caches, and expose a safe update/reload path.
 
-const SW_VERSION = "runory-v0.9.2";
+const SW_VERSION = "runory-v0.9.2-push-contract-1";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const APP_SHELL_CACHE = `${SW_VERSION}-shell`;
 
@@ -220,7 +220,7 @@ self.addEventListener("push", (event) => {
     badge: typeof payload.badge === "string" ? payload.badge : "/m/icons/icon-192.png",
     tag: typeof payload.tag === "string" ? payload.tag : undefined,
     data: {
-      route: typeof payload.route === "string" ? payload.route : "/",
+      route: typeof payload.route === "string" ? payload.route : "/m",
     },
   };
 
@@ -245,12 +245,21 @@ self.addEventListener("notificationclick", (event) => {
   const rawRoute =
     event.notification.data && typeof event.notification.data.route === "string"
       ? event.notification.data.route
-      : "/";
+      : "/m";
 
-  // Validate route is a relative path — must start with "/" but not "//".
-  let targetPath = "/";
-  if (rawRoute.startsWith("/") && !rawRoute.startsWith("//")) {
-    targetPath = rawRoute;
+  // URL parsing catches backslash-based authority changes as well as ordinary
+  // absolute/protocol-relative URLs. Keep query/hash so the actual task opens.
+  let targetUrl = new URL("/m", self.location.origin);
+  if (rawRoute.startsWith("/") && !rawRoute.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(rawRoute)) {
+    try {
+      const candidate = new URL(rawRoute, self.location.origin);
+      const supportedSurface = /^\/m(?:\/|$)/.test(candidate.pathname)
+        || candidate.pathname === "/app"
+        || /^\/(?:en\/|zh\/)?access(?:\/|$)/.test(candidate.pathname);
+      if (candidate.origin === self.location.origin && supportedSurface) targetUrl = candidate;
+    } catch (_error) {
+      // Invalid targets fall back to the authenticated mobile entry.
+    }
   }
 
   event.waitUntil(
@@ -260,27 +269,39 @@ self.addEventListener("notificationclick", (event) => {
         includeUncontrolled: true,
       });
 
-      // Prefer a same-origin client already on the target route.
-      for (const client of clientList) {
-        if (
-          client.url.startsWith(self.location.origin) &&
-          new URL(client.url).pathname === targetPath
-        ) {
-          return client.focus();
+      const sameOriginClients = clientList.filter((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch (_error) {
+          return false;
+        }
+      });
+
+      // Prefer the exact URL; a different query/hash may identify another task.
+      const matchingClient = sameOriginClients.find((client) => new URL(client.url).href === targetUrl.href);
+      if (matchingClient) {
+        try {
+          return await matchingClient.focus();
+        } catch (_error) {
+          // A client may close after matchAll. Try another window below.
         }
       }
 
-      // Fall back to any same-origin client.
-      for (const client of clientList) {
-        if (client.url.startsWith(self.location.origin)) {
-          return client.focus();
+      // Reuse an open app window, but navigate before focusing it. Navigation
+      // remains network-only and the destination enforces session/record auth.
+      for (const client of sameOriginClients) {
+        try {
+          const navigatedClient = await client.navigate(targetUrl.href);
+          if (navigatedClient) return await navigatedClient.focus();
+        } catch (_error) {
+          // The window may have closed or become unavailable; try the next one.
         }
       }
 
       // No existing client — open a new window to the target route.
       // The route is relative, so it resolves against the origin and
       // never bypasses authentication.
-      return self.clients.openWindow(targetPath);
+      return self.clients.openWindow(targetUrl.href);
     })()
   );
 });
