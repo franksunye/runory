@@ -14,6 +14,8 @@ import {
 import { db, queryOne, queryAll } from "./db";
 import { runMigrations } from "./migrations";
 import { TABLES } from "./contracts";
+import { listUserWorkspaces } from "./tenancy";
+import { getWorkspace, resolveWorkspaceId } from "./metadata";
 
 // Ensure test data directory exists
 const dataDir = join(process.cwd(), "data");
@@ -79,6 +81,24 @@ async function requestAndVerify(email: string, devMode = true) {
 // ── Full OTP Flow ──
 
 describe("auth integration: full OTP flow", () => {
+  it("keeps the first workspace link usable for a long email and a legacy slug repair", async () => {
+    const { principal } = await requestAndVerify("long.repair.business.owner+field.service@example.test");
+    const [initial] = await listUserWorkspaces(principal.userId);
+    expect(initial.workspaceSlug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    expect(initial.workspaceSlug.length).toBeLessThanOrEqual(32);
+    expect((await getWorkspace(initial.workspaceSlug))?.slug).toBe(initial.workspaceSlug);
+    expect(await resolveWorkspaceId(initial.workspaceSlug)).toBe(initial.workspaceId);
+
+    await db.execute({ sql: `UPDATE ${TABLES.workspaces} SET slug=? WHERE id=?`,
+      args: ["legacy.email+workspace-with-a-long-unusable-path", initial.workspaceId] });
+    const [legacy] = await listUserWorkspaces(principal.userId);
+    expect(legacy.workspaceSlug).toBe(initial.workspaceId);
+    const repaired = await getWorkspace(legacy.workspaceSlug);
+    expect(repaired?.id).toBe(initial.workspaceId);
+    expect(await resolveWorkspaceId(legacy.workspaceSlug)).toBe(initial.workspaceId);
+    expect((await listUserWorkspaces(principal.userId))[0].workspaceSlug).toBe(repaired?.slug);
+  });
+
   it("requests OTP, verifies it, and creates a session", async () => {
     const email = "flow@test.local";
     const req = await requestOtp(email, TEST_IP, { devMode: true });

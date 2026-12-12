@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { runMigrations } from "./migrations";
 import { createWorkspace, createRecord, updateRecord, getRecords } from "./metadata";
 import { TABLES, businessTable } from "./contracts";
@@ -7,7 +7,9 @@ import { configureDispatch } from "./technician-commands";
 import { triageWorkOrder, createVisit } from "./fsm-commands";
 import { applyFieldStarter, fieldReadiness, planFieldStarter } from "./field-starter";
 import { createRequestContext } from "./context";
-import { installPack } from "./installer";
+import * as installer from "./installer";
+
+const { installPack } = installer;
 
 beforeAll(async () => { await runMigrations(); });
 async function owner() {
@@ -125,4 +127,32 @@ it("previews the official dependency order and rechecks compatibility before any
   await expect(applyFieldStarter(ctx, plan.template.id, plan.template.version)).rejects.toThrow(/ownership of work_order/);
   await execute(`UPDATE ${TABLES.objectDefinitions} SET module_id='runory.work-order' WHERE workspace_id=? AND object_key='work_order'`, [ws]);
   expect((await applyFieldStarter(ctx, plan.template.id, plan.template.version)).configured).toBe(true);
+});
+
+it.each(["fresh", "installed", "retired snapshot"])("blocks a retired starter module before provisioning (%s)", async state => {
+  const { ws, actor } = await owner();
+  const ctx = createRequestContext({ workspaceId: ws, workspaceRole: "admin",
+    principal: { userId: actor.id, authMethod: "session", displayName: "Alex", email: null } });
+  if (state !== "fresh") await installPack(ws, "fsm-pack");
+  const before = await planFieldStarter(ctx);
+  expect(before.canApply).toBe(true);
+  const installations = () => queryAll(`SELECT * FROM ${TABLES.installations} WHERE workspace_id=? ORDER BY module_id`, [ws]);
+  const original = await installations();
+  const { loadModuleManifest, loadInstalledModuleManifest } = installer;
+  const retireTask = (manifest: ReturnType<typeof loadModuleManifest>) =>
+    manifest.id === "runory.task" ? { ...manifest, status: "retired" } : manifest;
+  const mock = state === "retired snapshot"
+    ? vi.spyOn(installer, "loadInstalledModuleManifest").mockImplementation((id, version) => retireTask(loadInstalledModuleManifest(id, version)))
+    : vi.spyOn(installer, "loadModuleManifest").mockImplementation(id => retireTask(loadModuleManifest(id)));
+  try {
+    const blocked = await planFieldStarter(ctx);
+    expect(blocked.canApply).toBe(false);
+    expect(blocked.blockers.join(" ")).toContain("runory.task is retired");
+    expect(blocked.modules.some(m => m.id === "runory.task")).toBe(false);
+    await expect(applyFieldStarter(ctx, before.template.id, before.template.version)).rejects.toThrow(/runory\.task is retired/);
+    expect(await installations()).toEqual(original);
+    expect((await fieldReadiness(ctx)).applied).toBeNull();
+  } finally {
+    mock.mockRestore();
+  }
 });

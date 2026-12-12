@@ -133,30 +133,34 @@ export default function DashboardPage() {
   return (
     <main className="relative min-h-screen bg-[#f7f8fc]">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center justify-between gap-x-3 px-4 py-2 sm:px-6">
+          <div className="flex shrink-0 items-center gap-2">
             <div className="grid size-8 place-items-center rounded-lg bg-slate-950 font-bold text-white">R</div>
             <span className="text-base font-bold tracking-tight">Runory</span>
           </div>
-          <div className="flex items-center gap-4">
+          {me.principal?.email && (
+            <span className="order-last w-full min-w-0 pb-1 text-sm text-slate-600 [overflow-wrap:anywhere] md:order-none md:w-auto md:flex-1 md:pb-0 md:text-right">
+              {me.principal.email}
+            </span>
+          )}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1 sm:gap-x-2">
             {isAdmin && (
               <button
                 onClick={() => router.push("/admin")}
-                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+                className="flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-slate-600 hover:bg-slate-100 sm:px-3"
               >
                 <ShieldCheck size={15} /> {t("switcher.platformAdmin")}
               </button>
             )}
             <Link
               href="/account"
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+              className="flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-slate-600 hover:bg-slate-100 sm:px-3"
             >
               <User size={15} /> {t("switcher.account")}
             </Link>
-            <span className="text-sm text-slate-600">{me.principal?.email}</span>
             <button
               onClick={handleLogout}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+              className="flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-slate-600 hover:bg-slate-100 sm:px-3"
             >
               <LogOut size={15} /> {t("switcher.logout")}
             </button>
@@ -164,7 +168,7 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-6xl px-6 py-10">
+      <div className="mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-10">
         <h1 className="text-2xl font-bold tracking-tight text-slate-950">{t("switcher.title")}</h1>
         <p className="mt-1 text-sm text-slate-600">
           {t("switcher.subtitle")}
@@ -176,7 +180,7 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_360px]">
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* Workspace list */}
           <div className="space-y-3">
             {workspaces.length === 0 ? (
@@ -191,8 +195,8 @@ export default function DashboardPage() {
                   onClick={() => router.push(`/w/${ws.workspaceSlug}/dashboard${repair ? "?starter=repair" : ""}`)}
                   className="group flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:border-indigo-200 hover:shadow-sm"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 pr-2 [overflow-wrap:anywhere]">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-base font-semibold text-slate-950">{ws.workspaceName}</h3>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                         {ws.effectiveRole}
@@ -203,7 +207,7 @@ export default function DashboardPage() {
                       {t("switcher.enterDashboard")}
                     </p>
                   </div>
-                  <ArrowRight size={18} className="text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-slate-700" />
+                  <ArrowRight size={18} className="shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-slate-700" />
                 </button>
                 );
               })
@@ -238,7 +242,7 @@ export default function DashboardPage() {
               </h3>
               <ul className="mt-3 space-y-2">
                 {sessions.map((s) => (
-                  <li key={s.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-slate-50 px-3 py-2 text-xs">
                     <span className="flex items-center gap-1.5 text-slate-600">
                       <Monitor size={13} />
                       {s.isCurrent ? t("switcher.currentSession") : t("switcher.otherDevice")}

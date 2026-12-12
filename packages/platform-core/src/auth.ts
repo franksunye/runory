@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { batch, execute, genId, now, queryAll, queryOne } from "./db";
 import { TABLES } from "./contracts";
+import { createWorkspaceSlug } from "./workspace-slug";
 import { getMailProviderUrl, getSessionCookieName, isLocalDevelopmentRuntime } from "./platform-config";
 import { assertOperatorOtpRecipient, deliverOperatorOtp } from "./operator-otp";
 import {
@@ -374,7 +375,7 @@ async function resolveOrCreateUser(
   const displayName = emailNormalized.split("@")[0];
   const orgName = `${displayName}'s Workspace`;
   const orgSlug = `${userId.replace(/[^a-z0-9]/gi, "").slice(-12).toLowerCase()}-org`;
-  const wsSlug = `${displayName}-${workspaceId.replace(/[^a-z0-9]/gi, "").slice(-8).toLowerCase()}`;
+  const wsSlug = createWorkspaceSlug(displayName, workspaceId);
 
   // Check if email already exists as a user (race condition safety)
   const existingUser = await queryOne<{ id: string }>(

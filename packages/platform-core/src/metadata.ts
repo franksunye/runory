@@ -1,3 +1,4 @@
+import { createWorkspaceSlug, isSafeWorkspaceSlug } from "./workspace-slug";
 import { starterLayout, templateOrder } from "./starter-layout";
 import { demoSeed } from "./demo-seed-token";
 import { queryAll, queryOne, execute, genId, now, validateIdentifier } from "./db";
@@ -138,20 +139,7 @@ export interface NavigationItem {
 }
 
 // ── Workspace ──
-const SAFE_WORKSPACE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-export function createWorkspaceSlug(name: string, id: string): string {
-  const base = name
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 20)
-    .replace(/-+$/g, "");
-  const suffix = id.replace(/[^a-z0-9]/gi, "").slice(-10).toLowerCase();
-  return `${base || "w"}-${suffix}`;
-}
+export { createWorkspaceSlug } from "./workspace-slug";
 
 export async function createWorkspace(name: string, templateId?: string, actor?: ActorIdentity) {
   const id = genId("ws");
@@ -174,7 +162,7 @@ export async function getWorkspace(reference: string) {
   }>(`SELECT * FROM ${TABLES.workspaces} WHERE id = ? OR slug = ?`, [reference, reference]);
   if (!workspace) return undefined;
 
-  if (!SAFE_WORKSPACE_SLUG.test(workspace.slug) || workspace.slug.length > 32) {
+  if (!isSafeWorkspaceSlug(workspace.slug)) {
     const slug = createWorkspaceSlug(workspace.name, workspace.id);
     await execute(
       `UPDATE ${TABLES.workspaces} SET slug = ?, updated_at = ? WHERE id = ?`,
@@ -188,7 +176,12 @@ export async function getWorkspace(reference: string) {
 
 export async function resolveWorkspaceId(reference: string): Promise<string> {
   if (reference.startsWith("ws_")) return reference;
-  const workspace = await getWorkspace(reference);
+  // Route resolution runs before authorization, including for read-only
+  // previews. Leave legacy slug repair to the workspace detail read.
+  const workspace = await queryOne<{ id: string }>(
+    `SELECT id FROM ${TABLES.workspaces} WHERE id = ? OR slug = ?`,
+    [reference, reference],
+  );
   if (!workspace) throw new NotFoundError(`Workspace ${reference} not found`);
   return workspace.id;
 }

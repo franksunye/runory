@@ -1,8 +1,10 @@
 import { satisfies } from "semver";
 import { PLATFORM_VERSION } from "./catalog-compatibility";
 import { ConflictError } from "./context";
+import { TABLES } from "./contracts";
+import { queryOne } from "./db";
 import { loadInstalledModuleManifest, loadModuleManifest, loadPackManifest, loadTemplateManifest, topologicalSort } from "./installer";
-import { getInstalledPacks, getInstallations, getObjects, getWorkspace } from "./metadata";
+import { getInstalledPacks, getInstallations, getObjects } from "./metadata";
 import { starterLayout } from "./starter-layout";
 
 const templateId = "small-business-field-service";
@@ -34,7 +36,9 @@ const firstJob = ["technician.create_dispatchable", "technician.configure_dispat
 // boundary, so an undeclared dependency must block the whole operation.
 export async function reviewFieldStarter(workspaceId: string) {
   const { template, pack, widgets } = officialPlan();
-  const workspace = await getWorkspace(workspaceId);
+  // This preview must never trigger the legacy slug repair in getWorkspace.
+  const workspace = await queryOne<{ name: string; template_id: string | null }>(
+    `SELECT name, template_id FROM ${TABLES.workspaces} WHERE id=?`, [workspaceId]);
   if (!workspace) throw new ConflictError("Select an existing workspace.");
   const applied = await starterLayout(workspaceId);
   const installed = await getInstallations(workspaceId);
@@ -62,7 +66,14 @@ export async function reviewFieldStarter(workspaceId: string) {
       return [];
     }
     try {
-      const manifest = version ? loadInstalledModuleManifest(id, version) : loadModuleManifest(id);
+      // installModule checks the current catalog before considering reuse.
+      // Retired modules are skipped even when a matching installation exists.
+      const catalog = loadModuleManifest(id);
+      const manifest = version ? loadInstalledModuleManifest(id, version) : catalog;
+      if (catalog.status === "retired" || manifest.status === "retired") {
+        blockers.push(id + " is retired. Review the Field Service starter release before applying it.");
+        return [];
+      }
       if (manifest.id !== id || (version && version !== manifest.version) || !satisfies(manifest.version, range) ||
           !templateRange || !satisfies(manifest.version, templateRange) || !satisfies(PLATFORM_VERSION, manifest.coreCompatibility)) {
         blockers.push("Review compatibility for " + spec + " with the template and platform.");

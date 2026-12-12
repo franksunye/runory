@@ -269,6 +269,25 @@ async function memberSession(ws: string, groupKey: "dispatcher" | "field_technic
   };
 }
 
+it("keeps a legacy workspace slug stable across repeated read-only starter previews", async () => {
+  const { id } = await createWorkspace("Legacy repairs", undefined, {
+    externalId: ownerExternalId, email: "owner@first-job.test", displayName: "Synthetic owner",
+  });
+  const { token } = await createApiKey(id, ownerId, { name: "Preview", scopes: ["workspace:read"] });
+  const legacy = "field.service.owner-aabbccdd";
+  await execute(`UPDATE ${TABLES.workspaces} SET slug=? WHERE id=?`, [legacy, id]);
+  const snapshot = () => queryOne(`SELECT slug, updated_at FROM ${TABLES.workspaces} WHERE id=?`, [id]);
+  const before = await snapshot();
+  for (const reference of [id, legacy, legacy]) {
+    const response = await fetch(`${baseUrl}/api/workspaces/${reference}/field-starter/plan`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ workspaceId: id, canApply: true });
+    expect(await snapshot()).toEqual(before);
+  }
+});
+
 it("assembles a dispatcher handoff with a workspace field and separate field access on a second clean starter", async () => {
   const { id: ws } = await createWorkspace("Dispatch repairs", undefined, {
     externalId: ownerExternalId, email: "owner@first-job.test", displayName: "Synthetic owner",
