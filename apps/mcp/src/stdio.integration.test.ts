@@ -52,16 +52,17 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     await client.connect(transport, { timeout: 5_000 });
     childPid = transport.pid;
     expect(childPid).toBeGreaterThan(0);
-    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.6.0" });
+    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.7.0" });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
     const { tools } = await client.listTools({}, { timeout: 5_000 });
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(27);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
       "workspace.list", "workspace.inspect", "pack.install", "extension.plan",
       "extension.preview", "extension.apply", "extension.rollback", "audit.search",
       "record.create", "record.list", "record.update", "record.delete",
       "workspace.capabilities", "record.commands",
+      "work_order.triage", "work_order.create_visit",
     ]));
 
     const validator = new AjvJsonSchemaValidator();
@@ -70,6 +71,12 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
       return [tool.name, validator.getValidator(tool.inputSchema as JsonSchemaType)] as const;
     }));
     const accepts = (name: string, input: unknown) => schemas.get(name)!(input).valid;
+    const command = { workOrderId: "wo-1", expectedVersion: 1, idempotencyKey: "first-triage-1" };
+    expect(accepts("work_order.triage", command)).toBe(true);
+    expect(accepts("work_order.triage", { ...command, expectedVersion: 0 })).toBe(false);
+    expect(accepts("work_order.triage", { ...command, idempotencyKey: "bad\nheader" })).toBe(false);
+    expect(accepts("work_order.create_visit", command)).toBe(false);
+    expect(accepts("work_order.create_visit", { ...command, technicianId: "tech-1", scheduledStart: "2026-12-15T10:00:00+08:00", scheduledEnd: "2026-12-15T11:00:00+08:00" })).toBe(true);
     expect(accepts("workspace.capabilities", {})).toBe(true);
     expect(accepts("record.commands", { objectKey: "work_order", recordId: "job-1" })).toBe(true);
     expect(accepts("record.commands", { objectKey: "work_order" })).toBe(false);

@@ -20,6 +20,7 @@
  *   agent_operation.history / audit.search
  *   record.create / record.list / record.get / record.update / record.delete / record.commands
  *   field_handoff.inspect / field_handoff.prepare
+ *   work_order.triage / work_order.create_visit
  *
  * Note: object.field.add and view.modify are accomplished through the
  * extension.plan → extension.preview → extension.apply pipeline. They are not
@@ -43,6 +44,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { registerFirstJobTools } from "./first-job.js";
 
 const API_BASE = process.env.RUNORY_API_BASE ?? "http://localhost:3000";
 const API_KEY = process.env.RUNORY_API_KEY;
@@ -55,13 +57,14 @@ const DEFAULT_WORKSPACE_ID = process.env.RUNORY_WORKSPACE_ID;
 // `callApi` returns the data on success or the error envelope on failure, so tool
 // handlers can surface either shape to the agent verbatim.
 
-async function callApi(path: string, method: string = "GET", body?: unknown) {
+async function callApi(path: string, method: string = "GET", body?: unknown, idempotencyKey?: string) {
   const headers: Record<string, string> = {
     // Required by the Cloud API's CSRF protection for mutation requests.
     "X-Requested-With": "XMLHttpRequest",
   };
   if (body) headers["Content-Type"] = "application/json";
   if (API_KEY) headers["Authorization"] = `Bearer ${API_KEY}`;
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
@@ -109,14 +112,16 @@ const workspaceIdSchema = {
 
 // ── createServer ──
 //
-// Creates a fresh McpServer with all v0.6.0 tools registered. Exported
+// Creates a fresh McpServer with all v0.7.0 tools registered. Exported
 // so tests can create an isolated server instance, connect it to an in-memory
 // transport, and verify the tool surface via the MCP protocol.
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "runory-cloud",
-    version: "0.6.0",
+    version: "0.7.0",
   });
+
+registerFirstJobTools(server, { callApi, resolveWorkspace: ws });
 
 // ════════════════════════════════════════════════════════════════════
 // Workspace operations
@@ -712,7 +717,7 @@ server.registerTool(
 // Start server
 // ════════════════════════════════════════════════════════════════════
 
-export const TOOL_COUNT = 25;
+export const TOOL_COUNT = 27;
 
 async function main() {
   if (API_KEY) {
@@ -720,7 +725,7 @@ async function main() {
   } else {
     console.error(`[runory-mcp] Auth mode: dev (no Authorization header). Set RUNORY_API_KEY for production.`);
   }
-  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.6.0 operation surface).`);
+  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.7.0 operation surface).`);
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);

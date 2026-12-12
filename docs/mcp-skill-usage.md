@@ -40,6 +40,7 @@ The Skill + MCP combination is an external operations surface. External Agents a
 - Inspect workspace status, schema, objects, fields, and views.
 - List and search the catalog; install packs.
 - Create, read, update, delete records.
+- Triage a Work Order and plan/dispatch a Service Visit through the two named first-job commands, when installed and authorized.
 - Propose, preview, apply, and roll back Workspace Extensions (custom fields and view modifications).
 - List audit events and extensions.
 
@@ -54,10 +55,10 @@ See [Agent Operations](./agent-operations.md) for the full safety model.
 
 ## The Runory MCP server
 
-The MCP server lives in `apps/mcp` and uses stdio transport. It is started from the Cloud app:
+The MCP server lives in `apps/mcp` and uses stdio transport. For source development:
 
 ```bash
-pnpm --filter @runory/cloud mcp
+pnpm --filter @runory/mcp start
 ```
 
 ### Self-hosted bundle
@@ -74,7 +75,7 @@ For the bounded independent preview, the prebuilt image includes the existing st
 
 ### Available tools
 
-The v0.6.0 source interface registers **25 tools**, preserving the 23 v0.5.0 operations and adding two read-only discovery tools. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+The v0.7.0 source interface registers **27 tools**, preserving the 25 v0.6.0 operations and adding two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
 
 #### Installed capability and command discovery
 
@@ -86,6 +87,48 @@ The v0.6.0 source interface registers **25 tools**, preserving the 23 v0.5.0 ope
 Begin assembly with `workspace.capabilities`, then `workspace.inspect` / `object.inspect` and `pack.list`. Use the installed versions and extension points when proposing a configuration. The capability response has `schemaVersion: "1.0"` and explicit `limits`: it is discovery-only, and the current Contracts do **not** contain complete command input schemas. Missing or incompatible installed dependencies cause discovery to fail; ask the operator to repair them instead of inferring availability from the source catalog.
 
 The `authorizationPrerequisites` flags are necessary conditions, not an execution permit. Record visibility/state, assignment, separation of duties and human approval are rechecked by the existing command runtime. `record.commands` lists declared record-surface actions; it does not cover every purpose-built command or add callable MCP tools. Use only tools actually advertised by the connected server. Do not invent arguments, convert discovered keys into a generic HTTP proxy, or use record CRUD to bypass governed transitions. Full named-action coverage and independent two-solution assembly remain separate acceptance work.
+
+#### First repair: triage and dispatch
+
+| Tool | Required inputs, in addition to optional `workspaceId` | Optional inputs |
+| --- | --- | --- |
+| `work_order.triage` | `workOrderId`, positive integer `expectedVersion`, `idempotencyKey` | `priority` (`low`, `medium`, `high`, `urgent`), `companyId`, `contactId` |
+| `work_order.create_visit` | `workOrderId`, positive integer `expectedVersion`, `idempotencyKey`, `technicianId`, `scheduledStart`, `scheduledEnd` | `title`, `notes` |
+
+Both tools invoke the existing `POST /api/workspaces/[id]/commands/[commandType]` route. They preserve the authenticated API-key actor, `records:write` ceiling, active membership, record visibility and installed business permissions. Work Orders and supplied related records must be visible in the same workspace. Runtime authorization runs again on an idempotent replay; a previous success does not preserve revoked authority. The tools provide no actor override or generic command executor.
+
+Use `workspace:read` as well as `records:write` for the complete operation and verification flow. The installed contracts currently require `work_order.triage` and `work_order.create`, respectively. The technician input is the **technician business record ID**, linked to an active dispatch resource. It is not a resource or user ID. Supply ISO 8601 timestamps with a timezone; the tool normalizes them to UTC and requires the end to be after the start. At least one active required Service Visit completion form with an active version must already be configured. Dispatch snapshots those requirements and atomically creates the Visit, assignment, reservation and work items.
+
+For a first repair:
+
+1. Discover the installed capabilities and inspect the Company, Service Site, Work Order and Technician schemas. Confirm dispatch resources and required completion forms are configured.
+2. Use existing `record.create` for authorized customer/site context and a new Work Order. Read the created IDs and `aggregate_version` back. Generic Service Visit creation and direct lifecycle-field updates remain prohibited.
+3. Inspect `record.commands`, then call `work_order.triage` with the current version and a retained unique idempotency key.
+4. Read the current Work Order version, then call `work_order.create_visit` with a different retained key, an authorized technician and the intended time window.
+5. Inspect the separate command receipt and read-back, and hand the resulting work to the assigned technician. Required form submission, review, customer publication and other human decisions are still separate actions.
+
+Example dispatch input, using IDs and version read from the authorized workspace:
+
+```json
+{
+  "workOrderId": "wo_example",
+  "expectedVersion": 2,
+  "idempotencyKey": "dispatch-93fb3d72-54b7-4b53-93c4-1b97e6b08342",
+  "technicianId": "tech_example",
+  "scheduledStart": "2026-12-15T10:00:00+08:00",
+  "scheduledEnd": "2026-12-15T11:00:00+08:00",
+  "title": "Repair visit",
+  "notes": "Use the authorized service-site access instructions."
+}
+```
+
+**Read the result accurately.** The tool returns `{ command, readBack }`. `command` is the runtime's persisted receipt, including its original aggregate/version and event/work-item IDs. `readBack.status: "verified"` means authorized follow-up reads obtained the current records; it does not freeze them or certify completed human work. Dispatch read-back correlates the exact returned domain-event ID, then reads that Visit and its current Planning reservation. `readBack.schedule.status` is the actual reservation lifecycle. An overlap can legitimately produce `tentative` / `conflict` while the Visit itself says `scheduled`; report that conflict for resolution. A `confirmed` reservation is not proof of customer acceptance, notification delivery, field completion or report publication.
+
+Read-back is bounded to the latest 100 Work Order timeline entries and the authorized Planning page. An old receipt, hidden or missing record, denied read, truncated page that omits the reservation, or transport failure can produce `readBack.status: "unavailable"` after a successful command. Retain the receipt and inspect the Work Order and Planning; do not dispatch again merely to obtain verification. A write-only key can execute an authorized command but cannot perform these verification reads.
+
+**Retain the retry identity.** Use a new key for each logical command (1–128 letters, digits, dots, underscores, colons or hyphens; first character must be alphanumeric). After a lost response or `COMMAND_OUTCOME_UNKNOWN`, retry with the same key, inputs and expected version. A successful identical retry returns the original receipt without duplicating its effects. Different inputs with the same key are rejected as `IDEMPOTENCY_KEY_REUSED`. For `VERSION_CONFLICT`, read the current record and reassess the intended action before issuing a new logical command; do not silently change the version and repeat a stale intent.
+
+Existing generic `record.create` does **not** gain idempotency from these tools. If its response is ambiguous, inspect the records before attempting another creation. This source increment is covered by synthetic stdio → loopback HTTP → real route/runtime/SQLite integration, including a response dropped after commit, scope/visibility denials and tentative reservations. It does not establish independent Agent assembly, two real customer solutions, or complete business-command coverage.
 
 #### Customer report handoff
 
@@ -253,7 +296,7 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 
 ## Current limitations (honest)
 
-- The v0.6.0 source interface adds read-only installed-capability and record-command discovery. Its discovery results are not a complete typed invocation API or evidence of independent assembly acceptance. Check the installed server's version and tools before use.
+- The v0.7.0 source interface adds typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
 - The provided transport is stdio. A client needs compatible local process support or a separately verified integration; this does not establish a direct remote ChatGPT connection.
 - The MCP server authenticates with a workspace API key (`RUNORY_API_KEY`). Without a key, it only works in local dev.
 - API-key scopes limit every operation in addition to the creator's current role. Use `workspace:read` for discovery, `records:write` for business writes, and `extensions:manage` for Pack/Extension changes. `workspace.list` returns only the key's bound Workspace. Creating a Workspace and administering credentials/membership require a user session; a Workspace-scoped key cannot expand itself to account-wide access.

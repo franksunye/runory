@@ -29,6 +29,7 @@ discover → plan → validate → preview → apply → verify → audit → ro
 - Propose and apply custom fields (`ownership: workspace_extension`).
 - Propose and apply view modifications: reorder columns, add filters, add form sections, add actions, change page size.
 - Create, read, update, and delete business records through governed APIs.
+- Execute the named `work_order.triage` and `work_order.create_visit` first-job tools through the existing Command Runtime.
 - Install packs from the catalog.
 - List audit events and workspace extensions.
 
@@ -49,6 +50,18 @@ These boundaries are non-negotiable. Cloud Agents and MCP/SDK Agents share the *
 This is a read-only inventory. Contracts describe state transitions, actor types, permissions, required Modules/effects and version requirements; they do not yet provide complete input schemas for every command. A discovered key is not a new MCP execution tool or proof that a record-level action will succeed.
 
 `GET /api/workspaces/[id]/objects/[objectKey]/records/[recordId]/commands` (MCP `record.commands`) first enforces record visibility, then derives the declared command surface from the installed Contracts. API keys retain their actual actor type and `records:write` ceiling; viewer membership cannot advertise writable commands. The command runtime remains responsible for final authorization, record state, assignment and required human actions at execution time.
+
+## First-job command execution and verification
+
+The v0.7.0 source MCP adds exactly two typed business actions: `work_order.triage` and `work_order.create_visit`. They use the same `POST /api/workspaces/[id]/commands/[commandType]` route as the UI. The route checks the visible Work Order and supplied Company/Contact/Technician records in the authorized workspace; the installed Command Runtime remains the authority for actor type, membership, business permission, state, expected version and atomic effects. The caller cannot supply another actor identity.
+
+Use existing record tools for Company/Service Site context and a new Work Order, inspect its current command surface, triage it, then plan and dispatch the Visit. Dispatch requires a technician linked to an active resource, a real time window, and configured required completion forms. Do not create a generic Service Visit or update lifecycle fields as a shortcut. See [MCP / Skill Usage](./mcp-skill-usage.md#first-repair-triage-and-dispatch) for complete inputs and examples.
+
+Every named call requires a retained idempotency key and expected version. Identical retries retain both; a successful retry returns the original command receipt. Read the current state and reassess intent after a version conflict. API-key revocation, membership and business permission still apply to retries. Generic record creation remains non-idempotent.
+
+The result separates `command` from `readBack`. Read-back uses authorized record, timeline and Planning APIs with the same key. It matches the committed event ID, never the newest Visit. A conflict may leave a `scheduled` Visit with a `tentative` reservation; use `readBack.schedule.status` and `conflictState` to report the actual result. The bounded verification may be unavailable even when the command succeeded. Preserve its receipt and inspect the current Work Order and Planning without issuing a replacement dispatch. No result implies customer acceptance, notification delivery, human approval, field completion or customer publication.
+
+This is a bounded first-job operation surface. The local integration test uses synthetic identities, a temporary SQLite database and catalog fixtures, with the actual MCP executable and HTTP route/runtime path. Full fresh-Agent installation/configuration/assembly and the remaining business actions require their own acceptance evidence.
 
 ## The plan / preview / apply / rollback flow
 
@@ -161,19 +174,21 @@ Every apply records: who, through which entry, which API, what changed, before/a
 
 Every API response includes a request ID (from the `x-request-id` header, or generated server-side). Error responses are supportable — they include the request ID and a structured error, but never expose stack traces or SQL details in production. If an operation fails, capture the request ID and check [Troubleshooting](./troubleshooting.md).
 
-## Stable operation contract (v0.4.4)
+## Current source operation contract (v0.7.0)
 
-The MCP server exposes **21 tools** organized in operation families. Every governed change (adding a field, modifying a view) flows through the `extension.plan → extension.preview → extension.apply` pipeline — there are no single-shot mutation tools because every change must be previewable and auditable.
+The source MCP server exposes **27 tools** organized in operation families. Inspect the connected server's actual version and schemas; older bundles retain their released surface. Metadata changes (adding a field, modifying a view) flow through the `extension.plan → extension.preview → extension.apply` pipeline. Named business actions use their installed Command Contracts.
 
 | Family | Tools | Purpose |
 | --- | --- | --- |
-| Workspace | `workspace.list`, `workspace.create`, `workspace.inspect` | Discover and create workspaces; `workspace.inspect` is the unified discovery call |
+| Workspace | `workspace.list`, `workspace.create`, `workspace.inspect`, `workspace.capabilities` | Discover and create workspaces; inspect exact installed capabilities |
 | Pack | `pack.list`, `pack.install` | Browse and install packs |
 | Object / View | `object.inspect`, `view.inspect` | Inspect object schema, fields, views, and relations |
 | Extension | `extension.plan`, `extension.preview`, `extension.apply`, `extension.rollback`, `extension.list` | Governed change pipeline (plan → preview → apply → rollback) |
 | Workflow / Automation | `workflow.inspect`, `automation.inspect` | Inspect workflows and automations |
 | History / Audit | `agent_operation.history`, `audit.search` | Review what changed and who changed it |
-| Record | `record.create`, `record.list`, `record.get`, `record.update`, `record.delete` | CRUD on business records |
+| Record | `record.create`, `record.list`, `record.get`, `record.update`, `record.delete`, `record.commands` | Governed record CRUD and current command discovery |
+| First job | `work_order.triage`, `work_order.create_visit` | Typed triage and atomic dispatch, with idempotent receipts and separate read-back |
+| Field handoff | `field_handoff.inspect`, `field_handoff.prepare` | Inspect submitted evidence and prepare an internal draft for human publication |
 
 ### Example: safe field addition (`object.field.add`)
 
@@ -244,7 +259,7 @@ Extension Plan:
 
 ## Current limitations
 
-- The Agent operation surface is **stable as of v0.4.4**. The 21-tool MCP surface is the committed operation contract.
+- The v0.7.0 source interface has 27 tools. It does not expose every discovered command as a callable tool; complete independent solution assembly remains separate acceptance work.
 - View modifications support a fixed, approved component set (table, form, metric, chart, review queue, timeline, detail panel, empty state, action bar). Arbitrary generated UI is not supported.
 - Rollback reverts the latest extension version; multi-step rollback chains are not yet first-class.
 

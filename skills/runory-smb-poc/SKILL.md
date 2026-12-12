@@ -1,9 +1,9 @@
 ---
 name: runory-smb-poc
-description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities and schemas, propose governed Workspace Extensions, and use the connected server's actual tools. Describes the v0.6.0 source interface with 25 tools; verify the installed version before use.
+description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities, propose governed Workspace Extensions, and triage/dispatch a first repair through named tools. Describes the v0.7.0 source interface with 27 tools; verify the installed version before use.
 ---
 
-# Runory Cloud Skill (v0.6.0 source interface)
+# Runory Cloud Skill (v0.7.0 source interface)
 
 ## Purpose
 
@@ -32,9 +32,9 @@ Every metadata extension (adding a field, modifying a view) flows through the `e
 7. Pass a meaningful `createdBy` (e.g., `"codex"`, `"trae"`, `"user@example.com"`) on every apply so audit attributes the change correctly.
 8. Report audit log entries after apply/rollback operations.
 
-## Available MCP tools (25 tools, v0.6.0 source interface)
+## Available MCP tools (27 tools, v0.7.0 source interface)
 
-Read the connected server's version and tool list first. Older bundles may expose only 23 tools. The transport is stdio; do not assume a direct remote ChatGPT connection. Capability discovery does not prove complete independent solution assembly or named-action coverage.
+Read the connected server's version and tool list first. Older bundles may expose fewer tools. The transport is stdio; do not assume a direct remote ChatGPT connection. Capability discovery and the bounded first-job actions do not prove complete independent solution assembly or named-action coverage.
 
 ### Workspace operations
 
@@ -201,6 +201,8 @@ Create a record in a workspace object.
 
 **Input**: `{ workspaceId?: string, objectKey: string, data: string }` (data is a JSON string)
 
+Use this for supported customer/site context and a new Work Order. Do not create a generic Service Visit or bypass governed lifecycle fields. Record creation is not idempotent: after an ambiguous response, inspect existing records before attempting another creation.
+
 #### `record.list`
 List records with optional pagination and search.
 
@@ -220,6 +222,31 @@ Update a record by ID.
 Delete a record by ID.
 
 **Input**: `{ workspaceId?: string, objectKey: string, recordId: string }`
+
+### First-job business actions
+
+Require `records:write`, active membership, current business permissions and visible records in the authorized workspace. Use `workspace:read` for verification. Preserve the API key's actor identity; neither tool accepts an actor override. Inspect installed capabilities and the current Work Order command surface before execution.
+
+#### `work_order.triage`
+Triage a new Work Order through its installed command contract.
+
+**Input**: `{ workspaceId?: string, workOrderId: string, expectedVersion: number, idempotencyKey: string, priority?: "low" | "medium" | "high" | "urgent", companyId?: string, contactId?: string }`
+
+#### `work_order.create_visit`
+Plan and dispatch a Visit for a triaged/planned/in-progress Work Order. Require an existing technician linked to an active resource and configured active required completion forms. Let the runtime atomically create the Visit, assignment, reservation and versioned requirement snapshots.
+
+**Input**: `{ workspaceId?: string, workOrderId: string, expectedVersion: number, idempotencyKey: string, technicianId: string, scheduledStart: string, scheduledEnd: string, title?: string, notes?: string }`
+
+Use the technician business record ID, not a resource/user ID. Supply ISO 8601 timestamps with a timezone and end after start; the tool normalizes them to UTC.
+
+For both tools:
+
+- Read the current positive `aggregate_version` as `expectedVersion`.
+- Retain a unique idempotency key for each logical command (1–128 alphanumeric/dot/underscore/colon/hyphen characters, starting with an alphanumeric character).
+- After a lost response or `COMMAND_OUTCOME_UNKNOWN`, retry the same key, inputs and expected version. Never issue a replacement dispatch merely to obtain a receipt. Different inputs with the same key are rejected. For `VERSION_CONFLICT`, read the current record and reassess the intended action before creating a new logical command.
+- Read `{ command, readBack }` separately. The persisted command receipt records the original result; verified read-back reflects current authorized records. A `scheduled` Visit can have a `tentative` / `conflict` reservation. Report `readBack.schedule.status` and `conflictState`; do not infer confirmation from the Visit status.
+- Treat `readBack.status: "unavailable"` as incomplete verification after a successful command. The exact event may be outside the bounded 100-entry timeline page, or a record/read/Planning page may be unavailable. Retain the receipt and inspect Work Order/Planning without issuing another command to obtain verification.
+- Do not infer customer acceptance, notification delivery, human approval, completed field work or published reports from dispatch. Preserve the existing human task boundaries and report unsupported actions.
 
 ### Field report handoff
 
