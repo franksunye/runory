@@ -4,8 +4,11 @@ import { DEFAULT_LOCALE } from "@/i18n/config";
 import { LocaleProvider } from "@/i18n/locale-provider";
 import { SWRProvider } from "@/lib/swr-provider";
 import PersonaSwitcher from "@/components/PersonaSwitcher";
+import DemoBanner from "@/components/DemoBanner";
+import { isDemoDeploymentConfigured } from "@runory/platform-core";
 
 const siteUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://runory.vercel.app";
+const isDemo = isDemoDeploymentConfigured();
 
 export const metadata: Metadata = {
   title: { default: "Runory | Agent-native Operating System for Service Businesses", template: "%s | Runory" },
@@ -24,7 +27,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   alternates: { canonical: "/" },
   manifest: "/manifest.json",
-  robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 } },
+  robots: { index: !isDemo, follow: !isDemo, googleBot: { index: !isDemo, follow: !isDemo, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 } },
   openGraph: {
     title: "Runory | Agent-native Operating System for Service Businesses",
     description:
@@ -77,6 +80,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <LocaleProvider initialLocale={DEFAULT_LOCALE}>
           <SWRProvider>
+            {isDemo && <DemoBanner />}
             {children}
             <PersonaSwitcher />
           </SWRProvider>

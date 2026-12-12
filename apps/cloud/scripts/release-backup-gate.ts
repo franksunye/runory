@@ -13,6 +13,7 @@ import {
   type DatabaseBackup,
 } from "../../../packages/platform-core/src/database-backup";
 import { summarizeReleaseBackupPreflight } from "./release-backup-preflight";
+import { getDatabaseConnectionConfig } from "../../../packages/platform-core/src/database-connection-config";
 
 type Environment = Record<string, string | undefined>;
 type Stage = "configuration" | "snapshot" | "recovery" | "upload" | "readback" | "cleanup";
@@ -62,8 +63,9 @@ export async function runReleaseBackup(env: Environment = process.env) {
   let temporaryDirectory: string | undefined;
   let objectReference: string | undefined;
   try {
-    const sourceUrl = env.LIBSQL_URL?.trim();
-    const authToken = env.LIBSQL_AUTH_TOKEN?.trim();
+    const configured = getDatabaseConnectionConfig(env);
+    const sourceUrl = configured?.url;
+    const authToken = configured?.authToken;
     const storeId = env.BLOB_STORE_ID?.trim().replace(/^store_/, "");
     const commit = env.VERCEL_GIT_COMMIT_SHA?.trim();
     if (!sourceUrl || !authToken || !storeId || !/^[a-zA-Z0-9]+$/.test(storeId)

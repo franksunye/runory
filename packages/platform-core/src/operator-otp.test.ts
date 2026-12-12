@@ -21,6 +21,8 @@ describe("Private self-host operator delivery", () => {
       { RUNORY_SELF_HOST_MAIL_MODE: "provider" }, { PLATFORM_DEV_BOOTSTRAP: "true" },
       { PLATFORM_TRUST_IDENTITY_HEADERS: "true" }, { PLATFORM_OTP_RETURN_DEV_CODE: "true" },
       { LIBSQL_URL: "libsql://external.invalid" }, { PLATFORM_ADMIN_EMAILS: owner + ",other@example.invalid" },
+      { LIBSQL_URL: undefined, TURSO_DATABASE_URL: "file:/data/platform.db" },
+      { LIBSQL_URL: undefined, TURSO_DATABASE_URL: "libsql://external.invalid", TURSO_AUTH_TOKEN: "synthetic-token" },
     ]) expect(getOperatorOtpOwner({ ...enabled, ...override })).toBeNull();
   });
   it("replaces older codes, stores privately, and permits only one claim", async () => {

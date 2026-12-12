@@ -4,6 +4,7 @@ import { runMigrations } from "./migrations";
 import { PLATFORM_CONFIG, getDbFilename } from "./platform-config";
 import { InvalidInputError } from "./context";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { getDatabaseConnectionConfig } from "./database-connection-config";
 
 // Opt-in transaction propagation for service functions composed from the
 // query helpers below. Existing explicit Transaction callers are unchanged.
@@ -24,8 +25,9 @@ declare global {
 }
 
 function makeClient(): Client {
-  const url = process.env.LIBSQL_URL ?? `file:${process.cwd()}/data/${getDbFilename()}`;
-  const authToken = process.env.LIBSQL_AUTH_TOKEN;
+  const configured = getDatabaseConnectionConfig();
+  const url = configured?.url ?? `file:${process.cwd()}/data/${getDbFilename()}`;
+  const authToken = configured?.authToken;
   return createClient(authToken ? { url, authToken } : { url });
 }
 
@@ -221,7 +223,7 @@ export async function runWithDatabaseTransaction<T>(fn: () => Promise<T>): Promi
   // in this process resume and release its write lock. Queue these composed
   // services locally; the database transaction remains the cross-process
   // correctness boundary. Never queue nested work behind its own outer lock.
-  if (owningTransaction.getStore() || (process.env.LIBSQL_URL && !process.env.LIBSQL_URL.startsWith("file:"))) {
+  if (owningTransaction.getStore() || getDatabaseConnectionConfig()?.isRemote) {
     return run();
   }
   const previous = localServiceWriteQueue;

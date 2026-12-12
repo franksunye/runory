@@ -6,7 +6,7 @@
 | Topic | `operations` |
 | Applies to | Current Cloud and supported Local deployments |
 | Owner | Operations / Engineering |
-| Last reviewed | 2026-11-24 |
+| Last reviewed | 2026-12-12 |
 | Supersedes | — |
 | Superseded by | — |
 
@@ -42,11 +42,13 @@ Configure these values in the intended Vercel project's production environment:
 
 | Configuration | Requirement |
 | --- | --- |
-| `LIBSQL_URL`, `LIBSQL_AUTH_TOKEN` | Existing production source, supplied by the secret manager. The gate accepts a remote `libsql:` or `https:` URL, rejects disabled TLS and URL-embedded credentials, and never falls back to a local database. Prefer a read-only database credential where the provider supports it. |
+| `LIBSQL_URL`, `LIBSQL_AUTH_TOKEN`, or the native integration pair `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Existing production source, supplied by the secret manager or the connected Turso integration. The gate accepts a remote `libsql:` or `https:` URL, rejects disabled TLS and URL-embedded credentials, and never falls back to a local database. Prefer a read-only database credential where the provider supports it. |
 | `BLOB_STORE_ID` | The project's intended **private** Blob store. Backup objects use a separate `database-backups/` prefix. |
 | `BLOB_READ_WRITE_TOKEN` or SDK-managed OIDC | An explicitly configured static token is passed to the SDK and takes priority. Without it the SDK resolves and refreshes OIDC using the connected store; the gate never captures an `oidcToken` or retries a permission failure with different credentials. Keep static credentials sensitive and production-only. |
 | `VERCEL_GIT_COMMIT_SHA` | The full 40-character commit ID supplied by the Git deployment. Missing or malformed commit identity blocks a required backup. |
 | `RUNORY_RELEASE_BACKUP_REQUIRED` | Set to `1` for the production release gate. |
+
+The application runtime and both backup entry points select the same connection pair. Existing `LIBSQL_*` settings take precedence; the native `TURSO_*` pair is used only when no LIBSQL URL or nonempty LIBSQL token is configured. Tokens are never borrowed from the other pair. A token without its URL, or an explicitly blank selected URL, is a configuration error rather than a fallback to another database. A required production backup also rejects a missing token. The runtime retains its local-file default only when neither pair is configured; the backup CLI has no implicit source. The bounded self-host profile still requires its explicit `LIBSQL_URL=file:/data/platform.db` configuration.
 
 For an enabled production build, the gate performs the following before Next.js can build:
 
@@ -78,7 +80,7 @@ corepack pnpm --filter @runory/cloud db:backup -- \
   --output /private/backups/runory-snapshot.json.gz
 ```
 
-For a remote libSQL source, configure `LIBSQL_URL` and a read-only `LIBSQL_AUTH_TOKEN` through the existing secret manager, then omit `--source`. Do not paste credentials into a command, report or terminal output.
+For a remote libSQL source, configure `LIBSQL_URL` and a read-only `LIBSQL_AUTH_TOKEN`, or the matching native `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` pair, through the existing secret manager, then omit `--source`. If `--source` is supplied for a credentialed remote connection, it must match the selected configured URL; the CLI refuses to send that credential to a different destination. An explicit local-file source uses no remote credential. Do not paste credentials into a command, report or terminal output.
 
 The archive includes a format version, creation time and SHA-256 checksums. It preserves SQLite value types, BLOBs, generated-column definitions, indices, triggers and AUTOINCREMENT counters. The logical backup currently materializes its contents in memory; use a provider-native consistent backup for databases that exceed the worker's available memory. Run integrity verification and an independent restore before relying on any backup method.
 

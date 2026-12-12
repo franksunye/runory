@@ -25,6 +25,8 @@ test("candidate profile rejects unsafe deployment and credential configuration w
     [{ PLATFORM_DEV_BOOTSTRAP: "true" }, "unsafe_identity_configuration"],
     [{ PLATFORM_TRUST_IDENTITY_HEADERS: "true" }, "unsafe_identity_configuration"],
     [{ LIBSQL_URL: "libsql://external.invalid", LIBSQL_AUTH_TOKEN: "SYNTHETIC_SECRET" }, "local_persistent_database_required"],
+    [{ LIBSQL_URL: undefined, TURSO_DATABASE_URL: "file:/data/platform.db" }, "local_persistent_database_required"],
+    [{ LIBSQL_URL: undefined, TURSO_DATABASE_URL: "libsql://external.invalid", TURSO_AUTH_TOKEN: "SYNTHETIC_SECRET" }, "local_persistent_database_required"],
     [{ RUNORY_ATTACHMENT_STORAGE: "vercel-blob" }, "local_persistent_attachment_storage_required"],
     [{ RUNORY_RELEASE_COMMIT: "" }, "source_commit_required"],
     [{ PLATFORM_ADMIN_EMAILS: "a@example.invalid,b@example.invalid" }, "single_owner_email_required"],
