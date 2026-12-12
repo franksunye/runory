@@ -10,9 +10,22 @@ export const DEMO_MARKER_FORMAT = "runory.demo/v1";
 export const DEMO_SESSION_TTL_SECONDS = 3600;
 export const DEMO_ROLE_ALIASES = ["owner", "dispatcher", "technician", "viewer"] as const;
 export type DemoRole = typeof DEMO_ROLE_ALIASES[number];
+export const DEMO_AVATAR_URLS: Readonly<Record<DemoRole, string>> = {
+  owner: "/demo/portraits/alex-morgan.png",
+  dispatcher: "/demo/portraits/lisa-wang.png",
+  technician: "/demo/portraits/david-park.png",
+  viewer: "/demo/portraits/nora-wells.png",
+};
+export const DEMO_DISPLAY_NAMES: Readonly<Record<DemoRole, string>> = {
+  owner: "Alex Morgan", dispatcher: "Lisa Wang", technician: "David Park", viewer: "Nora Wells",
+};
+const legacyDisplayNames: Record<DemoRole, string> = {
+  owner: "Alex Morgan · Demo Owner", dispatcher: "Lisa Wang · Demo Dispatcher",
+  technician: "David Park · Demo Technician", viewer: "Demo Viewer",
+};
 
 const labels: Record<DemoRole, string> = {
-  owner: "Demo Owner", dispatcher: "Demo Dispatcher", technician: "Demo Technician", viewer: "Demo Viewer",
+  owner: "Owner", dispatcher: "Dispatcher", technician: "Technician", viewer: "Viewer",
 };
 const forbiddenCredentials = [
   "RETELL_API_KEY", "RETELL_WEBHOOK_SECRET", "RETELL_TOOL_SECRET", "TWILIO_AUTH_TOKEN",
@@ -42,13 +55,15 @@ export class DemoUnavailableError extends NotFoundError {
   constructor() { super("Demo is not available"); }
 }
 
-interface DemoIdentity { userId: string; displayName: string }
+interface DemoIdentity { userId: string; displayName: string; avatarUrl: string; storedAvatarUrl: string | null; hasAvatar: boolean }
 interface DemoContext {
   instanceId: string;
   workspaceId: string;
   workspaceSlug: string;
   workspaceName: string;
+  showcaseDate?: string;
   identities: Record<DemoRole, DemoIdentity>;
+  redirectPaths: Record<DemoRole, string>;
   prefix: string;
 }
 
@@ -58,8 +73,9 @@ export interface DemoSessionMetadata {
   workspaceId: string;
   workspaceSlug: string;
   workspaceName: string;
+  showcaseDate?: string;
   sessionTtlSeconds: number;
-  roles: Array<{ role: DemoRole; label: string; displayName: string }>;
+  roles: Array<{ role: DemoRole; label: string; displayName: string; avatarUrl: string; redirectPath: string }>;
 }
 
 function requireCheck(value: unknown): asserts value {
@@ -73,6 +89,45 @@ function openDemoClient(env: Environment): Client {
     requireCheck(config);
     return createClient({ url: config.url, ...(config.authToken ? { authToken: config.authToken } : {}) });
   } catch { throw new DemoUnavailableError(); }
+}
+
+/** Real records determine the Owner's starting point; callers supply no IDs. */
+async function demoDestinations(tx: Transaction, workspaceId: string, workspaceSlug: string, env: Environment): Promise<Record<DemoRole, string>> {
+  const base = `/w/${encodeURIComponent(workspaceSlug)}`;
+  const paths = { owner: `${base}/work-orders`, dispatcher: `${base}/calls`, technician: `${base}/my-work`, viewer: `${base}/companies` };
+  const runtimePrefix = env.RUNORY_RUNTIME_TABLE_PREFIX ?? "runory_runtime_";
+  const businessPrefix = env.BUSINESS_TABLE_PREFIX ?? env.RUNORY_BUSINESS_TABLE_PREFIX ?? "runory_business_";
+  requireCheck([runtimePrefix, businessPrefix].every(prefix => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(prefix)));
+  const drafts = `${runtimePrefix}field_report_drafts`;
+  const orders = `${businessPrefix}work_order`;
+  const tables = await tx.execute({ sql: "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?)", args: [drafts, orders] });
+  if (tables.rows.length !== 2) return paths;
+  const columns = await tx.execute(`PRAGMA table_info(${orders})`);
+  const deletedFilter = columns.rows.some(column => column.name === "deleted_at") ? "AND w.deleted_at IS NULL" : "";
+  const candidates = await tx.execute({
+    sql: `SELECT w.id FROM ${drafts} d JOIN ${orders} w ON w.id=d.work_order_id AND w.workspace_id=d.workspace_id
+      WHERE d.workspace_id=? ${deletedFilter}
+      ORDER BY (d.report_id IS NOT NULL),d.prepared_at DESC,w.id ASC,d.submission_id ASC LIMIT 1`,
+    args: [workspaceId],
+  });
+  const id = candidates.rows[0]?.id;
+  if (typeof id === "string" && /^[a-zA-Z0-9_-]{3,100}$/.test(id)) paths.owner = `${base}/work-orders/${encodeURIComponent(id)}?tab=handoff`;
+  return paths;
+}
+
+/** Optional receipt from the explicitly run synthetic-data enrichment. */
+async function demoShowcaseDate(tx: Transaction, instanceId: string, workspaceId: string): Promise<string | undefined> {
+  const tables = await tx.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='runory_demo_showcase'");
+  if (tables.rows.length !== 1) return undefined;
+  const rows = (await tx.execute({
+    sql: `SELECT showcase_date FROM runory_demo_showcase
+      WHERE instance_id=? AND workspace_id=? AND version='acme-service-v1' AND status='ready' LIMIT 2`,
+    args: [instanceId, workspaceId],
+  })).rows;
+  const date = rows.length === 1 ? rows[0].showcase_date : undefined;
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+  const parsed = Date.parse(`${date}T00:00:00.000Z`);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === date ? date : undefined;
 }
 
 /**
@@ -111,7 +166,7 @@ async function inspectDemo(tx: Transaction, env: Environment): Promise<DemoConte
   for (const role of DEMO_ROLE_ALIASES) {
     const userId = users[role] as string;
     const rows = (await tx.execute({
-      sql: `SELECT u.id, u.external_id, u.email, u.display_name, wm.role AS workspace_role, om.role AS organization_role
+      sql: `SELECT u.id, u.external_id, u.email, u.display_name, u.avatar_url, wm.role AS workspace_role, om.role AS organization_role
         FROM ${prefix}users u
         JOIN ${prefix}workspace_memberships wm ON wm.user_id=u.id AND wm.workspace_id=? AND wm.status='active'
         JOIN ${prefix}organization_memberships om ON om.user_id=u.id AND om.organization_id=? AND om.status='active'
@@ -126,11 +181,19 @@ async function inspectDemo(tx: Transaction, env: Environment): Promise<DemoConte
       && typeof user.display_name === "string" && user.display_name.length > 0
       && user.organization_role === (role === "owner" ? "owner" : "member")
       && user.workspace_role === (role === "owner" ? "admin" : role === "viewer" ? "viewer" : "member"));
-    identities[role] = { userId, displayName: user.display_name };
+    const hasAvatar = typeof user.avatar_url === "string" && user.avatar_url.trim().length > 0;
+    identities[role] = {
+      userId, displayName: user.display_name, hasAvatar,
+      storedAvatarUrl: typeof user.avatar_url === "string" ? user.avatar_url : null,
+      avatarUrl: hasAvatar ? String(user.avatar_url) : DEMO_AVATAR_URLS[role],
+    };
   }
+  const showcaseDate = await demoShowcaseDate(tx, String(marker.instance_id), marker.workspace_id);
   return {
     instanceId: String(marker.instance_id), workspaceId: marker.workspace_id,
     workspaceSlug: workspace[0].slug, workspaceName: workspace[0].name, identities, prefix,
+    ...(showcaseDate ? { showcaseDate } : {}),
+    redirectPaths: await demoDestinations(tx, marker.workspace_id, workspace[0].slug, env),
   };
 }
 
@@ -153,14 +216,58 @@ export async function getDemoSessionMetadata(env: Environment = process.env): Pr
     return {
       enabled: true, instanceId: context.instanceId, workspaceId: context.workspaceId,
       workspaceSlug: context.workspaceSlug, workspaceName: context.workspaceName,
+      ...(context.showcaseDate ? { showcaseDate: context.showcaseDate } : {}),
       sessionTtlSeconds: DEMO_SESSION_TTL_SECONDS,
-      roles: DEMO_ROLE_ALIASES.map(role => ({ role, label: labels[role], displayName: context.identities[role].displayName })),
+      roles: DEMO_ROLE_ALIASES.map(role => ({ role, label: labels[role],
+        displayName: context.identities[role].displayName, avatarUrl: context.identities[role].avatarUrl,
+        redirectPath: context.redirectPaths[role] })),
     };
   } catch { throw new DemoUnavailableError(); }
   finally { client.close(); }
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+/**
+ * Older fixed Demo identities predate their portrait assets. Initialize only
+ * missing images and exact legacy fixture names for the four identities
+ * validated in this same write transaction. Never overwrite custom profiles.
+ * This never runs from GET, provisioning or a schema migration.
+ * Persisting the ordinary user field lets People, Planning and actor displays
+ * share the existing identity pipeline instead of matching a person's name.
+ */
+async function initializeDemoProfiles(tx: Transaction, context: DemoContext, timestamp: string): Promise<void> {
+  for (const role of DEMO_ROLE_ALIASES) {
+    const identity = context.identities[role];
+    const assignments: string[] = [];
+    const values: string[] = [];
+    const changes: { avatarUrl?: string; displayName?: string } = {};
+    if (!identity.hasAvatar) {
+      assignments.push("avatar_url=?");
+      values.push(DEMO_AVATAR_URLS[role]);
+      changes.avatarUrl = DEMO_AVATAR_URLS[role];
+    }
+    if (identity.displayName === legacyDisplayNames[role]) {
+      assignments.push("display_name=?");
+      values.push(DEMO_DISPLAY_NAMES[role]);
+      changes.displayName = DEMO_DISPLAY_NAMES[role];
+    }
+    if (!assignments.length) continue;
+    const updated = await tx.execute({
+      sql: `UPDATE ${context.prefix}users SET ${assignments.join(",")},updated_at=?
+        WHERE id=? AND external_id=? AND status='active' AND display_name=? AND avatar_url IS ?`,
+      args: [...values, timestamp, identity.userId, `demo:${context.instanceId}:${role}`, identity.displayName, identity.storedAvatarUrl],
+    });
+    if (updated.rowsAffected !== 1) throw new DemoUnavailableError();
+    await tx.execute({
+      sql: `INSERT INTO ${context.prefix}audit_logs(id,workspace_id,actor_type,actor_id,action,entity_type,entity_id,after_json,created_at)
+        VALUES(?,?,'system',?,'demo.profile.initialize','user',?,?,?)`,
+      args: [`aud_${randomUUID()}`, context.workspaceId, `demo:${context.instanceId}`, identity.userId,
+        JSON.stringify({ instanceId: context.instanceId, role, ...changes, synthetic: true }), timestamp],
+    });
+    if (changes.displayName) identity.displayName = changes.displayName;
+  }
+}
 
 export async function createDemoSession(
   role: DemoRole,
@@ -194,6 +301,7 @@ export async function createDemoSession(
           ON CONFLICT(bucket_type,bucket_key,window_start) DO UPDATE SET count=count+1`,
         args: [`rl_${randomUUID()}`, ipHash, windowStart, new Date(Date.parse(windowStart)+900_000).toISOString()],
       });
+      await initializeDemoProfiles(tx, context, ts);
       if (request.previousToken && /^[a-f0-9]{64}$/.test(request.previousToken)) {
         await tx.execute({
           sql: `UPDATE ${context.prefix}sessions SET status='revoked',revoked_at=? WHERE token_hash=? AND status='active'
@@ -218,7 +326,7 @@ export async function createDemoSession(
       await tx.commit();
       return {
         role, workspaceId: context.workspaceId, workspaceSlug: context.workspaceSlug,
-        redirectPath: `/w/${encodeURIComponent(context.workspaceSlug)}`, expiresAt,
+        redirectPath: context.redirectPaths[role], expiresAt,
         principal: { userId: identity.userId, displayName: identity.displayName }, sessionToken,
       };
     } catch (error) {

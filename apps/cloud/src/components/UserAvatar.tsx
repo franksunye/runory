@@ -1,6 +1,7 @@
 "use client";
 
 import * as Avatar from "@radix-ui/react-avatar";
+import { getImageProps } from "next/image";
 
 type AvatarSize = "xs" | "sm" | "md" | "lg" | "xl";
 type Presence = "online" | "busy" | "offline";
@@ -12,6 +13,14 @@ const SIZE_CLASS: Record<AvatarSize, string> = {
   lg: "size-11 text-sm",
   xl: "size-16 text-lg",
 };
+
+const SIZE_PX: Record<AvatarSize, number> = { xs: 20, sm: 28, md: 36, lg: 44, xl: 64 };
+const LOCAL_DEMO_PORTRAITS = new Set([
+  "/demo/portraits/alex-morgan.png",
+  "/demo/portraits/lisa-wang.png",
+  "/demo/portraits/david-park.png",
+  "/demo/portraits/nora-wells.png",
+]);
 
 const PRESENCE_CLASS: Record<Presence, string> = {
   online: "bg-emerald-500",
@@ -53,6 +62,12 @@ export default function UserAvatar({
   presence?: Presence;
   className?: string;
 }) {
+  // Radix preloads `src` before showing its image. Give it the optimized URL
+  // too, so a 36px avatar never downloads the full portrait before srcSet runs.
+  // Existing custom/remote avatar URLs keep their original loading behavior.
+  const portrait = avatarUrl && LOCAL_DEMO_PORTRAITS.has(avatarUrl)
+    ? getImageProps({ src: avatarUrl, alt: "", width: SIZE_PX[size], height: SIZE_PX[size], loading: "eager" }).props
+    : null;
   return (
     <Avatar.Root
       className={`relative inline-grid shrink-0 place-items-center overflow-visible rounded-full font-bold ${SIZE_CLASS[size]} ${className}`}
@@ -62,8 +77,10 @@ export default function UserAvatar({
     >
       {avatarUrl && (
         <Avatar.Image
-          src={avatarUrl}
+          {...(portrait ?? {})}
+          src={portrait?.src ?? avatarUrl}
           alt=""
+          decoding="async"
           className="size-full rounded-full object-cover ring-1 ring-black/5"
         />
       )}

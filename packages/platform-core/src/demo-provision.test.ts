@@ -22,14 +22,14 @@ async function minimalIdentities(url: string, identity: DemoFixtureIdentity, inv
     await client.executeMultiple(`CREATE TABLE IF NOT EXISTS saas_workspaces(id TEXT PRIMARY KEY,slug TEXT,name TEXT,status TEXT);
       CREATE TABLE IF NOT EXISTS saas_organizations(id TEXT PRIMARY KEY,status TEXT);
       CREATE TABLE IF NOT EXISTS saas_workspace_tenants(workspace_id TEXT PRIMARY KEY,organization_id TEXT);
-      CREATE TABLE IF NOT EXISTS saas_users(id TEXT PRIMARY KEY,external_id TEXT,email TEXT,display_name TEXT,status TEXT);
+      CREATE TABLE IF NOT EXISTS saas_users(id TEXT PRIMARY KEY,external_id TEXT,email TEXT,display_name TEXT,status TEXT,avatar_url TEXT);
       CREATE TABLE IF NOT EXISTS saas_workspace_memberships(user_id TEXT,workspace_id TEXT,role TEXT,status TEXT);
       CREATE TABLE IF NOT EXISTS saas_organization_memberships(user_id TEXT,organization_id TEXT,role TEXT,status TEXT);`);
     await client.execute({ sql: "INSERT INTO saas_workspaces VALUES(?,?,?,'active')", args: [identity.workspaceId, identity.workspaceSlug, "Demo"] });
     await client.execute({ sql: "INSERT INTO saas_organizations VALUES(?,'active')", args: [identity.organizationId] });
     await client.execute({ sql: "INSERT INTO saas_workspace_tenants VALUES(?,?)", args: [identity.workspaceId, identity.organizationId] });
     for (const [role, id] of Object.entries(identity.roleUsers)) {
-      await client.execute({ sql: "INSERT INTO saas_users VALUES(?,?,?,?,'active')", args: [id, `demo:${identity.instanceId}:${role}`, `${role}@runory.invalid`, role] });
+      await client.execute({ sql: "INSERT INTO saas_users(id,external_id,email,display_name,status) VALUES(?,?,?,?,'active')", args: [id, `demo:${identity.instanceId}:${role}`, `${role}@runory.invalid`, role] });
       await client.execute({ sql: "INSERT INTO saas_workspace_memberships VALUES(?,?,?,'active')", args: [id, identity.workspaceId, role === "owner" ? "admin" : role === "viewer" ? "viewer" : "member"] });
       await client.execute({ sql: "INSERT INTO saas_organization_memberships VALUES(?,?,?,'active')", args: [id, identity.organizationId, role === "owner" || invalid ? "owner" : "member"] });
     }
@@ -81,10 +81,13 @@ describe("dedicated Demo database provisioning", () => {
         .toEqual([{ status: "provisioning", provision_lease: null }]);
       await expect(provisionDemoDatabase(identity => minimalIdentities(env.LIBSQL_URL, identity), env)).resolves.toEqual({ status: "READY" });
       const before = (await client.execute("SELECT * FROM runory_demo_instance")).rows;
+      const usersBefore = (await client.execute("SELECT * FROM saas_users ORDER BY id")).rows;
+      expect(usersBefore.every(row => row.avatar_url === null)).toBe(true);
       const populate = vi.fn();
       await expect(provisionDemoDatabase(populate, env)).resolves.toEqual({ status: "ALREADY_READY" });
       expect(populate).not.toHaveBeenCalled();
       expect((await client.execute("SELECT * FROM runory_demo_instance")).rows).toEqual(before);
+      expect((await client.execute("SELECT * FROM saas_users ORDER BY id")).rows).toEqual(usersBefore);
       await expect(provisionDemoDatabase(populate, { ...env, RUNORY_DEMO_INSTANCE_ID: "another_demo_instance" }))
         .rejects.toMatchObject({ code: "INSTANCE_MISMATCH" });
       expect((await client.execute("SELECT * FROM runory_demo_instance")).rows).toEqual(before);
