@@ -8,22 +8,15 @@ import { businessTable, TABLES } from "./contracts";
 import { resolvePackDefaultLayout } from "./dashboard";
 import { execute, now, queryAll, runWithDatabaseTransaction } from "./db";
 import { dispatchMember } from "./dispatch-member";
-import { loadPackManifest, loadTemplateManifest } from "./installer";
-import { getInstalledPacks, getInstallations, getWorkspace } from "./metadata";
+import { officialPlan, reviewFieldStarter } from "./field-starter-plan";
+import { getInstalledPacks, getInstallations } from "./metadata";
 import { provisionWorkspace } from "./provisioning";
 import { starterLayout } from "./starter-layout";
 
-const templateId = "small-business-field-service";
-const widgetKeys: Record<string, string> = {
-  open_work_orders: "open_work_orders_metric", today_schedule: "today_schedule_list", recent_activity: "business_activity_feed",
-};
-
-function officialPlan() {
-  const template = loadTemplateManifest(templateId);
-  const pack = loadPackManifest("fsm-pack");
-  if (template.version !== "1.0.0" || pack.version !== "1.2.0" || pack.defaultTemplate !== template.id ||
-      template.homepage?.layout !== "fsm_overview") throw new ConflictError("Review the field service starter version.");
-  return { template, pack, widgets: template.homepage.widgets.map(key => widgetKeys[key] ?? key) };
+export async function planFieldStarter(ctx: RequestContext) {
+  requireWorkspaceAccess(ctx, "admin");
+  requireApiKeyScope(requirePrincipal(ctx), "workspace:read", ctx.workspaceId!);
+  return (await reviewFieldStarter(ctx.workspaceId!)).plan;
 }
 
 export async function fieldReadiness(ctx: RequestContext) {
@@ -99,14 +92,10 @@ export async function applyFieldStarter(ctx: RequestContext, id: string, version
   const workspaceId = ctx.workspaceId!;
   const { template, pack, widgets } = officialPlan();
   if (id !== template.id || version !== template.version) throw new InvalidInputError("Unsupported starter or version.");
-  const workspace = await getWorkspace(workspaceId);
-  if (!workspace || (workspace.template_id && workspace.template_id !== id)) throw new ConflictError("Review the existing workspace template.");
-  const installed = await getInstallations(workspaceId);
-  for (const spec of pack.modules) {
-    const [moduleId, range] = spec.split(":");
-    const prior = installed.find(m => m.moduleId === moduleId);
-    if (prior && !satisfies(prior.moduleVersion, range)) throw new ConflictError("Upgrade " + moduleId + " before applying this starter.");
-  }
+  // A previous preview is advisory. Recheck the workspace and every
+  // selected version before the provisioner can write any configuration.
+  const { workspace, plan } = await reviewFieldStarter(workspaceId);
+  if (plan.blockers.length) throw new ConflictError(plan.blockers.join(" "));
   const result = await provisionWorkspace({
     workspaceName: workspace.name, templateId: id, packs: [{ packId: pack.id, includeDemoData: false }], extensions: [],
   }, { externalId: actor.userId, displayName: actor.displayName }, { existingWorkspaceId: workspaceId });

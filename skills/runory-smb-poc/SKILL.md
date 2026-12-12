@@ -1,9 +1,9 @@
 ---
 name: runory-smb-poc
-description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities, propose governed Workspace Extensions, and triage/dispatch a first repair through named tools. Describes the v0.8.0 source interface with 31 tools; verify the installed version before use.
+description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities, propose governed Workspace Extensions, and triage/dispatch a first repair through named tools. Describes the v0.9.0 source interface with 32 tools; verify the installed version before use.
 ---
 
-# Runory Cloud Skill (v0.8.0 source interface)
+# Runory Cloud Skill (v0.9.0 source interface)
 
 ## Purpose
 
@@ -32,7 +32,7 @@ Every metadata extension (adding a field, modifying a view) flows through the `e
 7. Pass a meaningful `createdBy` (e.g., `"codex"`, `"trae"`, `"user@example.com"`) on every apply so audit attributes the change correctly.
 8. Report audit log entries after apply/rollback operations.
 
-## Available MCP tools (31 tools, v0.8.0 source interface)
+## Available MCP tools (32 tools, v0.9.0 source interface)
 
 Read the connected server's version and tool list first. Older bundles may expose fewer tools. The transport is stdio; do not assume a direct remote ChatGPT connection. Capability discovery and the bounded first-job actions do not prove complete independent solution assembly or named-action coverage.
 
@@ -329,7 +329,7 @@ Every apply records: who, through which entry, which API, what changed, before/a
 
 ### Field Service setup in an existing authorized workspace
 
-1. Use `starter.readiness` with workspace admin access and `workspace:read`. Review the installed versions, completion bindings and technician links.
+1. Use `starter.plan` and `starter.readiness` with workspace admin access and `workspace:read`. Review the template, Pack, module versions and dependencies, permissions, install or reuse choices, completion bindings and technician links. Stop on plan blockers. A compatible plan does not imply permission to apply or readiness to book.
 2. With owner approval, `workspace:read` and `extensions:manage`, use `starter.apply` with `id=small-business-field-service` and `version=1.0.0`. Retry in the same workspace. This installs the FSM Pack without sample records.
 3. With `records:write` and the appropriate technician permission, use `technician.create_dispatchable` for a new profile or `technician.configure_dispatch` with the existing aggregateId and expectedVersion. Retain the same idempotencyKey on retry. Omit userId only for the authorized key owner. Missing execution permissions require a human administrator.
 4. Check readiness again. A linked technician does not confirm availability. Verify the reservation after dispatch.

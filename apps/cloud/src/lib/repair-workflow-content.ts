@@ -52,11 +52,19 @@ export const REPAIR_STARTING_POINT = {
   ],
 } as const;
 
-export const REPAIR_EVALUATION_BRIEF = `I run a small reactive-repair business. Evaluate Runory's official FSM Pack and Small Business Field Service template for this workflow:
+export const REPAIR_EVALUATION_BRIEF = `Evaluate Runory for a kitchen sink leak using synthetic records in an authorized test workspace. Check the release, stdio MCP tools and installed capabilities. Preview the official Small Business Field Service template and FSM Pack. Show me what will change, what will be reused, required permissions and blockers. Wait for my approval before making changes.
 
-1. Record the customer, service address, repair problem and priority.
-2. Link a work order to an agreed visit and an authorized technician.
-3. Let technicians capture configured field forms and evidence.
-4. Keep supervisor review and completion decisions with the authorized person.
+Link the customer, contact and service address to one repair work order. Use the supported triage and visit actions for an agreed time. Verify the job, assigned technician, visit and reservation. Report a tentative slot as tentative. Keep field evidence, review and completion with the authorized people. Stop and explain missing support or permissions.`;
 
-Use synthetic data for evaluation. Inspect the selected release, installed capabilities and actual tool schemas. Show me supported configuration changes before applying them. Keep role permissions and required approvals intact, and report anything the selected release cannot do.`;
+export const REPAIR_VARIANTS = [
+  {
+    label: "owner",
+    title: "I handle my own repairs",
+    brief: "I take the call and do the work. Check for an existing technician profile first. With my approval, link my own account to dispatch without inviting another employee.",
+  },
+  {
+    label: "dispatcher",
+    title: "A dispatcher schedules the team",
+    brief: "An existing dispatcher schedules a separate field technician. Preview an optional Access notes field on the work order as a Workspace Extension. Ask before applying it. Hand scheduling to the dispatcher and verify the assigned technician can read the visit and notes.",
+  },
+] as const;

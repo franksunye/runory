@@ -1,11 +1,12 @@
 import Link from "next/link";
+import { CopyRepairBrief } from "./copy-repair-brief";
 import type { ReactNode } from "react";
 import { ArrowRight, CalendarClock, ClipboardList, MapPin, ShieldCheck } from "lucide-react";
 import { MarketingHeader } from "@/components/marketing-header";
 import { MarketingFooter } from "@/components/marketing-footer";
 import { publicPageUrl } from "@/lib/public-site";
 import {
-  REPAIR_EVALUATION_BRIEF, REPAIR_EVALUATION_LINKS, REPAIR_SOLUTION_PATH,
+  REPAIR_EVALUATION_BRIEF, REPAIR_VARIANTS, REPAIR_EVALUATION_LINKS, REPAIR_SOLUTION_PATH,
   REPAIR_STARTING_POINT, REPAIR_TEMPLATE_PATH,
 } from "@/lib/repair-workflow-content";
 
@@ -141,8 +142,17 @@ export function RepairWorkOrderTemplate() {
     <section id="evaluation-brief" className="scroll-mt-24 border-t border-black/10 bg-white">
       <div className={sectionClass}>
         <h2 className="font-serif text-4xl tracking-[-.035em]">Give your Agent a concrete brief.</h2>
-        <p className="mt-5 max-w-3xl leading-8 text-neutral-600">Copy this starting brief into a supported Agent. It describes the evaluation goal; installation and changes still require your authorization and the selected release&apos;s actual tools.</p>
-        <pre className="mt-7 whitespace-pre-wrap break-words rounded-2xl border border-black/10 bg-[#fbf8f1] p-5 font-sans text-sm leading-7 text-neutral-700 sm:p-7">{REPAIR_EVALUATION_BRIEF}</pre>
+        <p className="mt-5 max-w-3xl leading-8 text-neutral-600">Choose who schedules the visit. Each brief includes the same test job and approval steps. Check your release for a compatible stdio MCP server before you begin.</p>
+        <div className="mt-8 grid gap-5 md:grid-cols-2">
+          {REPAIR_VARIANTS.map(variant => <article key={variant.label} className="flex flex-col items-start rounded-2xl border border-black/10 bg-[#fbf8f1] p-6 sm:p-8">
+            <h3 className="text-xl font-semibold">{variant.title}</h3>
+            <p className="mb-6 mt-3 grow leading-7 text-neutral-700">{variant.brief}</p>
+            <CopyRepairBrief label={variant.label} brief={variant.brief + "\n\n" + REPAIR_EVALUATION_BRIEF} />
+          </article>)}
+        </div>
+        <h3 className="mt-8 font-semibold">Shared instructions</h3>
+        <p className="mt-3 max-w-4xl whitespace-pre-wrap text-sm leading-7 text-neutral-700">{REPAIR_EVALUATION_BRIEF}</p>
+        <p className="mt-5 max-w-4xl text-sm leading-7 text-neutral-600">The source interface adds <code>starter.plan</code> in v0.9.0. Check the tools in your actual bundle. <a className="font-semibold text-orange-700 underline underline-offset-4" href={REPAIR_EVALUATION_LINKS.agentUsage + "#repair-assembly-examples"}>Review the steps and limits</a>.</p>
         <details className="mt-7 rounded-2xl border border-black/10 p-5"><summary className="cursor-pointer font-semibold">Inspect the maintained source assets</summary><dl className="mt-5 grid gap-5 text-sm sm:grid-cols-2"><div><dt className="font-semibold">Template</dt><dd className="mt-2 break-words leading-7"><a className="text-orange-700 underline underline-offset-4" href={REPAIR_EVALUATION_LINKS.template}>{REPAIR_STARTING_POINT.templateName}</a><br /><code>{REPAIR_STARTING_POINT.templateId}@{REPAIR_STARTING_POINT.templateVersion}</code></dd></div><div><dt className="font-semibold">Pack</dt><dd className="mt-2 break-words leading-7"><a className="text-orange-700 underline underline-offset-4" href={REPAIR_EVALUATION_LINKS.pack}>{REPAIR_STARTING_POINT.packName}</a><br /><code>{REPAIR_STARTING_POINT.packId}@{REPAIR_STARTING_POINT.packVersion}</code></dd></div></dl><p className="mt-4 text-sm leading-7 text-neutral-600">This page summarizes the source catalog. Check the exact versions bundled in the selected release before relying on a field or operation.</p></details>
       </div>
     </section>

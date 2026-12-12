@@ -75,7 +75,7 @@ For the bounded independent preview, the prebuilt image includes the existing st
 
 ### Available tools
 
-The v0.8.0 source interface registers **31 tools**, including four starter and technician operations and two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+The v0.9.0 source interface registers **32 tools**, including five starter and technician operations and two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
 
 #### Installed capability and command discovery
 
@@ -296,7 +296,7 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 
 ## Current limitations (honest)
 
-- The v0.8.0 source interface adds typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
+- The v0.9.0 source interface includes typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
 - The provided transport is stdio. A client needs compatible local process support or a separately verified integration; this does not establish a direct remote ChatGPT connection.
 - The MCP server authenticates with a workspace API key (`RUNORY_API_KEY`). Without a key, it only works in local dev.
 - API-key scopes limit every operation in addition to the creator's current role. Use `workspace:read` for discovery, `records:write` for business writes, and `extensions:manage` for Pack/Extension changes. `workspace.list` returns only the key's bound Workspace. Creating a Workspace and administering credentials/membership require a user session; a Workspace-scoped key cannot expand itself to account-wide access.
@@ -307,7 +307,52 @@ See [Release Notes](./release-notes.md) for the version roadmap.
 
 ### Field Service setup in an existing authorized workspace
 
-1. Use `starter.readiness` with workspace admin access and `workspace:read`. Review the installed versions, completion bindings and technician links.
+1. Use `starter.plan` and `starter.readiness` with workspace admin access and `workspace:read`. Review the template, Pack, module versions and dependencies, permissions, install or reuse choices, completion bindings and technician links. Stop on plan blockers. A compatible plan does not imply permission to apply or readiness to book.
 2. With owner approval, `workspace:read` and `extensions:manage`, use `starter.apply` with `id=small-business-field-service` and `version=1.0.0`. Retry in the same workspace. This installs the FSM Pack without sample records.
 3. With `records:write` and the appropriate technician permission, use `technician.create_dispatchable` for a new profile or `technician.configure_dispatch` with the existing aggregateId and expectedVersion. Retain the same idempotencyKey on retry. Omit userId only for the authorized key owner. Missing execution permissions require a human administrator.
 4. Check readiness again. A linked technician does not confirm availability. Verify the reservation after dispatch.
+
+## Repair assembly examples
+
+Use a private test workspace and synthetic data for each brief. These examples describe the v0.9.0 source server over stdio MCP. Check the actual release, client transport and tool schemas before proceeding. A missing tool is a reason to stop and report the gap. Do not substitute a demo Pack, create credentials for a member or use direct database writes.
+
+### Review the common starter
+
+1. Record the exact release or source revision and workspace ID. Run `starter.plan` with the authorized workspace ID. The read-only HTTP equivalent is `GET /api/workspaces/{id}/field-starter/plan`.
+2. Review `small-business-field-service@1.0.0`, `fsm-pack@1.2.0` and the 11 modules in dependency order. For example, `runory.work-order@1.1.0` depends on company, contact, service site, asset and technician. The Visit depends on the Work Order and Technician. Check the actual version and action on every returned row, including reused modules. Check the Pack's permission groups, form and template layout. A blocked plan can have incomplete rows. Resolve the listed blockers and preview again.
+3. Show the owner the proposed changes and the limitations. Only after approval and with both setup scopes, call `starter.apply` with the returned template ID and version. The server rechecks compatibility. It does not reserve a version, grant a role or load demo data. Confirm the installed commands with `workspace.capabilities` and inspect `starter.readiness` for any remaining steps.
+4. Inspect existing technician links. Prefer reusing the correct link. For a missing link on an existing profile use the versioned configure action. Only create a profile when one does not exist. Require the user's approval for all changes. Keep a separate idempotency key for each command.
+
+### Owner does the repair
+
+Use the authorized owner's identity and omit `userId` on `technician.create_dispatchable`. Confirm the returned technician and active resource match the owner. No invitation is needed. Use this path only when the owner will actually take the job.
+
+### Dispatcher schedules a field technician
+
+Have the owner verify two existing members and the Pack's Dispatcher and Field Technician groups in Access. Use the approved field member's explicit `userId` for the technician link. The technician needs write access, execution, assignment response and form editing and submission permissions. The dispatcher works in their own session.
+
+For an optional field, inspect the Work Order extension points and existing fields. Pass the following JSON serialized as the `plan` string to `extension.plan`. Require `valid: true`, then show the owner the `extension.preview` diff. Only after approval call `extension.apply` with the same plan and a truthful `createdBy` label. Verify the version with `extension.list` and the field with `object.inspect`. Reuse a matching field on repeat runs. Never repurpose a reserved key such as `status`.
+
+```json
+{
+  "name": "Dispatcher access notes",
+  "targetModules": ["runory.work-order"],
+  "riskLevel": "low",
+  "customFields": [{
+    "targetObject": "work_order",
+    "fieldKey": "access_notes",
+    "label": "Access notes",
+    "type": "text",
+    "ownership": "workspace_extension",
+    "ui": { "listColumn": true }
+  }]
+}
+```
+
+### Verify one appointment
+
+With authorized record access, create or reuse a synthetic customer (`company`), contact and service site. Link their identifiers to a Work Order for a kitchen sink leak. For the dispatcher brief, include a harmless note such as “Use side entrance”. Keep sensitive access codes out of a list column.
+
+Read the Work Order version and available actions. For the owner brief use `work_order.triage`, then `work_order.create_visit` with the new version, technician ID and agreed start and end with time zone. For the team brief hand both actions to the dispatcher. After a lost command response, retry only with identical inputs and the same key. After a version conflict, inspect current state before making a new decision.
+
+Read back the Work Order, Visit and linked reservation. Confirm one scheduled visit with a confirmed reservation before reporting a booking. Escalate a tentative slot or unavailable read-back. Check that the field member can see the assigned work and notes but cannot dispatch. Record IDs, timing, failed attempts, manual steps and unsupported operations. These examples do not certify a hosted deployment, an independent Agent client or installed-device PWA behavior.
