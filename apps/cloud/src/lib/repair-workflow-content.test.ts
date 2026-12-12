@@ -11,7 +11,7 @@ import sitemap from "@/app/sitemap";
 import { GET as getLlmDiscovery } from "@/app/llms.txt/route";
 import { middleware } from "@/middleware";
 import {
-  REPAIR_EVALUATION_BRIEF, REPAIR_EVALUATION_LINKS, REPAIR_SOLUTION_PATH,
+  REPAIR_EVALUATION_BRIEF, REPAIR_VARIANTS, REPAIR_EVALUATION_LINKS, REPAIR_SOLUTION_PATH,
   REPAIR_STARTING_POINT, REPAIR_TEMPLATE_PATH,
 } from "./repair-workflow-content";
 
@@ -117,6 +117,12 @@ describe("repair discovery and evaluation without sign-in", () => {
     expect(main).toContain("a work order links to the customer and site");
     expect(main).toContain("each visit links to its work order and technician");
     expect(main).toContain("id=\"evaluation-brief\"");
+    expect(main).toContain("starter.plan");
+    expect(hrefs(main)).toContain(REPAIR_EVALUATION_LINKS.agentUsage + "#repair-assembly-examples");
+    for (const variant of REPAIR_VARIANTS) {
+      expect(main).toContain(variant.title);
+      expect(main).toContain(variant.brief);
+    }
     expect(main).toContain(renderToStaticMarkup(createElement("span", null, REPAIR_EVALUATION_BRIEF)).slice(6, -7));
     expect(hrefs(main)).toEqual(expect.arrayContaining([
       `/en${REPAIR_SOLUTION_PATH}`, REPAIR_EVALUATION_LINKS.template, REPAIR_EVALUATION_LINKS.pack,
@@ -127,7 +133,7 @@ describe("repair discovery and evaluation without sign-in", () => {
   it.each([RepairSolutionPage, RepairTemplatePage])("offers the supported engineering-preview path without a mandatory pilot or protected Demo", (Page) => {
     const html = renderToStaticMarkup(createElement(Page));
     const links = hrefs(html);
-    expect(links).toEqual(expect.arrayContaining(["#evaluate", REPAIR_EVALUATION_LINKS.releases, REPAIR_EVALUATION_LINKS.installation]));
+    expect(links).toEqual(expect.arrayContaining(["#evaluate", "/en/login?starter=repair", REPAIR_EVALUATION_LINKS.releases, REPAIR_EVALUATION_LINKS.installation]));
     expect(links.some((href) => /\/(pilot|demo)(\/|$|[?#])/.test(href))).toBe(false);
     expect(html).toContain("Linux amd64 Docker/Compose");
     expect(html).toContain("local SQLite and attachment storage");

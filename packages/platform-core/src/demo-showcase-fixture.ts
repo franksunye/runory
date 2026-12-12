@@ -1,3 +1,4 @@
+import { demoSeed } from "./demo-seed-token";
 // Explicit, versioned enrichment of an already verified, dedicated Demo.
 // No login path calls this module. Business states are produced by the same
 // services and commands as the product, never by updating status columns.
@@ -39,7 +40,7 @@ async function record(identity: DemoShowcaseIdentity, object: string, key: strin
     }
     const found = await getRecords(ws, object, { filters: { [key]: value }, limit: 2 });
     check(found.length <= 1);
-    const created = found[0] ?? await createRecord(ws, object, { ...data, [key]: value });
+    const created = found[0] ?? await createRecord(ws, object, { ...data, [key]: value }, demoSeed);
     await execute("INSERT INTO runory_demo_showcase_records(version,instance_id,workspace_id,fixture_key,object_key,record_id) VALUES(?,?,?,?,?,?)",
       [VERSION, identity.instanceId, ws, fixtureKey, object, String(created.id)]);
     // createRecord returns its input as well as persisted fields; always read

@@ -193,7 +193,7 @@ describe("maintained FSM completion configuration", () => {
     const [first] = await installPackFormContributions(workspaceId, pack);
     const custom = await createFormBinding(workspaceId, first.definitionId!, { usageType: "workflow_step", usageKey: "custom.step", requirementPolicy: "optional" });
     await execute(`UPDATE ${TABLES.formBindings} SET active = 0 WHERE id = ?`, [custom.bindingId]);
-    pack.version = "1.2.0";
+    pack.version = "1.2.1";
     pack.formContributions![0].bindings.push({ usageType: "workflow_step", usageKey: "custom.step", requirementPolicy: "optional" });
     expect((await installPackFormContributions(workspaceId, pack))[0]).toMatchObject({ status: "preserved", reason: "workspace_customized" });
     expect(await queryOne(`SELECT active FROM ${TABLES.formBindings} WHERE id = ?`, [custom.bindingId])).toEqual({ active: 0 });
@@ -205,7 +205,7 @@ describe("maintained FSM completion configuration", () => {
     const [first] = await installPackFormContributions(workspaceId, pack);
     const original = await queryOne(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE id = ?`, [first.versionId!]);
     const forward = structuredClone(pack);
-    forward.version = "1.2.0";
+    forward.version = "1.2.1";
     forward.formContributions![0].schema.blocks.push({ block_type: "field", id: "followup", label: "Follow-up notes", required: false });
     const [updated] = await installPackFormContributions(workspaceId, forward);
     expect(updated).toMatchObject({ status: "updated", definitionId: first.definitionId, bindingIds: first.bindingIds });

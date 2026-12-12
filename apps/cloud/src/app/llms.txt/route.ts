@@ -33,6 +33,8 @@ Agents propose and execute authorized operations. Runory enforces business data,
 - Documentation: ${publicPageUrl("/docs")}
 - Open source: ${publicPageUrl("/open-source")}
 
+The repair template offers owner and dispatcher evaluation briefs. In the v0.9.0 source interface, starter.plan previews dependencies and compatibility before starter.apply. Check the selected bundle and wait for owner approval. See https://github.com/franksunye/runory/blob/main/docs/mcp-skill-usage.md#repair-assembly-examples
+
 ## Verified installation path and current contracts
 - Official release index: https://github.com/franksunye/runory/releases
 - Agent installation contract: https://github.com/franksunye/runory/blob/main/deploy/self-host/AGENT-INSTALL.md

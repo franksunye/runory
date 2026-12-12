@@ -23,7 +23,9 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
 import { formatOperationalDate as formatDateTime } from "@/lib/operational-display";
-import { useFields } from "@/lib/api-hooks";
+import { useFields, useViews } from "@/lib/api-hooks";
+import { configuredExtensionFields } from "@/lib/configured-extension-fields";
+import { FieldDisplay } from "@/components/fields";
 import { recordStatusPresentation } from "@/lib/record-lifecycle";
 import { apiFetch } from "@/lib/api-fetch";
 
@@ -90,11 +92,12 @@ async function fetchRecordOrNull(
 
 async function fetchRecords(
   workspaceId: string,
-  objectKey: string
+  objectKey: string,
+  workOrderId: string
 ): Promise<BusinessRecord[]> {
   try {
     const json = await apiFetch<{ success: boolean; data?: BusinessRecord[] }>(
-      `/api/workspaces/${workspaceId}/objects/${objectKey}/records?limit=100`,
+      `/api/workspaces/${workspaceId}/objects/${objectKey}/records?filter.work_order_id=${encodeURIComponent(workOrderId)}&limit=100`,
       { cache: "no-store" }
     );
     return json.success && Array.isArray(json.data) ? json.data : [];
@@ -127,8 +130,8 @@ async function loadWorkOrderContext(
       fetchRecordOrNull(workspaceId, "service_site", workOrder.service_site_id),
       fetchRecordOrNull(workspaceId, "asset", workOrder.asset_id),
       fetchRecordOrNull(workspaceId, "technician", workOrder.technician_id),
-      fetchRecords(workspaceId, "service_visit"),
-      fetchRecords(workspaceId, "service_report"),
+      fetchRecords(workspaceId, "service_visit", workOrderId),
+      fetchRecords(workspaceId, "service_report", workOrderId),
     ]);
 
   return {
@@ -163,6 +166,11 @@ function MobileWorkOrderDetailPage() {
   const workspaceId = params.workspaceId as string;
   const workOrderId = params.workOrderId as string;
   const { data: objectDetail } = useFields(workspaceId, "work_order");
+
+  const { data: views } = useViews(workspaceId, "work_order");
+  const extensionFields = configuredExtensionFields(
+    objectDetail?.fields, views?.find(view => view.viewKey === "work_order_form"),
+  );
 
   const [workOrder, setWorkOrder] = useState<BusinessRecord | null>(null);
   const [context, setContext] = useState<WorkOrderContext | null>(null);
@@ -214,6 +222,7 @@ function MobileWorkOrderDetailPage() {
   const priorityBadge = PRIORITY_BADGE[priority] ?? "bg-slate-100 text-slate-600";
 
   const title = pickFirst(workOrder?.title, workOrder?.name, workOrder?.work_order_number, "—");
+  const orderTime = pickFirst(workOrder?.scheduled_start, workOrder?.requested_at, workOrder?.sla_due_at);
   const customerName = pickFirst(context?.customer?.name, workOrder?.company_name, workOrder?.customer_name);
   const contactName = pickFirst(context?.contact?.name, context?.contact?.full_name, workOrder?.contact_name);
   const phone = pickFirst(context?.contact?.phone, context?.contact?.mobile, context?.contact?.phone_number);
@@ -295,16 +304,28 @@ function MobileWorkOrderDetailPage() {
               </div>
 
               <dl className="mt-4 grid gap-3 text-sm">
-                <div className="flex items-center gap-2 text-slate-600">
-                  <Calendar size={16} className="text-slate-400" />
-                  <span>{formatDateTime(str(workOrder.scheduled_start ?? workOrder.requested_at ?? workOrder.sla_due_at), locale)}</span>
-                </div>
+                {orderTime && (
+                  <div className="flex items-center gap-2 text-slate-600">
+                    <Calendar size={16} className="text-slate-400" />
+                    <span>{formatDateTime(orderTime, locale)}</span>
+                  </div>
+                )}
                 {technicianName && (
                   <div className="flex items-center gap-2 text-slate-600">
                     <User size={16} className="text-slate-400" />
                     <span>{technicianName}</span>
                   </div>
                 )}
+                {extensionFields.map(field => {
+                  const display = workOrder[field.fieldKey + "_display"];
+                  return <div key={field.fieldKey} className="min-w-0 border-t border-slate-100 pt-3 [overflow-wrap:anywhere]">
+                    <dt className="mb-1 text-xs font-medium text-slate-500">{field.label}</dt>
+                    <dd className="whitespace-pre-wrap">
+                      <FieldDisplay field={field} value={workOrder[field.fieldKey]}
+                        displayValue={typeof display === "string" ? display : undefined} locale={locale} />
+                    </dd>
+                  </div>;
+                })}
               </dl>
             </section>
 

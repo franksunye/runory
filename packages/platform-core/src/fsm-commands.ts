@@ -1,3 +1,4 @@
+import { dispatchMember } from "./dispatch-member";
 // ── FSM Commands (v0.5 Slice 4) ──
 //
 // Per v0.5 Commercial FSM Technical Specification §5.6 and §7:
@@ -338,6 +339,8 @@ export async function createVisit(
           400
         );
       }
+
+      if (resource.user_id) await dispatchMember(workspaceId, resource.user_id);
 
       // Required deliverables are configuration, not an optional runtime
       // hint. The active form version is copied to the Visit requirement so a

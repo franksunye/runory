@@ -83,7 +83,7 @@ function mapCompatibilityReport(row: CompatibilityReportRow): CompatibilityRepor
 
 // ── Constants ──
 
-const PLATFORM_VERSION = "1.0.0";
+export const PLATFORM_VERSION = "1.0.0";
 
 // ── Helper: Compare Permissions (docs/09 §12.2) ──
 

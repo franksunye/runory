@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { useParams } from "next/navigation";
+import FieldSetup from "@/components/FieldSetup";
 import Link from "next/link";
 import {
   ChevronDown, ChevronUp, Database, PackagePlus, Plus, RefreshCw, Settings2, X,
@@ -55,6 +56,8 @@ export default function DashboardPage() {
     isLoading: navigationLoading,
     mutate: refreshNavigation,
   } = useNavigation(workspaceId);
+  const [repair, setRepair] = useState(false);
+  useEffect(() => { setRepair(new URLSearchParams(window.location.search).get("starter") === "repair"); }, []);
   const hasPack = (navigationData?.packs.length ?? 0) > 0;
   const [installing, setInstalling] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -227,6 +230,13 @@ export default function DashboardPage() {
 
   if (loading || navigationLoading) return <DashboardSkeleton />;
 
+  if (navigationData?.canManage && (repair || (!hasData && navigationData.packs.some(p => p.packId === "fsm-pack")))) {
+    return <div className="space-y-5">
+      <FieldSetup workspaceId={workspaceId} />
+      <Link className="app-button-secondary" href={`/w/${workspaceId}/settings`}>Workspace settings</Link>
+    </div>;
+  }
+
   // ── Empty State: No Pack ──
   if (!hasPack) {
     const canManage = navigationData?.canManage ?? false;
@@ -238,6 +248,7 @@ export default function DashboardPage() {
           <p className="mt-2 text-sm text-slate-500">{t("dashboard.subtitle")}</p>
         </header>
         {error && <div role="alert" className="app-error">{error}</div>}
+        {canManage && <FieldSetup workspaceId={workspaceId} />}
         <div className="app-card overflow-hidden bg-[linear-gradient(110deg,#fff_0%,#fff_58%,#f0f2ff_100%)] p-8 sm:p-12">
           <div className="mx-auto max-w-lg text-center">
             <div className="mx-auto mb-5 grid size-16 place-items-center rounded-2xl bg-indigo-100">

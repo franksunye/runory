@@ -130,6 +130,8 @@ export const COMMAND_IMPLEMENTATIONS: readonly CommandImplementationDeclaration[
   { key: "quote.create_revision", aggregate: "quote", sourceFile: "quote-commands.ts" },
   { key: "quote.convert_to_work_order", aggregate: "quote", sourceFile: "quote-commands.ts" },
   { key: "quote.create_draft", aggregate: "quote", sourceFile: "quote-commands.ts" },
+  { key: "technician.configure_dispatch", aggregate: "technician", sourceFile: "technician-commands.ts" },
+  { key: "technician.create_dispatchable", aggregate: "technician", sourceFile: "technician-commands.ts" },
   { key: "work_order.triage", aggregate: "work_order", sourceFile: "fsm-commands.ts" },
   { key: "work_order.create_visit", aggregate: "work_order", sourceFile: "fsm-commands.ts" },
   { key: "work_order.block", aggregate: "work_order", sourceFile: "fsm-commands.ts" },

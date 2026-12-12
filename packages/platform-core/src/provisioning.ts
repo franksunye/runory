@@ -130,6 +130,7 @@ export async function provisionWorkspace(
         objectsCreated: result.objectsCreated,
         ddlExecuted: result.ddlExecuted,
         demoRecordsCreated: result.demoRecordsCreated,
+        formConfiguration: result.formConfiguration,
       }));
     } catch (e) {
       steps.push(makeStep(`install_pack:${packSpec.packId}`, packStart, "failed", e instanceof Error ? e.message : String(e)));

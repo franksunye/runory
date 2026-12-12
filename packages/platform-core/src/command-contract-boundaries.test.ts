@@ -101,8 +101,8 @@ describe("Command Contract module boundaries", () => {
       const source = readFileSync(resolve(providerDirectory, `${context}.ts`), "utf8");
       return [...source.matchAll(/capability:\s*"([^"]+)"/g)].map((match) => match[1]);
     });
-    expect(registrations).toHaveLength(15);
-    expect(new Set(registrations).size).toBe(15);
+    expect(registrations).toHaveLength(16);
+    expect(new Set(registrations).size).toBe(16);
 
     const formsRuntime = readFileSync(resolve(import.meta.dirname, "forms.ts"), "utf8");
     expect(formsRuntime).not.toContain("registerCommandEffectProvider");

@@ -211,7 +211,7 @@ describe("assigned visit deliverable completion authorization", () => {
     const requirement = await queryOne(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id = ? AND visit_id = ?`, [workspaceId, before.subject_id]);
     const version = await queryOne(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE id = ?`, [before.form_version_id]);
     const forward = structuredClone(loadPackManifest("fsm-pack"));
-    forward.version = "1.2.0";
+    forward.version = "1.2.1";
     forward.formContributions![0].schema.blocks.push({ id: "optional-next", block_type: "field", required: false });
     const [updated] = await installPackFormContributions(workspaceId, forward);
     expect(updated.status).toBe("updated");

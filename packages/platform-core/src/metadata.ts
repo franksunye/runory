@@ -1,3 +1,5 @@
+import { starterLayout, templateOrder } from "./starter-layout";
+import { demoSeed } from "./demo-seed-token";
 import { queryAll, queryOne, execute, genId, now, validateIdentifier } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { provisionWorkspaceTenant, type ActorIdentity } from "./tenancy";
@@ -267,6 +269,8 @@ export async function getNavigation(workspaceId: string): Promise<NavigationItem
     }
   }
 
+  const layout = await starterLayout(workspaceId);
+  if (layout) templateOrder(rows, layout.navigation, r => r.route.slice(1));
   return rows.map(r => ({
     id: r.id, workspaceId: r.workspace_id,
     label: routeLabelOverrides.get(r.route) ?? r.label,
@@ -1125,7 +1129,16 @@ function resolveDisplayField(fields: FieldDefinition[]): string {
   return "id";
 }
 
-export async function createRecord(workspaceId: string, objectKey: string, data: Record<string, unknown>): Promise<Record<string, unknown> & { id: string }> {
+async function guardMapping(workspaceId: string, object: string, data: Record<string, unknown>) {
+  if (object !== "technician" || !["resource_id", "user_id", "aggregate_version"].some(k => k in data)) return;
+  // Pinned workspaces keep their original CRUD contract until module upgrade.
+  if ((await getFields(workspaceId, object)).some(f => f.fieldKey === "aggregate_version" && f.ownership === "module_owned")) {
+    throw new ConflictError("GOVERNED_FIELD_REQUIRES_COMMAND: Use technician.create_dispatchable or technician.configure_dispatch.");
+  }
+}
+
+export async function createRecord(workspaceId: string, objectKey: string, data: Record<string, unknown>, seed?: typeof demoSeed): Promise<Record<string, unknown> & { id: string }> {
+  if (seed !== demoSeed) await guardMapping(workspaceId, objectKey, data);
   const id = genId("rec");
   const ts = now();
 
@@ -1247,6 +1260,7 @@ async function checkPublishedReport(workspaceId: string, objectKey: string, id: 
 export async function updateRecord(workspaceId: string, objectKey: string, recordId: string, data: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
   // v0.5 Guard: reject generic CRUD updates to governed fields.
   // Governed fields can only be changed through named commands (e.g. quote.approve).
+  await guardMapping(workspaceId, objectKey, data);
   assertNotGovernedUpdate(objectKey, data);
   await checkPublishedReport(workspaceId, objectKey, recordId);
 

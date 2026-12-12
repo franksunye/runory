@@ -38,6 +38,8 @@ export default function DashboardPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [repair, setRepair] = useState(false);
+  useEffect(() => { setRepair(new URLSearchParams(window.location.search).get("starter") === "repair"); }, []);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -53,7 +55,7 @@ export default function DashboardPage() {
 
       if (!meJson.success || !meJson.data?.authenticated) {
         suspendDeviceDrafts();
-        router.replace("/login");
+        router.replace(new URLSearchParams(window.location.search).get("starter") === "repair" ? "/en/login?starter=repair" : "/login");
         return;
       }
 
@@ -68,7 +70,7 @@ export default function DashboardPage() {
         setIsAdmin(false);
       }
     } catch {
-      router.replace("/login");
+      router.replace(new URLSearchParams(window.location.search).get("starter") === "repair" ? "/en/login?starter=repair" : "/login");
     } finally {
       setLoading(false);
     }
@@ -87,11 +89,11 @@ export default function DashboardPage() {
       const res = await fetch("/api/workspaces", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
-        body: JSON.stringify({ name: newName.trim() }),
+        body: JSON.stringify({ name: newName.trim(), templateId: repair ? "small-business-field-service" : undefined }),
       });
       const json = await res.json();
       if (json.success && json.data) {
-        router.push(`/w/${json.data.slug}/dashboard`);
+        router.push(`/w/${json.data.slug}/dashboard${repair ? "?starter=repair" : ""}`);
       } else {
         setError(json.error?.message ?? t("switcher.createFailed"));
       }
@@ -186,7 +188,7 @@ export default function DashboardPage() {
                 return (
                 <button
                   key={ws.workspaceId}
-                  onClick={() => router.push(`/w/${ws.workspaceSlug}/dashboard`)}
+                  onClick={() => router.push(`/w/${ws.workspaceSlug}/dashboard${repair ? "?starter=repair" : ""}`)}
                   className="group flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:border-indigo-200 hover:shadow-sm"
                 >
                   <div>
@@ -215,6 +217,9 @@ export default function DashboardPage() {
                 <Plus size={16} /> {t("switcher.createTitle")}
               </h3>
               <form onSubmit={handleCreate} className="mt-3 space-y-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={repair} onChange={e => setRepair(e.target.checked)} /> Field Service · Repair setup
+                </label>
                 <input
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}

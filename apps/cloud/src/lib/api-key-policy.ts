@@ -34,7 +34,7 @@ export function workspaceApiKeyScope(method: string, pathname: string): ApiKeySc
     || /^\/forms\/(definitions(?:\/[^/]+)?|bindings)$/.test(path)
     || /^\/views(?:\/[^/]+)?$/.test(path)
     || /^\/automations(?:\/[^/]+)?$/.test(path)
-    || path === "/workflows" || path === "/dashboard/layout") {
+    || path === "/field-starter" || path === "/workflows" || path === "/dashboard/layout") {
     return "extensions:manage";
   }
   if (/^\/objects\/[^/]+\/records(?:\/[^/]+)?$/.test(path)

@@ -1,3 +1,4 @@
+import { demoSeed } from "./demo-seed-token";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -581,7 +582,7 @@ async function seedPackDemoData(workspaceId: string, packId: string): Promise<nu
       );
     }
 
-    const row = existing ?? (await createRecord(workspaceId, record.object, data));
+    const row = existing ?? (await createRecord(workspaceId, record.object, data, demoSeed));
     if (!existing) {
       created++;
     } else if (record.object === "work_order" || record.object === "service_visit") {
@@ -1246,7 +1247,7 @@ export async function clearPackInstallError(
 // Dependencies that are not present in `items` are skipped gracefully (e.g.,
 // a dependency on an external module not part of this pack).
 
-function topologicalSort<T extends { id: string; dependencies?: string[] }>(items: T[]): T[] {
+export function topologicalSort<T extends { id: string; dependencies?: string[] }>(items: T[]): T[] {
   const inDegree = new Map<string, number>();
   const graph = new Map<string, string[]>();
   const itemMap = new Map<string, T>();

@@ -128,7 +128,7 @@ describe("Catalog Registry", () => {
   it("preserves maintained FSM Forms through parsing, immutable Catalog import and dependency locks", async () => {
     const pack = loadPackManifest("fsm-pack");
     const parsed = packManifestSchema.parse(pack);
-    expect(parsed.version).toBe("1.1.0");
+    expect(parsed.version).toBe("1.2.0");
     expect(parsed.formContributions).toEqual(pack.formContributions);
     const template = loadTemplateManifest("small-business-field-service");
     const compatible = template.compatiblePacks!.find((ref) => ref.startsWith(`${pack.id}:`))!.slice(pack.id.length + 1);
