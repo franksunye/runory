@@ -3,6 +3,7 @@ import { getRecords, getRecord, createRecord, canCreateRecord, writeAuditEvent, 
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, notFound, errorResponse, getOrCreateRequestId } from "@/lib/http";
 import { enrichUserReferences, listUserReferenceFieldKeys } from "@/lib/identity";
+import { enrichDemoTechnicianPortraits } from "@/lib/demo-technician-portraits";
 import { voiceIntakeWriteRestriction } from "@/lib/voice-intake-write-policy";
 
 export const dynamic = "force-dynamic";
@@ -88,7 +89,8 @@ export async function GET(
     const records = await getRecords(workspaceId, objectKey, options);
     const userFieldKeys = await listUserReferenceFieldKeys(workspaceId, objectKey);
     const enrichedRecords = await enrichUserReferences(records, userFieldKeys);
-    return successResponse(enrichedRecords, 200, ctx.requestId);
+    const presentedRecords = await enrichDemoTechnicianPortraits(workspaceId, objectKey, enrichedRecords);
+    return successResponse(presentedRecords, 200, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);
   }

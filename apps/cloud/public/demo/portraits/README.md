@@ -22,7 +22,11 @@ Constraints: a single fictional person; no text, logo, watermark, headset, tools
 | `lisa-wang.png` | Subject: Lisa Wang, a fictional East Asian female dispatcher in her mid-thirties, dark shoulder-length hair, wearing a plain sage blouse. |
 | `david-park.png` | Subject: David Park, a fictional East Asian male technician in his mid-thirties, short dark hair, wearing a plain dark navy work shirt. |
 | `nora-wells.png` | Subject: Nora Wells, a fictional Black female reviewer in her mid-forties, natural short curls, wearing a plain light warm-gray blouse. |
+| `mia-torres.png` | Subject: Mia Torres, a fictional adult female field service technician in her mid-thirties, dark brown hair, wearing a plain dark navy work shirt. |
+| `owen-clarke.png` | Subject: Owen Clarke, a fictional adult male field service technician in his mid-forties, short brown hair, wearing a plain charcoal gray work shirt. |
+| `elena-rossi.png` | Subject: Elena Rossi, a fictional adult female field service technician in her early forties, shoulder-length brown hair, wearing a plain dark navy work shirt. |
+| `marcus-reed.png` | Subject: Marcus Reed, a fictional adult Black male field service technician in his mid-thirties, short black hair, wearing a plain dark navy work shirt. |
 
 ## Assets
 
-All four files are square RGB PNG images at 1254 × 1254 pixels. They use centered head-and-shoulders framing, soft daylight, a warm pale-gray backdrop and natural skin texture, suitable for a circular avatar crop. The filenames are stable product asset identifiers; authorization remains determined by the application.
+All eight files are square RGB PNG images at 1254 × 1254 pixels. They use centered head-and-shoulders framing, soft daylight, a warm pale-gray backdrop and natural skin texture, suitable for a circular avatar crop. The filenames are stable product asset identifiers; authorization remains determined by the application. The four additional technicians remain business-only scheduling resources and receive no login accounts.

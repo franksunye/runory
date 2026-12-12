@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authorizeWorkspaceApiKey, workspaceApiKeyScope } from "@/lib/api-key-policy";
 
+vi.mock("server-only", () => ({}));
+
 const mocks = vi.hoisted(() => ({
   getRecord: vi.fn(), getRecords: vi.fn(), createRecord: vi.fn(), updateRecord: vi.fn(),
   deleteRecord: vi.fn(), restoreRecord: vi.fn(), writeAuditEvent: vi.fn(),

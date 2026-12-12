@@ -10,6 +10,7 @@ import {
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
+import { readDemoTechnicianPortraits } from "@/lib/demo-technician-portraits";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -142,8 +143,11 @@ export async function GET(
     const business = await readPlanningBusinessContext(workspaceId, entries, {
       userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole,
     });
+    const visibleEntries = entries.filter(entry => business.get(entry.id) !== null);
+    const demoPortraits = await readDemoTechnicianPortraits(workspaceId,
+      [...new Set(visibleEntries.filter(entry => !resourceMap.get(entry.resourceId)?.avatar_url).map(entry => entry.resourceId))]);
 
-    const enriched: ScheduleEntryWithResource[] = entries.filter(entry => business.get(entry.id) !== null).map((entry) => {
+    const enriched: ScheduleEntryWithResource[] = visibleEntries.map((entry) => {
       const resource = resourceMap.get(entry.resourceId);
       const subject = business.get(entry.id);
       const locationVisible = entry.locationType !== "service_site" || subject?.locationVisible === true;
@@ -157,7 +161,7 @@ export async function GET(
         scheduleStatus: entry.status,
         resourceName: resource?.display_name ?? null,
         resourceType: resource?.resource_type ?? null,
-        resourceAvatarUrl: resource?.avatar_url ?? null,
+        resourceAvatarUrl: resource?.avatar_url ?? demoPortraits.get(entry.resourceId)?.avatarUrl ?? null,
         subjectName: subject?.subjectName ?? null,
         customerName: subject?.customerName ?? null,
         locationName: subject?.locationName ?? null,
