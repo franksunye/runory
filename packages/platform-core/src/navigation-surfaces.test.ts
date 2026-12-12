@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadPackManifest } from "./installer";
 import { resolveWorkspaceSurfaces } from "./navigation-surfaces";
+import { loadPlatformServiceContractManifest } from "./platform-service-contracts";
 
 describe("resolveWorkspaceSurfaces", () => {
   it("keeps a newly-created workspace minimal", () => {
@@ -21,6 +22,16 @@ describe("resolveWorkspaceSurfaces", () => {
     expect(resolveWorkspaceSurfaces([loadPackManifest("sales-quote-pack")], {
       audienceAssignments: [{ packId: "crm-lite-pack", groupKey: "sales_representative" }],
     })).toEqual(["activity"]);
+  });
+
+  it("declares read-only review permissions and contributes planning only to its assigned audience", () => {
+    const pack = loadPackManifest("demo-review-pack");
+    expect(pack.permissionGroups![0].permissions.every(permission => permission.endsWith(".read"))).toBe(true);
+    expect(loadPlatformServiceContractManifest("runory.service-operations").permissions).toContain("service_operations.read");
+    expect(resolveWorkspaceSurfaces([pack])).toEqual([]);
+    expect(resolveWorkspaceSurfaces([pack], {
+      audienceAssignments: [{ packId: pack.id, groupKey: "service_viewer" }],
+    })).toEqual(["planning", "activity"]);
   });
 
   it("combines contributions and lets administrators inspect installed capabilities", () => {

@@ -6,6 +6,7 @@ import {
   loadPackManifest,
   loadModuleManifest,
   getVisibilitySummary,
+  canReadObject,
   resolveWorkspaceSurfaces,
   type NavigationItem,
 } from "@runory/platform-core";
@@ -66,6 +67,8 @@ export async function GET(
     // contextual objects like service_visit/report, and hidden objects like
     // quote-approval, from the top-level sidebar).
     const modulePresentation: Record<string, { visibility: string; surface?: string; audience?: string[] }> = {};
+    const readableModules = new Set<string>();
+    const permissions = new Set(accessSummary?.permissions ?? []);
     const contextualRoutes = new Set<string>();
     for (const inst of installations) {
       if (inst.moduleId) {
@@ -73,6 +76,9 @@ export async function GET(
           const manifest = loadModuleManifest(inst.moduleId);
           if (manifest.presentation) {
             modulePresentation[inst.moduleId] = manifest.presentation;
+          }
+          if (manifest.objects.some(object => canReadObject(permissions, object.key))) {
+            readableModules.add(inst.moduleId);
           }
           for (const item of manifest.ui?.navigation ?? []) {
             if (item.contextual) contextualRoutes.add(item.route);
@@ -111,6 +117,13 @@ export async function GET(
     const visibleNavigation = navigation.filter((item) => {
       if (contextualRoutes.has(item.route)) return false;
       if (ctx.workspaceRole !== "admin") {
+          // Read-only members can browse the top-level business directories
+          // explicitly granted to them without impersonating an operational
+          // audience such as Dispatcher. Record APIs retain tenant/row checks.
+          if (ctx.workspaceRole === "viewer" && item.moduleId
+            && modulePresentation[item.moduleId]?.visibility === "top_level") {
+            return readableModules.has(item.moduleId);
+          }
           const audience = item.moduleId ? modulePresentation[item.moduleId]?.audience : undefined;
           return !audience?.length || audience.some((groupKey) => audienceKeys.has(groupKey));
       }

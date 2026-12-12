@@ -1,0 +1,13 @@
+id: runory.service-operations
+name: Service Operations Read Model
+version: 1.0.0
+manifestSchemaVersion: 1.0.0
+coreCompatibility: ">=0.5.0 <0.6.0"
+# Workspace-scoped team queues and schedule projections. Business-record
+# endpoints separately require their object's read permission. This service
+# owns no mutation Command and grants no assignment, dispatch or form action.
+permissions:
+  - service_operations.read
+domain:
+  aggregates: []
+  commands: []

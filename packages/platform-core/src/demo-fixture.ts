@@ -16,7 +16,7 @@ import { completeWorkItem } from "./workflow";
 import { actOnFieldHandoff, getFieldHandoff } from "./field-handoff";
 import { createVoiceWorkOrder, ingestVoiceEvent, upsertVoiceCall } from "./voice-intake";
 
-const PACKS = ["crm-lite-pack", "fsm-pack", "sales-quote-pack", "voice-intake-poc-pack"] as const;
+const PACKS = ["crm-lite-pack", "fsm-pack", "sales-quote-pack", "voice-intake-poc-pack", "demo-review-pack"] as const;
 const roleNames = { owner: "Alex Morgan · Demo Owner", dispatcher: "Lisa Wang · Demo Dispatcher",
   technician: "David Park · Demo Technician", viewer: "Demo Viewer" };
 
@@ -81,6 +81,12 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
   await repairWorkspaceCommandContracts(workspaceId);
   await assignBusinessRole(workspaceId, "dispatcher", roleUsers.dispatcher, roleUsers.owner);
   await assignBusinessRole(workspaceId, "field_technician", roleUsers.technician, roleUsers.owner);
+  // A Viewer needs explicit business read authority as well as the tenant's
+  // read-only role. Do not borrow Dispatcher/Supervisor groups: those contain
+  // mutation permissions. The review Pack declares only explicit read grants.
+  const viewerGroup = (await getPackPermissionGroups(workspaceId, "demo-review-pack")).find(group => group.groupKey === "service_viewer");
+  check(viewerGroup);
+  await assignPackPermissionGroup(workspaceId, viewerGroup.id, roleUsers.viewer, roleUsers.owner);
   const voiceGroup = (await getPackPermissionGroups(workspaceId, "voice-intake-poc-pack"))
     .find(group => group.groupKey === "voice_intake_operator");
   check(voiceGroup);

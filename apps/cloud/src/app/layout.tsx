@@ -76,7 +76,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // and read the actual locale from the cookie on the client side.
   return (
     <html lang="en">
-      <body>
+      <body data-runory-demo={isDemo || undefined}>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <LocaleProvider initialLocale={DEFAULT_LOCALE}>
           <SWRProvider>

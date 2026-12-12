@@ -651,14 +651,14 @@ export default function NavigationShell({
       {/* Desktop sidebar */}
       <aside
         className="fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-slate-200 bg-white/90 backdrop-blur-xl md:flex"
-        style={{ width: sidebarWidth }}
+        style={{ width: sidebarWidth, top: "var(--runory-demo-banner-height, 0px)" }}
       >
         {sidebarContent}
       </aside>
 
       {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
+        <div className="fixed inset-0 z-50 md:hidden" style={{ top: "var(--runory-demo-banner-height, 0px)" }}>
           <button
             className="absolute inset-0 bg-slate-950/35"
             onClick={() => setMobileOpen(false)}
