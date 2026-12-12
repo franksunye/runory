@@ -435,7 +435,8 @@ export default function PlanningPage() {
             name: String(
               r.name ?? r.display_name ?? r.full_name ?? r.title ?? ""
             ),
-            avatarUrl: typeof r.user_id_avatar_url === "string" ? r.user_id_avatar_url : null,
+            avatarUrl: typeof r.user_id_avatar_url === "string" ? r.user_id_avatar_url
+              : typeof r.avatar_url === "string" ? r.avatar_url : null,
           }))
           .filter((r) => r.id);
         setResources(mapped);

@@ -29,6 +29,8 @@ The role selector is at `/demo`, reached from [demo.getrunory.com](https://demo.
 
 The four synthetic portraits are committed product assets, served through the normal image optimizer. On a normal Demo session POST, the same validated transaction fills a missing avatar and replaces only an exact legacy fixture display name. Custom names and avatars are retained. Profile completion, audit and session creation commit together; GET metadata and ready provisioning remain read-only. Ordinary Cloud identities are not changed.
 
+The four additional schedule-only technicians (Mia Torres, Owen Clarke, Elena Rossi and Marcus Reed) also have committed fictional portraits. A shared read-only resolver adds them to the authorized Planning and technician record responses only after validating the dedicated Demo instance, Workspace, ready showcase receipt and persisted fixture/resource binding. It does not match people by display name, create login accounts or write profile data. Existing user or record avatars take precedence. Calendar headers, Resource views, appointment details and technician details consume the same resolved portrait; ordinary Cloud records keep their existing avatar behavior.
+
 The Demo is an access-controlled shared demonstration. Anyone granted access to the protected Demo deployment may select its listed roles, including its synthetic Owner. This is intentional for product review; it is not a model for granting authority in a customer organization. A persistent banner identifies the Demo on product pages.
 
 ## Hosting and access

@@ -22,6 +22,7 @@ import {
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, notFound, errorResponse, getOrCreateRequestId } from "@/lib/http";
 import { enrichUserReferences, listUserReferenceFieldKeys } from "@/lib/identity";
+import { enrichDemoTechnicianPortraits } from "@/lib/demo-technician-portraits";
 import { voiceIntakeWriteRestriction } from "@/lib/voice-intake-write-policy";
 
 export const dynamic = "force-dynamic";
@@ -98,7 +99,8 @@ export async function GET(
     }
     const userFieldKeys = await listUserReferenceFieldKeys(workspaceId, objectKey);
     const [enrichedRecord] = await enrichUserReferences([record], userFieldKeys);
-    return successResponse(enrichedRecord, 200, ctx.requestId);
+    const [presentedRecord] = await enrichDemoTechnicianPortraits(workspaceId, objectKey, [enrichedRecord]);
+    return successResponse(presentedRecord, 200, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);
   }

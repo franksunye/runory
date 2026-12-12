@@ -20,6 +20,10 @@ const LOCAL_DEMO_PORTRAITS = new Set([
   "/demo/portraits/lisa-wang.png",
   "/demo/portraits/david-park.png",
   "/demo/portraits/nora-wells.png",
+  "/demo/portraits/mia-torres.png",
+  "/demo/portraits/owen-clarke.png",
+  "/demo/portraits/elena-rossi.png",
+  "/demo/portraits/marcus-reed.png",
 ]);
 
 const PRESENCE_CLASS: Record<Presence, string> = {

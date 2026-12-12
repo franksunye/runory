@@ -1856,7 +1856,7 @@ export default function ObjectDetailPage({
 
   const identityAvatarUrl = typeof record.user_id_avatar_url === "string"
     ? record.user_id_avatar_url
-    : null;
+    : typeof record.avatar_url === "string" ? record.avatar_url : null;
   // Prefer business identity (title / number) over the object-type label passed as `title`.
   const identityName = recordDisplayName(record as Record<string, unknown>, title);
 
