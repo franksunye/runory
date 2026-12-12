@@ -348,3 +348,40 @@ registerCommandEffectProvider({
     };
   },
 });
+
+// The handler has already checked identity and rejected conflicting mappings.
+// Assert uniqueness again inside the write transaction, including on reuse.
+registerCommandEffectProvider({
+  capability: "fsm.ensure_resource",
+  version: "1.0.0",
+  consistency: "atomic",
+  prepare: async ({ envelope, requirement, effectInput }) => {
+    const { id, userId, name, create } = effectInput as {
+      id: string; userId: string; name: string; create: boolean;
+    };
+    const { workspaceId, occurredAt } = envelope;
+    assertEffectCardinality(envelope.commandType, requirement, 1, "dispatch resource");
+    return {
+      recordCount: 1,
+      statements: [
+        ...(create ? [{
+          sql: `INSERT INTO ${TABLES.resources}
+            (id,workspace_id,resource_type,display_name,user_id,active,created_at,updated_at)
+            VALUES (?,?,'technician',?,?,1,?,?)`,
+          args: [id, workspaceId, name, userId, occurredAt, occurredAt], expectedRowsAffected: 1,
+        }] : []),
+        {
+          sql: `UPDATE ${TABLES.resources} SET active=active
+                WHERE workspace_id=? AND id=? AND user_id=? AND active=1 AND resource_type='technician'
+                AND NOT EXISTS (SELECT 1 FROM ${TABLES.resources}
+                  WHERE workspace_id=? AND user_id=? AND resource_type='technician' AND id<>?)
+                AND NOT EXISTS (SELECT 1 FROM ${businessTable("technician")}
+                  WHERE workspace_id=? AND (user_id=? OR resource_id=?) AND id<>?)
+                AND EXISTS (SELECT 1 FROM ${TABLES.users} WHERE id=? AND status='active')`,
+          args: [workspaceId, id, userId, workspaceId, userId, id, workspaceId, userId, id, envelope.aggregateId, userId],
+          expectedRowsAffected: 1,
+        },
+      ],
+    };
+  },
+});

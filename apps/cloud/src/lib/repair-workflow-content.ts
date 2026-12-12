@@ -17,7 +17,7 @@ export const REPAIR_STARTING_POINT = {
   templateVersion: "1.0.0",
   packId: "fsm-pack",
   packName: "Field Service Management Pack",
-  packVersion: "1.1.0",
+  packVersion: "1.2.0",
   roles: [
     { key: "dispatcher", label: "Dispatcher", purpose: "Create work orders and coordinate assignments and schedules.", permissions: ["work_order.create", "assignment.manage", "schedule.manage"] },
     { key: "field_technician", label: "Field technician", purpose: "Execute assigned visits and submit configured forms.", permissions: ["visit.execute", "forms.submission.submit"] },
@@ -45,7 +45,7 @@ export const REPAIR_STARTING_POINT = {
       fields: [{ key: "work_order_id", label: "Work order" }, { key: "technician_id", label: "Technician" }, { key: "scheduled_start", label: "Start time" }, { key: "scheduled_end", label: "End time" }, { key: "notes", label: "Visit notes" }],
     },
     {
-      key: "technician", moduleId: "runory.technician", version: "1.1.0", label: "Technician",
+      key: "technician", moduleId: "runory.technician", version: "1.2.0", label: "Technician",
       purpose: "Record the people, skills and service regions used when planning field work.",
       fields: [{ key: "name", label: "Name" }, { key: "skills", label: "Skills" }, { key: "region", label: "Region" }],
     },

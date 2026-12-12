@@ -53,6 +53,7 @@ const COMMAND_SOURCE_FIXTURE = {
     "visit.start_travel",
     "visit.submit_work",
   ],
+  "module:runory.technician@1.2.0": ["technician.configure_dispatch", "technician.create_dispatchable"],
   "module:runory.work-order@1.1.0": [
     "work_order.block",
     "work_order.cancel",
@@ -90,11 +91,11 @@ describe("Command architecture inventory", () => {
 
     expect(inventory.issues).toEqual([]);
     expect(inventory.summary).toMatchObject({
-      commandCount: 58,
-      sourceCount: 8,
-      moduleSourceCount: 5,
+      commandCount: 60,
+      sourceCount: 9,
+      moduleSourceCount: 6,
       platformServiceSourceCount: 3,
-      providerCount: 15,
+      providerCount: 16,
     });
   });
 

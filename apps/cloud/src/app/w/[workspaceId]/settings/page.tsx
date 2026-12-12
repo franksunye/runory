@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import FieldSetup from "@/components/FieldSetup";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -23,6 +24,7 @@ interface WorkspaceInfo {
   name: string;
   slug: string;
   template_id: string | null;
+  workspaceRole?: "viewer" | "member" | "admin" | null;
   created_at: string;
   updated_at: string;
   organizationId?: string;
@@ -149,6 +151,7 @@ export default function SettingsPage() {
         description={t("settings.subtitle")}
       />
 
+      {workspace?.workspaceRole === "admin" && <FieldSetup workspaceId={workspaceId} />}
       {error && <div role="alert" className="app-error">{error}</div>}
       {message && (
         <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">

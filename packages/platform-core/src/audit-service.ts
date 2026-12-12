@@ -17,6 +17,7 @@ export type AuditAction =
   | "organization.create"
   | "organization.delete"
   | "workspace.create"
+  | "workspace.apply_starter"
   | "workspace.archive"
   | "workspace.delete"
   | "workspace.restore"

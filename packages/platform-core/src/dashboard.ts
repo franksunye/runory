@@ -1,3 +1,4 @@
+import { starterLayout, templateOrder } from "./starter-layout";
 import {
   type WidgetDeclaration,
   type WidgetDataIntent,
@@ -732,12 +733,13 @@ export async function resolvePackDefaultLayout(
 
   // Convert to ordered array, following canonical zone order
   const result: PackLayoutZone[] = [];
+  const layout = await starterLayout(workspaceId);
   for (const zone of DASHBOARD_ZONES) {
     const zoneMap = mergedZones.get(zone);
     if (zoneMap && zoneMap.size > 0) {
       result.push({
         zone,
-        widgets: Array.from(zoneMap.values()),
+        widgets: templateOrder(Array.from(zoneMap.values()), layout?.widgets ?? [], item => item.widget),
       });
     }
   }

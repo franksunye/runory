@@ -85,3 +85,5 @@ export * from "./field-handoff";
 export * from "./voice-follow-up";
 export * from "./demo-session";
 export * from "./demo-operations-maintenance";
+export * from "./technician-commands";
+export * from "./field-starter";

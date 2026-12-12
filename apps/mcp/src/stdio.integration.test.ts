@@ -52,17 +52,18 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     await client.connect(transport, { timeout: 5_000 });
     childPid = transport.pid;
     expect(childPid).toBeGreaterThan(0);
-    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.7.0" });
+    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.8.0" });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
     const { tools } = await client.listTools({}, { timeout: 5_000 });
-    expect(tools).toHaveLength(27);
+    expect(tools).toHaveLength(31);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
       "workspace.list", "workspace.inspect", "pack.install", "extension.plan",
       "extension.preview", "extension.apply", "extension.rollback", "audit.search",
       "record.create", "record.list", "record.update", "record.delete",
       "workspace.capabilities", "record.commands",
-      "work_order.triage", "work_order.create_visit",
+      "starter.readiness", "starter.apply", "technician.create_dispatchable", "technician.configure_dispatch",
+  "work_order.triage", "work_order.create_visit",
     ]));
 
     const validator = new AjvJsonSchemaValidator();

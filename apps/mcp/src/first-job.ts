@@ -136,6 +136,41 @@ async function runCommand(
 }
 
 export function registerFirstJobTools(server: McpServer, api: FirstJobApi) {
+  const workspace = { workspaceId: commandInput.workspaceId };
+  const base = (id?: string) => `/api/workspaces/${encodeURIComponent(api.resolveWorkspace(id))}`;
+  async function setup(path: string, body?: object, key?: string) {
+    try {
+      const response = await api.callApi(path, body ? "POST" : "GET", body, key);
+      return response.success ? text(response.data) : { ...text(response.error ?? response), isError: true };
+    } catch {
+      return { ...text({ message: "Check starter.readiness and retry with identical inputs and key.", idempotencyKey: key }), isError: true };
+    }
+  }
+  server.registerTool("starter.readiness", {
+    description: "Inspect Field Service versions, bindings and dispatch links as workspace admin with workspace:read. Check blockers before booking.",
+    inputSchema: workspace, annotations: { readOnlyHint: true },
+  }, input => setup(base(input.workspaceId) + "/field-starter"));
+  server.registerTool("starter.apply", {
+    description: "Apply the official Field Service starter to an existing approved workspace without examples. Requires workspace admin, workspace:read and extensions:manage.",
+    inputSchema: { ...workspace, id: z.literal("small-business-field-service"), version: z.literal("1.0.0") },
+    annotations: { readOnlyHint: false, idempotentHint: true },
+  }, ({ workspaceId, id, version }) => setup(base(workspaceId) + "/field-starter", { id, version }));
+  const member = {
+    ...workspace, idempotencyKey: commandInput.idempotencyKey,
+    userId: z.string().min(1).optional().describe("Approved active member. Omit for the key owner."),
+  };
+  server.registerTool("technician.create_dispatchable", {
+    description: "Create a technician linked to an active member and resource. Requires records:write and technician.create. Never grants membership.",
+    inputSchema: member, annotations: { readOnlyHint: false, idempotentHint: true },
+  }, ({ workspaceId, idempotencyKey, ...body }) =>
+    setup(base(workspaceId) + "/commands/technician.create_dispatchable", body, idempotencyKey));
+  server.registerTool("technician.configure_dispatch", {
+    description: "Link an existing technician without transferring identity. Requires records:write and technician.update. Read the current mapping version first.",
+    inputSchema: { ...member, aggregateId: z.string().min(1), expectedVersion: commandInput.expectedVersion },
+    annotations: { readOnlyHint: false, idempotentHint: true },
+  }, ({ workspaceId, idempotencyKey, ...body }) =>
+    setup(base(workspaceId) + "/commands/technician.configure_dispatch", body, idempotencyKey));
+
   server.registerTool("work_order.triage", {
     title: "Triage Work Order",
     description: "Triage a new Work Order through its installed Command Contract. Requires records:write, current business permission and visible records. Use workspace:read for follow-up verification. Does not approve a quote, publish a report or impersonate a human. Returns the command receipt and separate current record read-back.",

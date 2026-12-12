@@ -38,6 +38,7 @@ function EvaluationStart() {
         <h2 className="mt-4 max-w-xl font-serif text-4xl tracking-[-.035em]">Try the workflow with sample data.</h2>
         <p className="mt-5 max-w-xl leading-7 text-neutral-300">Start with the official release index and installation guide. Choose an available verified engineering preview and check its supported scope before installing it.</p>
         <div className="mt-7 flex flex-wrap gap-3">
+          <Link href="/en/login?starter=repair" className="inline-flex min-h-12 items-center rounded-full bg-white px-6 py-3 font-semibold text-neutral-950">Set up a repair workspace</Link>
           <a href={REPAIR_EVALUATION_LINKS.releases} className="inline-flex min-h-12 items-center gap-2 rounded-full bg-orange-600 px-6 py-3 font-semibold text-white">Check preview releases <ArrowRight size={18} /></a>
           <a href={REPAIR_EVALUATION_LINKS.installation} className="inline-flex min-h-12 items-center rounded-full border border-white/25 px-6 py-3 font-semibold text-white">Read the installation guide</a>
         </div>

@@ -1,6 +1,6 @@
 id: runory.technician
 name: Technician Management
-version: 1.1.0
+version: 1.2.0
 coreCompatibility: ">=0.1.0"
 
 objects:
@@ -44,6 +44,12 @@ objects:
         label: Resource ID
         type: text
         ownership: module_owned
+      - key: aggregate_version
+        label: Mapping Version
+        type: number
+        ownership: module_owned
+        required: true
+        default_value: "1"
 
 views:
   - object: technician
@@ -85,9 +91,39 @@ views:
             - field: region
             - field: availability_status
               required: true
-        - title: Related Info
-          fields:
-            - field: user_id
+
+domain:
+  aggregates:
+    - key: technician
+      stateField: availability_status
+      versionField: aggregate_version
+  commands:
+    - key: technician.create_dispatchable
+      contractVersion: "1.0.0"
+      aggregate: technician
+      operation: create
+      permission: technician.create
+      allowedActorTypes: [user, api_key]
+      idempotent: true
+      requiresExpectedVersion: false
+      requiredEffects:
+        - { capability: fsm.ensure_resource, version: "^1.0.0", scope: technician_resource, consistency: atomic, cardinality: one }
+      emits: [technician.dispatch_configured]
+      auditRequired: true
+      postconditions: [Technician linked to one active member resource.]
+    - key: technician.configure_dispatch
+      contractVersion: "1.0.0"
+      aggregate: technician
+      operation: action
+      permission: technician.update
+      allowedActorTypes: [user, api_key]
+      idempotent: true
+      requiresExpectedVersion: true
+      requiredEffects:
+        - { capability: fsm.ensure_resource, version: "^1.0.0", scope: technician_resource, consistency: atomic, cardinality: one }
+      emits: [technician.dispatch_configured]
+      auditRequired: true
+      postconditions: [Technician linked to one active member resource.]
 
 permissions:
   - technician.read
@@ -100,6 +136,10 @@ migrations:
   install: migrations/install.sql
   uninstallPolicy: retain_data
   upgrade:
+    - from: "1.1.0"
+      to: "1.2.0"
+      script: v1.2/migrations/upgrade-from-1.1.sql
+      risk: low
     - from: "1.0.0"
       to: "1.1.0"
       script: v1.1/migrations/upgrade-from-1.0.sql
@@ -124,7 +164,7 @@ extensionPoints:
         enabled: true
         allowedTypes: [text, number, date, select, boolean]
         maxFields: 20
-        reservedKeys: [id, name, email, phone, skills, region, availability_status, user_id, resource_id, created_at, updated_at]
+        reservedKeys: [id, name, email, phone, skills, region, availability_status, user_id, resource_id, aggregate_version, created_at, updated_at]
       customRelations:
         enabled: false
   views:

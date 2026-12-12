@@ -1,3 +1,4 @@
+import { demoSeed } from "./demo-seed-token";
 // This module is imported only after demo-provision's raw empty-database gate.
 // Synthetic business records follow the ordinary Pack and command services.
 import { createRequestContext } from "./context";
@@ -55,7 +56,7 @@ async function identities(identity: DemoFixtureIdentity) {
 async function record(workspaceId: string, object: string, key: string, value: string, data: Record<string, unknown>) {
   const records = await getRecords(workspaceId, object, { filters: { [key]: value }, limit: 2 });
   check(records.length <= 1);
-  return records[0] ?? createRecord(workspaceId, object, { ...data, [key]: value });
+  return records[0] ?? createRecord(workspaceId, object, { ...data, [key]: value }, demoSeed);
 }
 
 function fixtureTime(createdAt: string, hour: number): string {

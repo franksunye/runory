@@ -1,3 +1,4 @@
+import { demoSeed } from "./demo-seed-token";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -581,7 +582,7 @@ async function seedPackDemoData(workspaceId: string, packId: string): Promise<nu
       );
     }
 
-    const row = existing ?? (await createRecord(workspaceId, record.object, data));
+    const row = existing ?? (await createRecord(workspaceId, record.object, data, demoSeed));
     if (!existing) {
       created++;
     } else if (record.object === "work_order" || record.object === "service_visit") {
