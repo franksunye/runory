@@ -44,6 +44,16 @@ describe("authorized mobile quote output", () => {
         action:"quote.document_generated",actorId:"reader",entityId:"q",after:expect.objectContaining({revision:2}),
       }));
     });
+  it("keeps the customer address and phone out of the provider section", async () => {
+    fetchRecord.mockImplementation(async (_ws: string, key: string) => key === "quote" ? quote :
+      key === "company" ? {name:"Customer A",address:"12 Maple Street",phone:"555-0123"} : undefined);
+    const content = await (await request()).text();
+    const [provider, customer] = content.split("<h3>Provider</h3>")[1].split("<h3>Customer / Contact</h3>");
+    expect(provider).toContain("Workshop");
+    expect(provider).not.toMatch(/12 Maple Street|555-0123/);
+    expect(customer).toContain("12 Maple Street");
+    expect(customer).toContain("555-0123");
+  });
   it("does not generate a document when line access is missing",async () => {
     vi.mocked(resolveRecordVisibility).mockResolvedValueOnce({canRead:false,rowFilterSql:null,rowFilterArgs:[]});
     expect((await request()).status).toBe(403);

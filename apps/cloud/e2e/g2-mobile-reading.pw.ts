@@ -21,7 +21,7 @@ const contact = { id: "elena", name: "Elena Park", phone: "+15035550142", email:
 const site = { id: "downtown", name: "Downtown store", address, company_id: companyId };
 const order = {
   id: "rooftop", work_order_number: "WO-1042", status: "in_progress", title: "Service the rooftop unit",
-  description: "Check the condensate line.", company_id: companyId, contact_id: contact.id, service_site_id: site.id,
+  entrance: "Use the side gate", description: "Check the condensate line.", company_id: companyId, contact_id: contact.id, service_site_id: site.id,
 };
 const visit = {
   id: "visit-1", work_order_id: order.id, title: "Roof inspection", status: "scheduled",
@@ -93,6 +93,7 @@ async function fixture(page: Page) {
     documents: [] as URL[],
     commands: [] as unknown[],
   };
+  page.on("pageerror", error => state.unexpected.push(error.message));
   await page.context().route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -126,6 +127,10 @@ async function fixture(page: Page) {
         const entries = url.searchParams.get("from") === "2026-03-08T08:00:00.000Z" ? schedule() : [];
         return json({ entries, total: entries.length, truncated: state.truncated });
       }
+      if (key === "/objects/work_order/views") return json([{workspaceId,objectKey:"work_order",viewKey:"work_order_form",config:{sections:[{fields:[{field:"entrance"}]}]}}]);
+      if (key === "/objects/work_order") return json({ object:{key:"work_order"}, fields:[{
+        fieldKey:"entrance", label:"Access instructions", workspaceId, objectKey:"work_order", type:"text", ownership:"workspace_extension",
+      }], lifecycle:null });
       if (key === "/timeline") return json({ entries: [], nextCursor: null });
       if (key === "/my-work") return json({ items: [], nextCursor: null, total: 0 });
       if (key === `/service-visits/${visit.id}/execution`) return json({ requirements: [] });
@@ -206,6 +211,7 @@ test("Schedule uses local calendar days and returns from mobile work orders and 
   await fitsScreen(page);
   await openAndReturn(page, work, async () => {
     await expect(page.getByText(order.description)).toBeVisible();
+    await expect(page.getByText(order.entrance)).toBeVisible();
     await expect(page.getByText(address)).toBeVisible();
   });
   await openAndReturn(page, page.locator(`a[href="${root}/visits/${visit.id}"]`), async () => {

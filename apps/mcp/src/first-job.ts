@@ -146,6 +146,10 @@ export function registerFirstJobTools(server: McpServer, api: FirstJobApi) {
       return { ...text({ message: "Check starter.readiness and retry with identical inputs and key.", idempotencyKey: key }), isError: true };
     }
   }
+  server.registerTool("starter.plan", {
+    description: "Preview the official Field Service starter in this workspace. Returns template, Pack, module versions, dependencies, permissions, reuse and blockers. Read-only, requires workspace admin and workspace:read. Review with the owner before starter.apply.",
+    inputSchema: workspace, annotations: { readOnlyHint: true },
+  }, input => setup(base(input.workspaceId) + "/field-starter/plan"));
   server.registerTool("starter.readiness", {
     description: "Inspect Field Service versions, bindings and dispatch links as workspace admin with workspace:read. Check blockers before booking.",
     inputSchema: workspace, annotations: { readOnlyHint: true },

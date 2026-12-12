@@ -509,12 +509,12 @@ function generateQuoteHtml(data: QuoteDocumentData): string {
       <div class="party">
         <h3>Provider</h3>
         <div class="party-name">${escapeHtml(workspaceName)}</div>
-        ${companyPhone ? `<div class="party-detail">${companyPhone}</div>` : ""}
-        ${companyAddress ? `<div class="party-detail">${companyAddress}</div>` : ""}
       </div>
       <div class="party">
         <h3>Customer / Contact</h3>
         ${companyName ? `<div class="party-name">${companyName}</div>` : "<div class=\"party-detail\">&mdash;</div>"}
+        ${companyPhone ? `<div class="party-detail">${companyPhone}</div>` : ""}
+        ${companyAddress ? `<div class="party-detail">${companyAddress}</div>` : ""}
         ${contactName ? `<div class="party-detail"><strong>${contactName}</strong>${contactTitle ? `, ${contactTitle}` : ""}</div>` : ""}
         ${contactEmail ? `<div class="party-detail">${contactEmail}</div>` : ""}
         ${contactPhone ? `<div class="party-detail">${contactPhone}</div>` : ""}

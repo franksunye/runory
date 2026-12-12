@@ -46,3 +46,34 @@ test("repair entry to a clean owner-dispatched visit", async ({ page }) => {
     await detail.close();
   }
 });
+
+test("a workspace form extension is readable on desktop and mobile Work Orders", async ({ page }) => {
+  test.setTimeout(120_000);
+  await switchPersona(page, "dev-local-owner");
+  async function post(path: string, data: object) {
+    const response = await page.request.post(path, { data, headers: { "X-Requested-With": "XMLHttpRequest" } });
+    const result = await response.json();
+    expect(result.success, JSON.stringify(result.error)).toBe(true);
+    return result.data;
+  }
+  const workspace = await post("/api/workspaces", { name: "Team repairs " + Date.now() });
+  const base = "/api/workspaces/" + workspace.id;
+  const preview = await (await page.request.get(base + "/field-starter/plan")).json();
+  expect(preview.data.canApply).toBe(true);
+  const { id, version } = preview.data.template;
+  await post(base + "/field-starter", { id, version });
+  const plan = {
+    name: "Dispatcher access notes", targetModules: ["runory.work-order"], riskLevel: "low",
+    customFields: [{ targetObject: "work_order", fieldKey: "access_notes", label: "Access notes",
+      type: "text", ownership: "workspace_extension", ui: { slot: "work_order.form.basic_fields.after" } }],
+  };
+  expect((await post(base + "/agent/plan", plan)).valid).toBe(true);
+  expect((await post(base + "/agent/preview", plan)).affectedViews).toContain("work_order_form");
+  await post(base + "/agent/apply", { plan, createdBy: "test-owner" });
+  const note = "Use side entrance " + Date.now();
+  const order = await post(base + "/objects/work_order/records", { title: "Sink leak", access_notes: note });
+  for (const prefix of ["/w/", "/m/w/"]) {
+    await page.goto(prefix + workspace.slug + "/work-orders/" + order.id);
+    await expect(page.getByText(note, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  }
+});

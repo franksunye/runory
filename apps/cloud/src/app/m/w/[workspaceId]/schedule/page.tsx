@@ -88,5 +88,9 @@ function Schedule() {
 }
 
 export default function SchedulePage() {
+  // The server and device may be on different calendar days or time zones.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+  if (!mounted) return <Notice status="loading"/>;
   return <Suspense fallback={<Notice status="loading"/>}><Schedule/></Suspense>;
 }

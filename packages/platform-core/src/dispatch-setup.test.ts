@@ -5,7 +5,7 @@ import { TABLES, businessTable } from "./contracts";
 import { execute, genId, queryOne, queryAll } from "./db";
 import { configureDispatch } from "./technician-commands";
 import { triageWorkOrder, createVisit } from "./fsm-commands";
-import { applyFieldStarter, fieldReadiness } from "./field-starter";
+import { applyFieldStarter, fieldReadiness, planFieldStarter } from "./field-starter";
 import { createRequestContext } from "./context";
 import { installPack } from "./installer";
 
@@ -91,4 +91,38 @@ it("keeps pinned profiles and current mappings independent on a shared table", a
     { id: linked.aggregate.id, expectedVersion: 1 })).rejects.toThrow(/inactive/);
   expect(await queryOne(`SELECT user_id,resource_id FROM ${businessTable("technician")} WHERE id=?`, [profile.id]))
     .toEqual({ user_id: old.actor.id, resource_id: null });
+});
+
+it("previews the official dependency order and rechecks compatibility before any starter write", async () => {
+  const { ws, actor } = await owner();
+  const ctx = createRequestContext({ workspaceId: ws, workspaceRole: "admin",
+    principal: { userId: actor.id, authMethod: "session", displayName: "Alex", email: null } });
+  const plan = await planFieldStarter(ctx);
+  expect(plan).toMatchObject({ blockers: [], canApply: true, pack: { installedVersion: null, includeDemoData: false } });
+  expect(plan.modules).toHaveLength(11);
+  const seen = new Set<string>();
+  for (const item of plan.modules) {
+    expect(item.action).toBe("install");
+    for (const dep of item.dependencies) expect(seen.has(dep)).toBe(true);
+    seen.add(item.id);
+  }
+  expect((await fieldReadiness(ctx)).applied).toBeNull();
+  expect(await planFieldStarter(ctx)).toEqual(plan);
+
+  await installPack(ws, "fsm-pack");
+  expect((await planFieldStarter(ctx)).modules.every(m => m.action === "reuse")).toBe(true);
+  await execute(`UPDATE ${TABLES.installations} SET module_version='1.1.0' WHERE workspace_id=? AND module_id='runory.technician'`, [ws]);
+  const blocked = await planFieldStarter(ctx);
+  expect(blocked.canApply).toBe(false);
+  expect(blocked.blockers.join(" ")).toContain("runory.technician");
+  await expect(applyFieldStarter(ctx, plan.template.id, plan.template.version)).rejects.toThrow(/runory.technician/);
+  expect((await fieldReadiness(ctx)).applied).toBeNull();
+  await execute(`UPDATE ${TABLES.installations} SET module_version='1.2.0' WHERE workspace_id=? AND module_id='runory.technician'`, [ws]);
+  await execute(`UPDATE ${TABLES.packInstallations} SET pack_version='1.3.0' WHERE workspace_id=?`, [ws]);
+  await expect(applyFieldStarter(ctx, plan.template.id, plan.template.version)).rejects.toThrow(/fsm-pack@1.3.0/);
+  await execute(`UPDATE ${TABLES.packInstallations} SET pack_version='1.2.0' WHERE workspace_id=?`, [ws]);
+  await execute(`UPDATE ${TABLES.objectDefinitions} SET module_id='other' WHERE workspace_id=? AND object_key='work_order'`, [ws]);
+  await expect(applyFieldStarter(ctx, plan.template.id, plan.template.version)).rejects.toThrow(/ownership of work_order/);
+  await execute(`UPDATE ${TABLES.objectDefinitions} SET module_id='runory.work-order' WHERE workspace_id=? AND object_key='work_order'`, [ws]);
+  expect((await applyFieldStarter(ctx, plan.template.id, plan.template.version)).configured).toBe(true);
 });

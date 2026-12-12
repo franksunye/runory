@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,10 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  db, createWorkspace, createApiKey, revokeApiKey, installPack, createRecord,
+  SESSION_COOKIE_NAME, generateSessionToken, db, createWorkspace, createApiKey, revokeApiKey, installPack, createRecord,
   queryOne, queryAll, execute, genId, now, businessTable, TABLES, _clearAccessCache,
   syncPackPermissionGroups, getPackPermissionGroups, assignPackPermissionGroup,
 } from "@runory/platform-core";
+import { GET as listExtensions } from "@/app/api/workspaces/[id]/extensions/route";
+import { GET as planStarter } from "@/app/api/workspaces/[id]/field-starter/plan/route";
+import { POST as planRoute } from "@/app/api/workspaces/[id]/agent/plan/route";
+import { POST as previewRoute } from "@/app/api/workspaces/[id]/agent/preview/route";
+import { POST as applyRoute } from "@/app/api/workspaces/[id]/agent/apply/route";
 import { GET as readiness, POST as applyStarter } from "@/app/api/workspaces/[id]/field-starter/route";
 import { POST as commandRoute } from "@/app/api/workspaces/[id]/commands/[commandType]/route";
 import { GET as listRecordsRoute, POST as createRecordRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/route";
@@ -26,7 +32,7 @@ vi.mock("server-only", () => ({}));
 
 // Engineering fixtures, not independent Agent/customer acceptance. The owner applies
 // official configuration without demo data or pre-seeded dispatch resources.
-// Every operation under test goes through a real stdio child and loopback HTTP.
+// Agent actions use a real stdio child. Human sessions use the same loopback HTTP routes.
 const testDir = mkdtempSync(join(tmpdir(), "runory-agent-first-job-"));
 const envKeys = ["LIBSQL_URL", "LIBSQL_AUTH_TOKEN", "PLATFORM_DEV_BOOTSTRAP", "PLATFORM_TRUST_IDENTITY_HEADERS", "RUNORY_TRUST_IDENTITY_HEADERS", "PLATFORM_TRUST_PROXY_VERIFIED", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"] as const;
 const originalEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
@@ -51,6 +57,7 @@ let api: Server;
 let baseUrl: string;
 let workspaceId: string;
 let otherWorkspaceId: string;
+const ownerExternalId = genId("first_job_owner");
 let ownerId: string;
 let technicianId: string;
 let foreignCompanyId: string;
@@ -76,6 +83,11 @@ async function route(request: NextRequest) {
   const [, , id, family, first, second, third, fourth] = parts;
   if (parts[0] !== "api" || parts[1] !== "workspaces" || !id) return new Response(null, { status: 404 });
   const context = { params: Promise.resolve({ id }) };
+  if (family === "extensions") return listExtensions(request, context);
+  if (family === "field-starter" && first === "plan") return planStarter(request, context);
+  if (family === "agent" && first === "plan") return planRoute(request, context);
+  if (family === "agent" && first === "preview") return previewRoute(request, context);
+  if (family === "agent" && first === "apply") return applyRoute(request, context);
   if (family === "field-starter") return (request.method === "GET" ? readiness : applyStarter)(request, { params: Promise.resolve({ id }) });
   if (family === "commands" && request.method === "POST") return commandRoute(request, { params: Promise.resolve({ id, commandType: first }) });
   if (family === "capabilities") return capabilitiesRoute(request, context);
@@ -93,7 +105,7 @@ async function route(request: NextRequest) {
   return new Response(null, { status: 404 });
 }
 
-async function connect(token: string): Promise<McpClient> {
+async function connect(token: string, ws = workspaceId): Promise<McpClient> {
   // Resolve through the MCP package's declared dependencies; Cloud does not
   // need a new runtime dependency just to exercise the real executable.
   const { Client } = await import(pathToFileURL(mcpRequire.resolve("@modelcontextprotocol/sdk/client/index.js")).href);
@@ -101,7 +113,7 @@ async function connect(token: string): Promise<McpClient> {
   const transport: McpTransport = new StdioClientTransport({
     command: process.execPath,
     args: ["--import", pathToFileURL(mcpRequire.resolve("tsx")).href, fileURLToPath(new URL("../../../mcp/src/server.ts", import.meta.url))],
-    env: { NODE_ENV: "test", VITEST: "", RUNORY_API_BASE: baseUrl, RUNORY_API_KEY: token, RUNORY_WORKSPACE_ID: workspaceId },
+    env: { NODE_ENV: "test", VITEST: "", RUNORY_API_BASE: baseUrl, RUNORY_API_KEY: token, RUNORY_WORKSPACE_ID: ws },
     stderr: "pipe",
   });
   const client: McpClient = new Client({ name: "synthetic-first-job", version: "1.0.0" }, { capabilities: {} });
@@ -115,12 +127,12 @@ async function call(client: McpClient, name: string, args: Record<string, unknow
   return { isError: result.isError, data: JSON.parse(result.content[0].text!) };
 }
 
-async function record(objectKey: string, data: Record<string, unknown>) {
-  const result = await call(writer, "record.create", { objectKey, data: JSON.stringify(data) });
+async function record(objectKey: string, data: Record<string, unknown>, client = writer) {
+  const result = await call(client, "record.create", { objectKey, data: JSON.stringify(data) });
   expect(result.data.id).toEqual(expect.any(String));
   // Generic creation does not return DB defaults; obtain the authoritative
   // version/status before attempting a governed command.
-  const read = await call(writer, "record.get", { objectKey, recordId: result.data.id });
+  const read = await call(client, "record.get", { objectKey, recordId: result.data.id });
   expect(read.data.id).toBe(result.data.id);
   return read.data as { id: string; aggregate_version?: number; status?: string };
 }
@@ -148,7 +160,7 @@ async function createMemberKey(groupKey: string, permissions: string[]) {
 }
 
 beforeAll(async () => {
-  const owner = { externalId: genId("first_job_owner"), email: "owner@first-job.test", displayName: "Synthetic owner" };
+  const owner = { externalId: ownerExternalId, email: "owner@first-job.test", displayName: "Synthetic owner" };
   workspaceId = (await createWorkspace("Synthetic first repair", undefined, owner)).id;
   otherWorkspaceId = (await createWorkspace("Synthetic other tenant", undefined, { externalId: genId("other_owner"), email: "other@first-job.test", displayName: "Other owner" })).id;
   ownerId = (await queryOne<{ id: string }>(`SELECT id FROM ${TABLES.users} WHERE external_id=?`, [owner.externalId]))!.id;
@@ -184,8 +196,12 @@ beforeAll(async () => {
   writer = await connect((await createApiKey(workspaceId, ownerId, { name: "First job writer", scopes: ["workspace:read", "records:write"] })).token);
   reader = await connect((await createApiKey(workspaceId, ownerId, { name: "Read only", scopes: ["workspace:read"] })).token);
   const starter = { id: "small-business-field-service", version: "1.0.0" };
+  const preview = await call(reader, "starter.plan", {});
+  expect(preview.data).toMatchObject({ canApply: true, template: starter, pack: { id: "fsm-pack", version: "1.2.0" } });
+  expect(preview.data.modules).toHaveLength(11);
   expect((await call(writer, "starter.apply", starter)).isError).toBe(true);
   const manageOnly = await connect((await createApiKey(workspaceId, ownerId, { name: "Manage only", scopes: ["extensions:manage"] })).token);
+  expect((await call(manageOnly, "starter.plan", {})).isError).toBe(true);
   expect((await call(manageOnly, "starter.apply", starter)).isError).toBe(true);
   expect((await call(reader, "starter.readiness", {})).data.applied).toBeNull();
   const installer = await connect((await createApiKey(workspaceId, ownerId, { name: "Starter", scopes: ["extensions:manage", "workspace:read"] })).token);
@@ -227,14 +243,111 @@ afterAll(async () => {
   rmSync(testDir, { recursive: true, force: true });
 });
 
+// Synthetic session fixtures represent existing, approved members. A regular
+// dispatcher cannot mint an admin API key. Exercise the human handoff using
+// session-authenticated routes instead of elevating the Agent or the member.
+async function memberSession(ws: string, groupKey: "dispatcher" | "field_technician") {
+  const userId = genId("operator");
+  const token = generateSessionToken();
+  const ts = now();
+  await execute(`INSERT INTO ${TABLES.users} (id,external_id,display_name,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)`, [userId, userId, groupKey, ts, ts]);
+  await execute(`INSERT INTO ${TABLES.workspaceMemberships} (id,workspace_id,user_id,role,status,created_at,updated_at) VALUES (?,?,?,'member','active',?,?)`, [genId("member"), ws, userId, ts, ts]);
+  const group = (await getPackPermissionGroups(ws, "fsm-pack")).find(item => item.groupKey === groupKey)!;
+  await assignPackPermissionGroup(ws, group.id, userId, ownerId);
+  await execute(`INSERT INTO ${TABLES.sessions} (id,user_id,token_hash,status,ip_hash,user_agent_hash,created_at,last_used_at,expires_at)
+    VALUES (?,?,?,'active','synthetic','synthetic',?,?,?)`, [genId("sess"), userId, createHash("sha256").update(token).digest("hex"), ts, ts, new Date(Date.now() + 3600000).toISOString()]);
+  _clearAccessCache();
+  return {
+    userId,
+    async request(path: string, body?: object, idempotencyKey = genId("operator_action")) {
+      const response = await fetch(baseUrl + "/api/workspaces/" + ws + "/" + path, {
+        headers: { cookie: SESSION_COOKIE_NAME + "=" + token, "content-type": "application/json", "idempotency-key": idempotencyKey },
+        ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+      });
+      return response.json();
+    },
+  };
+}
+
+it("assembles a dispatcher handoff with a workspace field and separate field access on a second clean starter", async () => {
+  const { id: ws } = await createWorkspace("Dispatch repairs", undefined, {
+    externalId: ownerExternalId, email: "owner@first-job.test", displayName: "Synthetic owner",
+  });
+  const admin = await connect((await createApiKey(ws, ownerId, {
+    name: "Authorized assembly", scopes: ["workspace:read", "extensions:manage", "records:write"],
+  })).token, ws);
+  const preview = (await call(admin, "starter.plan", {})).data;
+  expect(preview).toMatchObject({ workspaceId: ws, canApply: true, pack: { id: "fsm-pack", installedVersion: null } });
+  const { id, version } = preview.template;
+  expect((await call(admin, "starter.apply", { id, version })).data.configured).toBe(true);
+  const dispatcher = await memberSession(ws, "dispatcher");
+  const field = await memberSession(ws, "field_technician");
+  const fieldPlan = (fieldKey: string) => JSON.stringify({
+    name: "Dispatcher access notes", targetModules: ["runory.work-order"], riskLevel: "low",
+    customFields: [{ targetObject: "work_order", fieldKey, label: "Access notes", type: "text",
+      ownership: "workspace_extension", ui: { slot: "work_order.form.basic_fields.after" } }],
+  });
+  const invalid = await call(admin, "extension.plan", { plan: fieldPlan("status") });
+  expect(invalid.data).toMatchObject({ valid: false, errors: expect.arrayContaining([expect.stringMatching(/reserved/)]) });
+  const plan = fieldPlan("access_notes");
+  expect((await call(admin, "extension.plan", { plan })).data).toMatchObject({ valid: true });
+  const change = await call(admin, "extension.preview", { plan });
+  expect(change.data.affectedViews).toContain("work_order_form");
+  expect(change.data.addedFields).toMatchObject([{ object: "work_order", fieldKey: "access_notes" }]);
+  const applied = await call(admin, "extension.apply", { plan, createdBy: "synthetic-owner" });
+  expect(applied.data.extensionId).toEqual(expect.any(String));
+  expect((await call(admin, "extension.list", {})).data).toMatchObject([{ id: applied.data.extensionId }]);
+  expect((await call(admin, "extension.plan", { plan })).data.valid).toBe(false);
+
+  const setup = await call(admin, "technician.create_dispatchable", { userId: field.userId, idempotencyKey: "field-member" });
+  expect(setup.data.aggregate).toMatchObject({ user_id: field.userId });
+  const technicianId = setup.data.aggregate.id;
+  expect((await call(admin, "starter.readiness", {})).data).toMatchObject({ ready: true, mappings: [{ self: false, id: technicianId }] });
+  const customer = await record("company", { name: "Synthetic maintenance customer" }, admin);
+  const contact = await record("contact", { name: "Pat", primary_company_id: customer.id }, admin);
+  const site = await record("service_site", { name: "Kitchen", address: "2 Test Street", company_id: customer.id }, admin);
+  const order = await record("work_order", { title: "Kitchen sink leak", company_id: customer.id, contact_id: contact.id,
+    service_site_id: site.id, access_notes: "Use side entrance", priority: "high", source: "manual" }, admin);
+  const path = "objects/work_order/records/" + order.id;
+  expect((await dispatcher.request(path)).data).toMatchObject({ id: order.id, access_notes: "Use side entrance" });
+  expect((await field.request(path)).success).toBe(false);
+  const triage = { aggregateId: order.id, expectedVersion: order.aggregate_version };
+  expect((await dispatcher.request("commands/work_order.triage", triage)).data).toMatchObject({ status: "succeeded", newVersion: 2 });
+  const visit = { aggregateId: order.id, expectedVersion: 2, technicianId,
+    scheduledStart: "2030-03-19T10:00:00Z", scheduledEnd: "2030-03-19T11:00:00Z" };
+  const booked = await dispatcher.request("commands/work_order.create_visit", visit, "dispatch-visit");
+  expect(booked.data).toMatchObject({ status: "succeeded", newVersion: 3 });
+  expect((await dispatcher.request("commands/work_order.create_visit", visit, "dispatch-visit")).data).toEqual(booked.data);
+  const visits = await call(admin, "record.list", { objectKey: "service_visit" });
+  expect(visits.data).toHaveLength(1);
+  const visitId = visits.data[0].id;
+  const window = new URLSearchParams({ from: visit.scheduledStart, to: visit.scheduledEnd, overlap: "true" });
+  for (const role of [dispatcher, field]) {
+    const planning = await role.request("planning/entries?" + window);
+    expect(planning.data.entries).toMatchObject([{ id: visits.data[0].schedule_entry_id, subjectId: visitId,
+      resourceId: setup.data.aggregate.resource_id, scheduleStatus: "confirmed", conflictState: "none" }]);
+    expect((await role.request(path)).data).toMatchObject({ id: order.id, status: "planned", company_id: customer.id,
+      contact_id: contact.id, service_site_id: site.id, access_notes: "Use side entrance" });
+    expect((await role.request("objects/service_visit/records/" + visitId)).data).toMatchObject({
+      id: visitId, work_order_id: order.id, technician_id: technicianId, status: "scheduled",
+    });
+  }
+  expect((await field.request("commands/work_order.create_visit", { ...visit, expectedVersion: 3 })).error.code).toBe("PERMISSION_DENIED");
+  expect((await call(admin, "starter.apply", { id, version })).data.ready).toBe(true);
+  expect((await dispatcher.request(path)).data.access_notes).toBe("Use side entrance");
+  expect((await call(admin, "extension.list", {})).data).toMatchObject([{ id: applied.data.extensionId }]);
+  expect((await call(writer, "extension.list", {})).data).toEqual([]);
+}, 30_000);
+
 describe("synthetic first repair: actual stdio MCP → HTTP → installed Command Runtime", () => {
   it("discovers installed actions, creates customer/site/order records, and triages with API-key audit identity", async () => {
     const capabilities = await call(writer, "workspace.capabilities", {});
     expect(capabilities.isError).not.toBe(true);
     expect(capabilities.data.commands).toEqual(expect.arrayContaining([expect.objectContaining({ contract: expect.objectContaining({ key: "work_order.triage" }) })]));
     const company = await record("company", { name: "Synthetic refrigeration customer" });
+    const contact = await record("contact", { name: "Lee", primary_company_id: company.id });
     const site = await record("service_site", { name: "Synthetic kitchen", address: "1 Test Street", company_id: company.id });
-    const order = await record("work_order", { title: "First refrigeration repair", description: "Synthetic fixture only", company_id: company.id, service_site_id: site.id, priority: "high", source: "manual" });
+    const order = await record("work_order", { title: "First refrigeration repair", contact_id: contact.id, description: "Synthetic fixture only", company_id: company.id, service_site_id: site.id, priority: "high", source: "manual" });
     expect(order).toMatchObject({ status: "new", aggregate_version: 1 });
     const commands = await call(writer, "record.commands", { objectKey: "work_order", recordId: order.id });
     expect(commands.data.commands).toEqual(expect.arrayContaining([expect.objectContaining({ key: "work_order.triage" })]));
@@ -244,6 +357,10 @@ describe("synthetic first repair: actual stdio MCP → HTTP → installed Comman
     const replay = await call(writer, "work_order.triage", input);
     expect(replay.data.command).toEqual(triaged.data.command);
     expect(await queryAll(`SELECT actor_type,actor_id FROM ${TABLES.auditLogs} WHERE workspace_id=? AND entity_id=? AND action='work_order.triage'`, [workspaceId, order.id])).toEqual([{ actor_type: "api_key", actor_id: ownerId }]);
+    const booked = await call(writer, "work_order.create_visit", { workOrderId: order.id, expectedVersion: 2,
+      idempotencyKey: genId("first_visit"), technicianId, scheduledStart: "2030-03-20T10:00:00Z", scheduledEnd: "2030-03-20T11:00:00Z" });
+    expect(booked.data.readBack).toMatchObject({ status: "verified", workOrder: { id: order.id, company_id: company.id,
+      contact_id: contact.id, service_site_id: site.id }, visit: { work_order_id: order.id }, schedule: { status: "confirmed" } });
     expect(requests).toContainEqual({ method: "POST", path: `/api/workspaces/${workspaceId}/commands/work_order.triage`, idempotencyKey: input.idempotencyKey });
   });
 

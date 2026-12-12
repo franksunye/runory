@@ -4,7 +4,9 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { CalendarDays, ChevronRight, MapPin, Wrench, User } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
-import { useFields } from "@/lib/api-hooks";
+import { configuredExtensionFields } from "@/lib/configured-extension-fields";
+import { FieldDisplay } from "@/components/fields";
+import { useFields, useViews } from "@/lib/api-hooks";
 import { recordStatusPresentation } from "@/lib/record-lifecycle";
 import { formatOperationalDate } from "@/lib/operational-display";
 import { Associated, ContactLinks, Detail, Reference, styles } from "@/components/mobile/Reading";
@@ -15,6 +17,8 @@ export default function WorkOrder() {
   const {locale,t} = useI18n();
   const zh = locale === "zh";
   const {data} = useFields(ws,"work_order");
+  const {data:views} = useViews(ws,"work_order");
+  const extensions = configuredExtensionFields(data?.fields,views?.find(view => view.viewKey === "work_order_form"));
   return <Detail workspace={ws} object="work_order" id={id} title={zh ? "工单" : "Work order"} back="/schedule">
     {work => {
       const status = label(work.status);
@@ -37,6 +41,14 @@ export default function WorkOrder() {
             <div className={styles.row}><User size={17}/><span>{label(tech.name,tech.full_name,"—")}</span></div>}
           </Reference>
           {!work.assigned_to && !work.technician_id && label(work.technician_name) && <p>{label(work.technician_name)}</p>}
+          {!!extensions.length && <dl>{extensions.map(field => {
+            const display = work[field.fieldKey + "_display"];
+            return <div key={field.fieldKey} className="mt-3 border-t border-slate-100 pt-3">
+              <dt className="mb-1 text-xs font-medium text-slate-500">{field.label}</dt>
+              <dd className="whitespace-pre-wrap"><FieldDisplay field={field} value={work[field.fieldKey]}
+                displayValue={typeof display === "string" ? display : undefined} locale={locale}/></dd>
+            </div>;
+          })}</dl>}
         </section>
         <section className={styles.card}>
           <h2 className={styles.caption}>{zh ? "客户与服务地点" : "Customer & site"}</h2>

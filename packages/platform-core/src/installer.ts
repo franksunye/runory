@@ -1247,7 +1247,7 @@ export async function clearPackInstallError(
 // Dependencies that are not present in `items` are skipped gracefully (e.g.,
 // a dependency on an external module not part of this pack).
 
-function topologicalSort<T extends { id: string; dependencies?: string[] }>(items: T[]): T[] {
+export function topologicalSort<T extends { id: string; dependencies?: string[] }>(items: T[]): T[] {
   const inDegree = new Map<string, number>();
   const graph = new Map<string, string[]>();
   const itemMap = new Map<string, T>();
