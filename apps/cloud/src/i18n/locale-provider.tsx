@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { fieldLoginSuffix, resumeFieldLogin } from "@/lib/field-login";
 import { usePathname, useRouter } from "next/navigation";
 import { LOCALE_COOKIE, SUPPORTED_LOCALES, type Locale } from "./config";
 import { messages, type MessageKey } from "./messages";
@@ -66,7 +67,7 @@ export function LocaleProvider({ initialLocale, children }: { initialLocale: Loc
         // In [locale] context: navigate to the same path with new locale
         const restOfPath = pathname!.split("/").slice(2).join("/");
         const mobileLogin = restOfPath === "login" && new URLSearchParams(window.location.search).get("surface") === "field";
-        router.push(`/${nextLocale}${restOfPath ? "/" + restOfPath : ""}${mobileLogin ? "?surface=field" : ""}`);
+        router.push(`/${nextLocale}${restOfPath ? "/" + restOfPath : ""}${mobileLogin ? fieldLoginSuffix(resumeFieldLogin(window.location.hash)) : ""}`);
       } else {
         // In (app) context: just refresh to pick up new locale from cookie
         router.refresh();

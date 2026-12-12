@@ -17,6 +17,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { fieldLoginSuffix } from "@/lib/field-login";
 import { apiFetch } from "@/lib/api-fetch";
 import { initPerformanceMeasurement } from "@/lib/performance";
 import styles from "./layout.module.css";
@@ -34,6 +35,12 @@ export default function MobileLayout({
   const pathname = usePathname();
   const { t, locale } = useI18n();
   const [updateDeferred, setUpdateDeferred] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  useEffect(() => {
+    const expired = () => setSessionExpired(true);
+    window.addEventListener("runory:workspace-session-expired", expired);
+    return () => window.removeEventListener("runory:workspace-session-expired", expired);
+  }, []);
 
   const workspaceId = params?.workspaceId as string | undefined;
   const [mobileNavigation, setMobileNavigation] = useState<MobileTabContribution[] | null>(null);
@@ -250,6 +257,15 @@ export default function MobileLayout({
 
   return (
     <div className={`${styles.shell} mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col`}>
+      {sessionExpired && (
+        <div role="alert" className="sticky top-0 z-[55] flex items-center justify-between gap-3 bg-slate-900 px-4 py-2 text-sm text-white">
+          <span>{locale === "zh" ? "登录已过期，请重新登录。" : "Your session expired. Sign in again."}</span>
+          <a href={`/${locale}/login${fieldLoginSuffix(pathname)}`}
+             className="inline-flex min-h-11 shrink-0 items-center rounded-lg bg-white px-4 font-semibold text-slate-900">
+            {locale === "zh" ? "重新登录" : "Sign in"}
+          </a>
+        </div>
+      )}
       {/* Offline banner — thin, non-intrusive bar at the top (v0.5.1 Spec §5.6) */}
       {isOffline && (
         <div

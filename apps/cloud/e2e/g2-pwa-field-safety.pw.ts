@@ -83,6 +83,35 @@ test("switching login language preserves field sign-in through code verification
   expect(state.unexpected).toEqual([]);
 });
 
+test("an expired staff notification resumes only its authorized destination after sign-in", async ({ page }) => {
+  const state = await sessions(page);
+  const target = "/m/w/repair/work/job-123";
+  let rechecked = 0;
+  await page.route("**/api/workspaces/repair/**", route => {
+    if (!state.user) return route.fulfill({ status: 401, json: { success: false, error: { message: "Sign in" } } });
+    if (route.request().url().includes("/my-work/job-123")) rechecked++;
+    return route.fulfill({ status: 403, json: { success: false, error: { message: "Task no longer assigned" } } });
+  });
+  await page.goto(target + "?from=notification");
+  const signIn = page.getByRole("link", { name: "Sign in", exact: true });
+  await expect(signIn).toHaveAttribute("href", "/en/login?surface=field#resume=" + target);
+  const mounted = page.waitForResponse(r => new URL(r.url()).pathname === "/api/auth/me" && page.url().includes("/login?surface=field"));
+  await signIn.click();
+  await mounted;
+  await page.locator('[aria-controls="mobile-marketing-navigation"]').click();
+  await page.getByRole("button", { name: "中文" }).click();
+  await expect(page).toHaveURL("/zh/login?surface=field#resume=" + target);
+  await page.locator("#email").fill("field@example.invalid");
+  await page.locator("form button[type=submit]").click();
+  await page.locator("#code").fill("123456");
+  await page.locator("form button[type=submit]").click();
+  await expect(page).toHaveURL(target);
+  await expect.poll(() => rechecked).toBeGreaterThan(0);
+  await expect(page.getByText("Task no longer assigned")).toBeVisible();
+  await expect(page.getByRole("link", { name: "重新登录" })).toHaveCount(0);
+  expect(state.writes).toEqual(["/api/auth/request-otp", "/api/auth/verify-otp"]);
+});
+
 test("workspace-only and pre-signed-in field login preserve the mobile destination", async ({ page }) => {
   const state = await sessions(page, true);
   for (const path of ["/app", "/en/login?surface=field"]) {
