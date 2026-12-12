@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { loadModuleManifest, loadPackManifest, loadTemplateManifest } from "@runory/platform-core";
+import RepairGuidePage, { generateMetadata as guideMetadata } from "@/app/[locale]/guides/assemble-repair-software-with-ai/page";
 import RepairSolutionPage, { generateMetadata as solutionMetadata } from "@/app/[locale]/solutions/repair-job-management/page";
 import RepairTemplatePage, { generateMetadata as templateMetadata } from "@/app/[locale]/templates/repair-work-order/page";
 import SolutionsPage from "@/app/[locale]/solutions/page";
@@ -12,7 +13,7 @@ import { GET as getLlmDiscovery } from "@/app/llms.txt/route";
 import { middleware } from "@/middleware";
 import {
   REPAIR_EVALUATION_BRIEF, REPAIR_VARIANTS, REPAIR_EVALUATION_LINKS, REPAIR_SOLUTION_PATH,
-  REPAIR_STARTING_POINT, REPAIR_TEMPLATE_PATH,
+  REPAIR_GUIDE_PATH, REPAIR_STARTING_POINT, REPAIR_TEMPLATE_PATH,
 } from "./repair-workflow-content";
 
 const ui = vi.hoisted(() => ({ locale: "en" as "en" | "zh" }));
@@ -104,6 +105,7 @@ describe("repair discovery and evaluation without sign-in", () => {
     expect(main).toContain("Office · PC web");
     expect(main).toContain("Field · installable PWA");
     expect(hrefs(main)).toContain(`/en${REPAIR_TEMPLATE_PATH}`);
+    expect(hrefs(main)).toContain(`/en${REPAIR_GUIDE_PATH}`);
     expect(main.match(/<h1\b/g)).toHaveLength(1);
   });
 
@@ -125,12 +127,41 @@ describe("repair discovery and evaluation without sign-in", () => {
     }
     expect(main).toContain(renderToStaticMarkup(createElement("span", null, REPAIR_EVALUATION_BRIEF)).slice(6, -7));
     expect(hrefs(main)).toEqual(expect.arrayContaining([
-      `/en${REPAIR_SOLUTION_PATH}`, REPAIR_EVALUATION_LINKS.template, REPAIR_EVALUATION_LINKS.pack,
+      `/en${REPAIR_SOLUTION_PATH}`, `/en${REPAIR_GUIDE_PATH}`, REPAIR_EVALUATION_LINKS.template, REPAIR_EVALUATION_LINKS.pack,
       REPAIR_EVALUATION_LINKS.customization,
     ]));
   });
 
-  it.each([RepairSolutionPage, RepairTemplatePage])("offers the supported engineering-preview path without a mandatory pilot or protected Demo", (Page) => {
+  it("keeps the public walkthrough tied to the catalog, both approval paths and the synthetic evidence", () => {
+    const guide = primaryContent(renderToStaticMarkup(createElement(RepairGuidePage)));
+    const template = primaryContent(renderToStaticMarkup(createElement(RepairTemplatePage)));
+    expect(guide.match(/<h1\b/g)).toHaveLength(1);
+    const pack = loadPackManifest(REPAIR_STARTING_POINT.packId);
+    const starter = loadTemplateManifest(REPAIR_STARTING_POINT.templateId);
+    expect(guide).toContain(`${starter.id}@${starter.version}`);
+    expect(guide).toContain(`${pack.id}@${pack.version}`);
+    expect(guide).toContain(`${pack.modules.length} modules in dependency order`);
+    expect(loadModuleManifest("runory.service-visit").dependencies).toEqual(
+      expect.arrayContaining(["runory.work-order", "runory.technician"]),
+    );
+    for (const variant of REPAIR_VARIANTS) {
+      expect(guide).toContain(variant.title);
+      expect(hrefs(guide)).toContain(`/en${REPAIR_TEMPLATE_PATH}#${variant.label}-brief`);
+      expect(template).toContain(`id="${variant.label}-brief"`);
+    }
+    for (const token of [
+      "v0.9.0 source interface", "workspace:read", "extensions:manage", "records:write",
+      "starter.plan", "starter.apply", "starter.readiness", "workspace.capabilities",
+      "technician.create_dispatchable", "technician.configure_dispatch", "extension.preview", "work_order_form", "pack.list",
+      "work_order.triage", "work_order.create_visit", "tentative", "confirmed",
+      "same idempotency key", "automated checks used synthetic data",
+    ]) expect(guide).toContain(token);
+    expect(hrefs(guide)).toEqual(expect.arrayContaining([
+      REPAIR_EVALUATION_LINKS.assemblyEvidence, `/en${REPAIR_SOLUTION_PATH}`,
+    ]));
+  });
+
+  it.each([RepairSolutionPage, RepairTemplatePage, RepairGuidePage])("offers the supported engineering-preview path without a mandatory pilot or protected Demo", (Page) => {
     const html = renderToStaticMarkup(createElement(Page));
     const links = hrefs(html);
     expect(links).toEqual(expect.arrayContaining(["#evaluate", "/en/login?starter=repair", REPAIR_EVALUATION_LINKS.releases, REPAIR_EVALUATION_LINKS.installation]));
@@ -159,6 +190,7 @@ describe("repair discovery and evaluation without sign-in", () => {
 
 describe("truthful English-first discovery metadata", () => {
   const pages = [
+    { path: REPAIR_GUIDE_PATH, Page: RepairGuidePage, metadata: guideMetadata },
     { path: REPAIR_SOLUTION_PATH, Page: RepairSolutionPage, metadata: solutionMetadata },
     { path: REPAIR_TEMPLATE_PATH, Page: RepairTemplatePage, metadata: templateMetadata },
   ];
@@ -183,13 +215,13 @@ describe("truthful English-first discovery metadata", () => {
     expect(script![1]).not.toMatch(/"(offers|aggregateRating|review)"/);
   });
 
-  it("serves the unprefixed template through locale routing and publishes both canonical discovery links", async () => {
-    const response = middleware(new NextRequest(`https://public.example${REPAIR_TEMPLATE_PATH}`));
+  it.each(pages)("routes the unprefixed $path to the English guide set and publishes its canonical link", async ({ path }) => {
+    const response = middleware(new NextRequest(`https://public.example${path}`, { headers: { "accept-language": "zh-CN" } }));
     expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe(`https://public.example/en${REPAIR_TEMPLATE_PATH}`);
+    expect(response.headers.get("location")).toBe(`https://public.example/en${path}`);
     expect(response.headers.get("x-robots-tag")).toBeNull();
     const discovery = await getLlmDiscovery().text();
-    expect(discovery).toContain(`https://public.example/en${REPAIR_SOLUTION_PATH}`);
-    expect(discovery).toContain(`https://public.example/en${REPAIR_TEMPLATE_PATH}`);
+    expect(discovery).toContain(`https://public.example/en${path}`);
+    expect(discovery).not.toContain(`https://public.example/zh${path}`);
   });
 });

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { publicPageLocales } from "@/lib/public-marketing-routes";
 import { isPrivateDiscoveryPath, isPublicDiscoveryEnabled } from "@/lib/public-site";
 
 const LOCALE_COOKIE = "runory_locale";
@@ -16,6 +17,7 @@ const MARKETING_PATHS = [
   "/resources",
   "/solutions",
   "/templates",
+  "/guides",
   "/voice",
   "/agent",
   "/platform",
@@ -63,7 +65,9 @@ export function middleware(request: NextRequest) {
   // while keeping URLs locale-aware (e.g. /en/product, /zh/product).
   let response: NextResponse;
   if (!hasLocalePrefix(pathname) && isMarketingPath(pathname)) {
-    const locale = detectLocale(request);
+    const preferred = detectLocale(request);
+    const locales = publicPageLocales(pathname);
+    const locale = locales.find((candidate) => candidate === preferred) ?? locales[0];
     const redirectUrl = new URL(request.url);
     redirectUrl.pathname = pathname === "/" ? `/${locale}` : `/${locale}${pathname}`;
     response = NextResponse.redirect(redirectUrl);
