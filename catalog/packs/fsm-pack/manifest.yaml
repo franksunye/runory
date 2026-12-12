@@ -1,6 +1,6 @@
 id: fsm-pack
 name: Field Service Management Pack
-version: 1.1.0
+version: 1.2.0
 coreCompatibility: ">=0.1.0"
 
 description: "Field Service Management — work orders, technicians, service sites, and assets"
@@ -51,7 +51,7 @@ modules:
   - "runory.task:^2.0.0"
   - "runory.service-site:^1.0.0"
   - "runory.asset:^1.0.0"
-  - "runory.technician:^1.1.0"
+  - "runory.technician:^1.2.0"
   - "runory.work-order:^1.1.0"
   - "runory.service-visit:^1.1.0"
   - "runory.service-report:^1.0.0"

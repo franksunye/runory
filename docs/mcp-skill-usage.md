@@ -75,7 +75,7 @@ For the bounded independent preview, the prebuilt image includes the existing st
 
 ### Available tools
 
-The v0.7.0 source interface registers **27 tools**, preserving the 25 v0.6.0 operations and adding two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+The v0.8.0 source interface registers **31 tools**, including four starter and technician operations and two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
 
 #### Installed capability and command discovery
 
@@ -296,7 +296,7 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 
 ## Current limitations (honest)
 
-- The v0.7.0 source interface adds typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
+- The v0.8.0 source interface adds typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
 - The provided transport is stdio. A client needs compatible local process support or a separately verified integration; this does not establish a direct remote ChatGPT connection.
 - The MCP server authenticates with a workspace API key (`RUNORY_API_KEY`). Without a key, it only works in local dev.
 - API-key scopes limit every operation in addition to the creator's current role. Use `workspace:read` for discovery, `records:write` for business writes, and `extensions:manage` for Pack/Extension changes. `workspace.list` returns only the key's bound Workspace. Creating a Workspace and administering credentials/membership require a user session; a Workspace-scoped key cannot expand itself to account-wide access.
@@ -304,3 +304,10 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 - Rollback reverts the latest extension version; multi-step rollback chains are not yet first-class.
 
 See [Release Notes](./release-notes.md) for the version roadmap.
+
+### Field Service setup in an existing authorized workspace
+
+1. Use `starter.readiness` with workspace admin access and `workspace:read`. Review the installed versions, completion bindings and technician links.
+2. With owner approval and `extensions:manage`, use `starter.apply` with `id=small-business-field-service` and `version=1.0.0`. Retry in the same workspace. This installs the FSM Pack without sample records.
+3. With `records:write` and the appropriate technician permission, use `technician.create_dispatchable` for a new profile or `technician.configure_dispatch` with the existing aggregateId and expectedVersion. Retain the same idempotencyKey on retry. Omit userId only for the authorized key owner. Missing execution permissions require a human administrator.
+4. Check readiness again. A linked technician does not confirm availability. Verify the reservation after dispatch.

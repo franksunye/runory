@@ -11,6 +11,7 @@ import {
   queryOne, queryAll, execute, genId, now, businessTable, TABLES, _clearAccessCache,
   syncPackPermissionGroups, getPackPermissionGroups, assignPackPermissionGroup,
 } from "@runory/platform-core";
+import { GET as readiness, POST as applyStarter } from "@/app/api/workspaces/[id]/field-starter/route";
 import { POST as commandRoute } from "@/app/api/workspaces/[id]/commands/[commandType]/route";
 import { GET as listRecordsRoute, POST as createRecordRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/route";
 import { GET as getRecordRoute, PUT as updateRecordRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/[recordId]/route";
@@ -23,8 +24,8 @@ import { GET as planningRoute } from "@/app/api/workspaces/[id]/planning/entries
 // permissions, installed Contracts, command effects and SQLite remain real.
 vi.mock("server-only", () => ({}));
 
-// Engineering fixtures, not independent Agent/customer acceptance. Catalog
-// demo setup supplies synthetic dispatch resources and required completion forms.
+// Engineering fixtures, not independent Agent/customer acceptance. The owner applies
+// official configuration without demo data or pre-seeded dispatch resources.
 // Every operation under test goes through a real stdio child and loopback HTTP.
 const testDir = mkdtempSync(join(tmpdir(), "runory-agent-first-job-"));
 const envKeys = ["LIBSQL_URL", "LIBSQL_AUTH_TOKEN", "PLATFORM_DEV_BOOTSTRAP", "PLATFORM_TRUST_IDENTITY_HEADERS", "RUNORY_TRUST_IDENTITY_HEADERS", "PLATFORM_TRUST_PROXY_VERIFIED", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"] as const;
@@ -75,6 +76,7 @@ async function route(request: NextRequest) {
   const [, , id, family, first, second, third, fourth] = parts;
   if (parts[0] !== "api" || parts[1] !== "workspaces" || !id) return new Response(null, { status: 404 });
   const context = { params: Promise.resolve({ id }) };
+  if (family === "field-starter") return (request.method === "GET" ? readiness : applyStarter)(request, { params: Promise.resolve({ id }) });
   if (family === "commands" && request.method === "POST") return commandRoute(request, { params: Promise.resolve({ id, commandType: first }) });
   if (family === "capabilities") return capabilitiesRoute(request, context);
   if (family === "timeline") return timelineRoute(request, context);
@@ -150,10 +152,8 @@ beforeAll(async () => {
   workspaceId = (await createWorkspace("Synthetic first repair", undefined, owner)).id;
   otherWorkspaceId = (await createWorkspace("Synthetic other tenant", undefined, { externalId: genId("other_owner"), email: "other@first-job.test", displayName: "Other owner" })).id;
   ownerId = (await queryOne<{ id: string }>(`SELECT id FROM ${TABLES.users} WHERE external_id=?`, [owner.externalId]))!.id;
-  await installPack(workspaceId, "fsm-pack", { includeDemoData: true });
   await installPack(otherWorkspaceId, "crm-lite-pack");
   foreignCompanyId = (await createRecord(otherWorkspaceId, "company", { name: "Other tenant company" })).id as string;
-  technicianId = (await queryOne<{ id: string }>(`SELECT id FROM ${businessTable("technician")} WHERE workspace_id=? AND resource_id IS NOT NULL LIMIT 1`, [workspaceId]))!.id;
 
   api = createServer(async (incoming, outgoing) => {
     try {
@@ -183,6 +183,20 @@ beforeAll(async () => {
 
   writer = await connect((await createApiKey(workspaceId, ownerId, { name: "First job writer", scopes: ["workspace:read", "records:write"] })).token);
   reader = await connect((await createApiKey(workspaceId, ownerId, { name: "Read only", scopes: ["workspace:read"] })).token);
+  const starter = { id: "small-business-field-service", version: "1.0.0" };
+  expect((await call(writer, "starter.apply", starter)).isError).toBe(true);
+  const installer = await connect((await createApiKey(workspaceId, ownerId, { name: "Starter", scopes: ["extensions:manage"] })).token);
+  expect((await call(installer, "starter.apply", starter)).data.configured).toBe(true);
+  const setup = { idempotencyKey: "first-owner" };
+  expect((await call(reader, "technician.create_dispatchable", setup)).isError).toBe(true);
+  const created = await call(writer, "technician.create_dispatchable", setup);
+  expect(created.isError, JSON.stringify(created.data)).not.toBe(true);
+  technicianId = created.data.aggregate.id;
+  expect((await call(writer, "technician.create_dispatchable", setup)).data.aggregate.id).toBe(technicianId);
+  expect((await call(writer, "technician.configure_dispatch", {
+    aggregateId: technicianId, expectedVersion: 1, idempotencyKey: "verify-owner",
+  })).data.aggregate.resource_id).toBe(created.data.aggregate.resource_id);
+  expect((await call(reader, "starter.readiness", {})).data.ready).toBe(true);
   writeOnly = await connect((await createApiKey(workspaceId, ownerId, { name: "Write without read-back", scopes: ["records:write"] })).token);
   reviewer = await connect(await createMemberKey("read_team_without_dispatch", ["work_order.read", "service_operations.read"]));
   hiddenReader = await connect(await createMemberKey("read_unassigned", ["work_order.read"]));

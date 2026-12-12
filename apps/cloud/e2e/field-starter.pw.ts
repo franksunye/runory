@@ -1,0 +1,48 @@
+import { expect, test } from "@playwright/test";
+import { switchPersona } from "./_helpers";
+
+test("repair entry to a clean owner-dispatched visit", async ({ page }) => {
+  test.setTimeout(240_000);
+  const title = "Leak " + Date.now();
+  page.on("pageerror", error => console.error(error.message));
+  await switchPersona(page, "dev-local-owner");
+  await page.goto("/en/solutions/repair-job-management");
+  await page.getByRole("link", { name: "Set up a repair workspace" }).click();
+  await expect(page).toHaveURL(/dashboard\?starter=repair/, { timeout: 45000 });
+  const form = page.locator("form").filter({ hasText: "Field Service" });
+  await expect(form.getByRole("checkbox")).toBeChecked();
+  await form.getByRole("textbox").fill("Plumbing " + Date.now());
+  await form.getByRole("button").click();
+  await page.getByRole("button", { name: "Apply Field Service starter" }).click({ timeout: 60000 });
+  await page.getByRole("button", { name: "Use me as technician" }).click({ timeout: 60000 });
+  await expect(page.getByText("Ready to plan a visit")).toBeVisible();
+  const slug = new URL(page.url()).pathname.split("/")[2];
+  const base = "/api/workspaces/" + slug;
+  async function post(path: string, data: object) {
+    const r = await page.request.post(base + path, { data, headers: {
+      "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": crypto.randomUUID(),
+    } });
+    const json = await r.json();
+    expect(json.success, JSON.stringify(json.error)).toBe(true);
+    return json.data;
+  }
+  const { data } = await (await page.request.get(base + "/field-starter")).json();
+  expect(data.mappings).toHaveLength(1);
+  const company = await post("/objects/company/records", { name: "Customer " + title });
+  const site = await post("/objects/service_site/records", { name: "Main", company_id: company.id, address: "1 Main St" });
+  const order = await post("/objects/work_order/records", { title, company_id: company.id, service_site_id: site.id });
+  await post("/commands/work_order.triage", { aggregateId: order.id, expectedVersion: 1 });
+  await post("/commands/work_order.create_visit", { aggregateId: order.id, expectedVersion: 2,
+    technicianId: data.mappings[0].id, title, scheduledStart: "2030-07-20T10:00:00Z", scheduledEnd: "2030-07-20T11:00:00Z" });
+  const visits = await (await page.request.get(base + "/objects/service_visit/records")).json();
+  expect(visits.data).toHaveLength(1);
+  const visit = visits.data[0];
+  expect(visit.work_order_id).toBe(order.id);
+  expect(visit.schedule_entry_id).toBeTruthy();
+  for (const path of [`/w/${slug}/service-visits/${visit.id}`, `/m/w/${slug}/visits/${visit.id}`]) {
+    const detail = await page.context().newPage();
+    await detail.goto(path);
+    await expect(detail.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 45000 });
+    await detail.close();
+  }
+});

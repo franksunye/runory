@@ -87,6 +87,7 @@ export const TABLES = {
   agentRuns: `${PREFIXES.runoryRuntime}agent_runs`,
   workspaceDashboardLayout: `${PREFIXES.runoryRuntime}workspace_dashboard_layout`,
   packInstallations: `${PREFIXES.runoryRuntime}pack_installations`,
+  starterApplications: `${PREFIXES.runoryRuntime}starter_applications`,
   packFormContributions: `${PREFIXES.runoryRuntime}pack_form_contributions`,
   packPermissionGroups: `${PREFIXES.runoryRuntime}pack_permission_groups`,
   packPermissionAssignments: `${PREFIXES.runoryRuntime}pack_permission_assignments`,

@@ -112,13 +112,13 @@ const workspaceIdSchema = {
 
 // ── createServer ──
 //
-// Creates a fresh McpServer with all v0.7.0 tools registered. Exported
+// Creates a fresh McpServer with all v0.8.0 tools registered. Exported
 // so tests can create an isolated server instance, connect it to an in-memory
 // transport, and verify the tool surface via the MCP protocol.
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "runory-cloud",
-    version: "0.7.0",
+    version: "0.8.0",
   });
 
 registerFirstJobTools(server, { callApi, resolveWorkspace: ws });
@@ -717,7 +717,7 @@ server.registerTool(
 // Start server
 // ════════════════════════════════════════════════════════════════════
 
-export const TOOL_COUNT = 27;
+export const TOOL_COUNT = 31;
 
 async function main() {
   if (API_KEY) {
@@ -725,7 +725,7 @@ async function main() {
   } else {
     console.error(`[runory-mcp] Auth mode: dev (no Authorization header). Set RUNORY_API_KEY for production.`);
   }
-  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.7.0 operation surface).`);
+  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.8.0 operation surface).`);
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);

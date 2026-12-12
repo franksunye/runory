@@ -1,0 +1,69 @@
+import { beforeAll, expect, it } from "vitest";
+import { runMigrations } from "./migrations";
+import { createWorkspace, createRecord, updateRecord, getRecords } from "./metadata";
+import { TABLES, businessTable } from "./contracts";
+import { execute, genId, queryOne, queryAll } from "./db";
+import { configureDispatch } from "./technician-commands";
+import { triageWorkOrder, createVisit } from "./fsm-commands";
+import { applyFieldStarter, fieldReadiness } from "./field-starter";
+import { createRequestContext } from "./context";
+import { installPack } from "./installer";
+
+beforeAll(async () => { await runMigrations(); });
+async function owner() {
+  const externalId = genId("owner");
+  const { id } = await createWorkspace("Repairs", undefined, { externalId, displayName: "Alex" });
+  const user = await queryOne<{ id: string }>(`SELECT id FROM ${TABLES.users} WHERE external_id=?`, [externalId]);
+  return { ws: id, actor: { type: "user" as const, id: user!.id } };
+}
+it("dispatches the first repair to the owner without demo records or an invitation", async () => {
+  const { ws, actor } = await owner();
+  const ctx = createRequestContext({ workspaceId: ws, workspaceRole: "admin",
+    principal: { userId: actor.id, authMethod: "session", displayName: "Alex", email: null } });
+  const apply = () => applyFieldStarter(ctx, "small-business-field-service", "1.0.0");
+  await expect(applyFieldStarter(ctx, "other", "1.0.0")).rejects.toThrow(/Unsupported/);
+  const initial = await apply();
+  expect(initial.blockers).toEqual(["Set up a technician with field access."]);
+  expect((await apply()).forms).toEqual(initial.forms);
+  expect(await getRecords(ws, "company")).toHaveLength(0);
+  expect(await getRecords(ws, "technician")).toHaveLength(0);
+  const [setup, retry] = await Promise.all([configureDispatch(ws, actor, "owner"), configureDispatch(ws, actor, "owner")]);
+  expect(retry).toEqual(setup);
+  expect(await configureDispatch(ws, actor, "owner")).toEqual(setup);
+  const { id: technicianId, resource_id } = setup.aggregate;
+  expect((await configureDispatch(ws, actor, "reuse", actor.id, { id: technicianId, expectedVersion: 1 })).aggregate.resource_id).toBe(resource_id);
+  expect((await fieldReadiness(ctx)).ready).toBe(true);
+  const company = await createRecord(ws, "company", { name: "Test customer" });
+  const site = await createRecord(ws, "service_site", { name: "Main", company_id: company.id, address: "1 Main St" });
+  const order = await createRecord(ws, "work_order", { title: "Leak", company_id: company.id, service_site_id: site.id });
+  await triageWorkOrder(ws, order.id, actor, 1);
+  const plan = { technicianId, scheduledStart: "2030-06-01T09:00:00Z", scheduledEnd: "2030-06-01T10:00:00Z" };
+  const visit = await createVisit(ws, order.id, actor, 2, plan, "first");
+  expect(await createVisit(ws, order.id, actor, 2, plan, "first")).toEqual(visit);
+  expect(await getRecords(ws, "service_visit")).toHaveLength(1);
+  for (const table of [TABLES.assignments, TABLES.scheduleEntries]) {
+    expect(await queryAll(`SELECT resource_id FROM ${table} WHERE workspace_id=?`, [ws])).toEqual([{ resource_id }]);
+  }
+  expect(await queryAll(`SELECT id FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id=?`, [ws])).toHaveLength(1);
+  await execute(`UPDATE ${TABLES.workspaceMemberships} SET role='viewer' WHERE workspace_id=? AND user_id=?`, [ws, actor.id]);
+  expect((await fieldReadiness(ctx)).ready).toBe(false);
+  await expect(configureDispatch(ws, actor, "revoked")).rejects.toThrow(/PERMISSION_DENIED/);
+});
+
+it("guards mappings, version and tenant and rolls back a failed resource write", async () => {
+  const { ws, actor } = await owner();
+  await installPack(ws, "fsm-pack");
+  const other = await owner();
+  await expect(configureDispatch(ws, actor, "wrong", other.actor.id)).rejects.toThrow(/active workspace member/);
+  await expect(createRecord(ws, "technician", { name: "A", user_id: actor.id })).rejects.toThrow(/GOVERNED/);
+  const { id } = await createRecord(ws, "technician", { name: "A" });
+  await updateRecord(ws, "technician", id, { name: "B" });
+  await expect(updateRecord(ws, "technician", id, { resource_id: "bad" })).rejects.toThrow(/GOVERNED/);
+  const edit = (version: number) => configureDispatch(ws, actor, "link", actor.id, { id, expectedVersion: version });
+  await expect(edit(2)).rejects.toThrow(/VERSION_CONFLICT/);
+  await execute(`CREATE TRIGGER fail_link BEFORE INSERT ON ${TABLES.resources} BEGIN SELECT RAISE(ABORT,'resource failure'); END`);
+  try { await expect(edit(1)).rejects.toThrow(); } finally { await execute("DROP TRIGGER fail_link"); }
+  expect(await queryOne(`SELECT resource_id FROM ${businessTable("technician")} WHERE id=?`, [id])).toEqual({ resource_id: null });
+  expect((await edit(1)).newVersion).toBe(2);
+  await expect(configureDispatch(ws, actor, "stale", actor.id, { id, expectedVersion: 1 })).rejects.toThrow(/VERSION_CONFLICT/);
+});

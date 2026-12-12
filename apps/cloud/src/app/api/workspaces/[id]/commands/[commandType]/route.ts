@@ -17,6 +17,8 @@ import {
   updateQuoteLine,
   removeQuoteLine,
   restoreQuoteLine,
+  configureDispatch,
+  InvalidInputError,
   triageWorkOrder,
   createVisit,
   startWorkOrder,
@@ -89,6 +91,7 @@ const LEGACY_COMMAND_PERMISSIONS: Record<string, string> = {
 // Commands that create a brand-new aggregate and therefore do NOT require an
 // `aggregateId` in the request body (they take their inputs as body fields).
 const CREATE_COMMANDS = new Set([
+  "technician.create_dispatchable",
   "assignment.propose",
   "schedule.plan",
   "form_submission.save_draft",
@@ -182,6 +185,20 @@ export async function POST(
     let result;
 
     switch (commandType) {
+      case "technician.configure_dispatch":
+      case "technician.create_dispatchable": {
+        const edit = commandType === "technician.configure_dispatch";
+        if (!idempotencyKey || (edit && (!Number.isSafeInteger(body.expectedVersion) || typeof body.aggregateId !== "string"))) {
+          throw new InvalidInputError("Provide Idempotency-Key and the current version for configuration.");
+        }
+        if (edit && !await getRecord(workspaceId, "technician", body.aggregateId as string, {
+          visibilityScope: { userId: actor.id, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
+        })) return notFound("Technician unavailable.", ctx.requestId);
+        result = await configureDispatch(workspaceId, actor, idempotencyKey, body.userId as string | undefined,
+          edit ? { id: body.aggregateId as string, expectedVersion } : undefined);
+        break;
+      }
+
       case "invoice.issue_from_work_order":
         result = await issueInvoiceFromWorkOrder(
           workspaceId,

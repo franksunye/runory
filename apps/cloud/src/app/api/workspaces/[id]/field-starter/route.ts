@@ -1,0 +1,27 @@
+import type { NextRequest } from "next/server";
+import { applyFieldStarter, fieldReadiness } from "@runory/platform-core";
+import { requireWorkspaceContext } from "@/lib/auth";
+import { handleError, invalidInput, successResponse } from "@/lib/http";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+type Route = { params: Promise<{ id: string }> };
+
+export async function GET(request: NextRequest, { params }: Route) {
+  try {
+    const { ctx } = await requireWorkspaceContext(request, (await params).id, "admin");
+    return successResponse(await fieldReadiness(ctx), 200, ctx.requestId);
+  } catch (error) { return handleError(error); }
+}
+
+export async function POST(request: NextRequest, { params }: Route) {
+  try {
+    const { ctx } = await requireWorkspaceContext(request, (await params).id, "admin");
+    const body = await request.json();
+    if (!body || typeof body.id !== "string" || typeof body.version !== "string"
+      || Object.keys(body).some(key => !["id", "version"].includes(key))) {
+      return invalidInput("Supply an official starter ID and version only.", ctx.requestId);
+    }
+    return successResponse(await applyFieldStarter(ctx, body.id, body.version), 200, ctx.requestId);
+  } catch (error) { return handleError(error); }
+}
