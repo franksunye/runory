@@ -23,7 +23,7 @@ import {
  *
  * Unauthorized actors must not succeed at approve / dispatch / issue-invoice
  * from the UI. Each denial has an eligible-actor UI control and a direct
- * command request that must fail with an authorization error.
+ * command request that must fail at its declared authorization boundary.
  */
 
 test.describe("G2-S5 role denial smoke", () => {
@@ -120,6 +120,9 @@ test.describe("G2-S5 role denial smoke", () => {
       allowedPersonaId: "persona:dispatcher",
       deniedPersonaId: "persona:technician",
       recordVisibility: "hidden" as const,
+      // First-job commands conceal invisible targets before execution. Keep
+      // permission-only cases below on their default exact 403 contract.
+      commandDenial: "hidden_record" as const,
     };
     await expectCommandDeniedFromUi(
       page,
