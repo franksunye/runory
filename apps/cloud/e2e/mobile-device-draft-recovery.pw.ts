@@ -9,6 +9,13 @@ const path = "/m/w/draft-workspace/work/draft-task/form";
 const storagePrefix = "runory:mobile-draft:v1:";
 const schema = {blocks: [{id: "notes", block_type: "field", field_key: "notes", field_type: "text", label: "Job notes", required: true}]};
 
+// Release Gate enables development personas, but these ordinary-user fixtures
+// do not use them. Match that endpoint's unavailable response; its successful
+// response is not the enveloped workspace API shape used below.
+function unavailableDevPersona(route: Route) {
+  return route.fulfill({status: 403, contentType: "application/json", body: JSON.stringify({error: "Not available"})});
+}
+
 async function deviceCopies(page: Page) {
   return page.evaluate((prefix) => Object.keys(localStorage)
     .filter(key => key.startsWith(prefix) && key !== `${prefix}identity`)
@@ -27,6 +34,7 @@ async function fixture(page: Page) {
   };
   await page.route("**/api/**", async (route: Route) => {
     const request = route.request(); const url = new URL(request.url());
+    if (url.pathname === "/api/dev/persona") return unavailableDevPersona(route);
     const json = async (data: unknown, status = 200) => route.fulfill({status, contentType: "application/json", body: JSON.stringify({success: status < 400, data, ...(status >= 400 ? {error: {message: "Synthetic request failure"}} : {})})});
     if (url.pathname === "/api/workspaces/draft-workspace") return json({
       id: "draft-workspace", workspaceRole: "member", currentUser: {userId: state.userId},
@@ -142,6 +150,7 @@ test("account and workspace invalidation remove visible inputs and stop stale wr
   const login = await context.newPage();
   await login.route("**/api/**", async route => {
     const pathname = new URL(route.request().url()).pathname;
+    if (pathname === "/api/dev/persona") return unavailableDevPersona(route);
     const data = pathname === "/api/auth/me" ? {authenticated: false}
       : pathname === "/api/auth/verify-otp" ? {principal: {userId: "tech-b"}, isNewUser: false}
       : pathname === "/api/auth/request-otp" ? {delivery: "operator"} : [];
@@ -188,7 +197,10 @@ for (const stage of ["submission", "completion"] as const) {
     await expect.poll(() => stage === "submission" ? state.submissions.length : state.completions).toBe(1);
 
     const login = await context.newPage();
-    await login.route("**/api/**", route => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({success: true, data: {authenticated: false}})}));
+    await login.route("**/api/**", route => {
+      if (new URL(route.request().url()).pathname === "/api/dev/persona") return unavailableDevPersona(route);
+      return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({success: true, data: {authenticated: false}})});
+    });
     await login.goto("/en/login");
     await expect(page.getByText("Your sign-in changed. Reload before continuing.")).toBeVisible();
     const response = page.waitForResponse(request => request.request().method() === "POST" && request.url().endsWith(stage === "submission" ? "/forms/submissions" : "/work-items/draft-task/complete"));
