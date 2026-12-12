@@ -96,6 +96,8 @@ describe("maintained FSM completion configuration", () => {
       "cl-pre-service": { "cl-1": "pass", "cl-2": "na", "cl-3": { result: "fail", notes: "Isolated damaged cable; follow-up arranged" }, "cl-4": "pass" },
       "evi-photos": { attachments: ["condition-photo"] } };
     expect(() => validateAnswers(schema, answers)).not.toThrow();
+    expect(schema.blocks.find((block) => block.block_type === "evidence")).toMatchObject({ required: true, required_count: 1 });
+    expect(() => validateAnswers(schema, { ...answers, "evi-photos": { attachments: [] } })).toThrow(/requires 1 distinct attachment/);
     expect(() => validateAnswers(schema, { ...answers, "cl-pre-service": { ...answers["cl-pre-service"], "cl-3": "fail" } })).toThrow(/requires a note/);
     expect(schema.blocks.find((block) => block.block_type === "signature")?.required).toBe(false);
   });

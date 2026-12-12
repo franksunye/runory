@@ -626,12 +626,12 @@ export async function fillServiceVisitCompletionForm(
   // otherwise bypass that gate and create failed entries without an upload.
   await expect(page.getByRole("button", { name: "Attach File", exact: true }).first()).toBeEnabled({ timeout: 30_000 });
   const galleryInput = page.locator('input[type="file"][multiple]').first();
+  // The maintained FSM 1.1.0 default requires one condition/result photo.
   await galleryInput.setInputFiles([
     { name: "before.png", mimeType: "image/png", buffer: TINY_PNG },
-    { name: "after.png", mimeType: "image/png", buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGMMKSlggAEmBiSAmwMAPdgBQOlYczIAAAAASUVORK5CYII=', "base64") },
   ]);
   await expect(page.getByText(/Uploading/)).toHaveCount(0, { timeout: 30_000 });
-  await expect(page.getByText(/\(2\/2\)/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/\(1\/1\)/)).toBeVisible({ timeout: 30_000 });
 
   await page.getByPlaceholder(/Signer name/).fill("G2 Field Customer");
   await page.getByRole("button", { name: /^I acknowledge$/ }).click();
