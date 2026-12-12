@@ -258,7 +258,7 @@ server.registerTool(
   {
     title: "List Packs",
     description:
-      "List all available packs for a workspace with installation status, demo-data status, and update availability. This is the pack discovery operation — use it to find installable packs and their IDs.",
+      "List catalog packs and visible workspace installations with version and demo status. A workspace_installation row does not imply a published release. For official Field Service setup, inspect starter.plan even if the catalog is empty. Verify installed versions with workspace.capabilities.",
     inputSchema: workspaceIdSchema,
   },
   async ({ workspaceId }) => {

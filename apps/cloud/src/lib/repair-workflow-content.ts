@@ -1,10 +1,12 @@
 /** Public explanation of maintained catalog assets, checked against their manifests. */
 export const REPAIR_SOLUTION_PATH = "/solutions/repair-job-management";
 export const REPAIR_TEMPLATE_PATH = "/templates/repair-work-order";
+export const REPAIR_GUIDE_PATH = "/guides/assemble-repair-software-with-ai";
 
 export const REPAIR_EVALUATION_LINKS = {
   releases: "https://github.com/franksunye/runory/releases",
   installation: "https://github.com/franksunye/runory/blob/main/deploy/self-host/AGENT-INSTALL.md",
+  assemblyEvidence: "https://github.com/franksunye/runory/blob/c8cbd6c5adf1b926048316f42929bf0601e863a8/apps/cloud/src/lib/agent-first-job.integration.test.ts",
   agentUsage: "https://github.com/franksunye/runory/blob/main/docs/mcp-skill-usage.md",
   template: "https://github.com/franksunye/runory/blob/main/catalog/templates/small-business-field-service/manifest.yaml",
   pack: "https://github.com/franksunye/runory/blob/main/catalog/packs/fsm-pack/manifest.yaml",
@@ -65,6 +67,6 @@ export const REPAIR_VARIANTS = [
   {
     label: "dispatcher",
     title: "A dispatcher schedules the team",
-    brief: "An existing dispatcher schedules a separate field technician. Preview an optional Access notes field on the work order as a Workspace Extension. Ask before applying it. Hand scheduling to the dispatcher and verify the assigned technician can read the visit and notes.",
+    brief: "An existing dispatcher schedules a separate field technician. Preview an optional Access notes field as a Workspace Extension. Confirm the preview includes the Work Order form so the field is visible on desktop and mobile. Ask before applying it. Hand scheduling to the dispatcher and verify the assigned technician can read the visit and notes.",
   },
 ] as const;

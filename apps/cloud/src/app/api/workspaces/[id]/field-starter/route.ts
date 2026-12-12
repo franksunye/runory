@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { applyFieldStarter, fieldReadiness } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
+import { assertBundledPack, isSelfHostCandidate } from "@/lib/self-host-catalog";
 import { handleError, invalidInput, successResponse } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ export async function POST(request: NextRequest, { params }: Route) {
       || Object.keys(body).some(key => !["id", "version"].includes(key))) {
       return invalidInput("Supply an official starter ID and version only.", ctx.requestId);
     }
+    if (isSelfHostCandidate()) await assertBundledPack("fsm-pack");
     return successResponse(await applyFieldStarter(ctx, body.id, body.version), 200, ctx.requestId);
   } catch (error) { return handleError(error); }
 }

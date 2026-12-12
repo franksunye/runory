@@ -1,3 +1,4 @@
+import { REPAIR_GUIDE_PATH } from "@/lib/repair-workflow-content";
 import { isPublicDiscoveryEnabled, publicPageUrl } from "@/lib/public-site";
 
 export const dynamic = "force-static";
@@ -28,6 +29,7 @@ Agents propose and execute authorized operations. Runory enforces business data,
 - Service scenarios: ${publicPageUrl("/solutions")}
 - Repair job workflow: ${publicPageUrl("/solutions/repair-job-management")}
 - Repair work order template and evaluation brief: ${publicPageUrl("/templates/repair-work-order")}
+- Guided repair setup with an AI Agent (source walkthrough, synthetic examples): ${publicPageUrl(REPAIR_GUIDE_PATH)}
 - Business Packs: ${publicPageUrl("/packs")}
 - Resources: ${publicPageUrl("/resources")}
 - Documentation: ${publicPageUrl("/docs")}

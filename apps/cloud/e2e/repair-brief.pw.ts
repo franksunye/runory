@@ -20,3 +20,16 @@ test("manual copy preserves the whole brief if clipboard access is unavailable",
   await page.getByRole("button", { name: "Copy dispatcher brief" }).click();
   await expect(page.getByLabel("Select and copy the full brief")).toHaveValue(REPAIR_VARIANTS[1].brief + "\n\n" + REPAIR_EVALUATION_BRIEF);
 });
+
+test("follow the public guide from the solution to the dispatcher brief", async ({ page }) => {
+  await page.goto("/en/solutions/repair-job-management");
+  await page.getByRole("link", { name: "Follow the AI setup guide" }).click();
+  await expect(page).toHaveURL(/\/en\/guides\/assemble-repair-software-with-ai$/);
+  await page.getByText("Optional dispatcher setup", { exact: false }).click();
+  await expect(page.getByText("work_order.form.basic_fields.after", { exact: true })).toBeVisible();
+  await expect(page.getByText("tentative", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "Get the dispatcher brief" }).click();
+  await expect(page).toHaveURL(/\/en\/templates\/repair-work-order#dispatcher-brief$/);
+  await expect(page.getByRole("button", { name: "Copy dispatcher brief" })).toBeInViewport();
+});

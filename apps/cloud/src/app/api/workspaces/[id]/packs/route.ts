@@ -7,11 +7,9 @@ import {
   hasPackDemoData,
   seedDevCatalog,
   isDevBootstrapEnabled,
-  type CatalogItem,
-  type CatalogRelease,
-  type CatalogVersion,
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
+import { isSelfHostCandidate } from "@/lib/self-host-catalog";
 import { successResponse, handleError, getOrCreateRequestId, METADATA_CACHE } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +44,7 @@ async function ensureDevCatalogSeeded(): Promise<void> {
 
 interface PackSummary {
   packId: string;
+  source: "catalog" | "workspace_installation";
   name: string;
   version: string;
   description: string | null;
@@ -103,32 +102,43 @@ export async function GET(
     ]);
 
     const installedMap = new Map(installedPacks.map((p) => [p.packId, p]));
+    const catalog = new Map(catalogItems.map(item => [item.name, item]));
+    const packIds = new Set(catalog.keys());
+    // Cloud starters can install before the platform publishes a Catalog.
+    // Report those installations only in their own Workspace. Never expand
+    // the frozen self-hosted candidate catalog or seed a release on read.
+    if (!isSelfHostCandidate()) {
+      for (const id of installedMap.keys()) packIds.add(id);
+    }
 
     const packs: PackSummary[] = [];
-    for (const item of catalogItems) {
-      const packId = item.name; // catalog item name = pack id
+    for (const packId of packIds) {
+      const item = catalog.get(packId);
+      const installation = installedMap.get(packId);
       let manifest;
       try {
         manifest = loadPackManifest(packId);
+        if (manifest.id !== packId) continue;
       } catch {
         continue; // skip packs whose manifest can't be loaded
       }
 
-      const active = await getActiveReleaseForItem(item.id, "stable");
-      const installation = installedMap.get(packId);
+      const active = item ? await getActiveReleaseForItem(item.id, "stable") : null;
 
       packs.push({
         packId,
+        source: item ? "catalog" : "workspace_installation",
         name: manifest.name,
-        version: manifest.version,
+        version: item ? manifest.version : installation!.packVersion,
         description: manifest.description ?? null,
-        recommended: manifest.recommended ?? false,
+        recommended: !!item && !!manifest.recommended,
         onboardingChecklist: manifest.onboardingChecklist ?? [],
         mobileNavigation: manifest.mobileNavigation ?? [],
         marketplace: manifest.marketplace ?? null,
         demoDataAvailable: hasPackDemoData(packId),
         installed: !!installation,
-        updateAvailable: !!installation && installation.packVersion !== manifest.version,
+        updateAvailable: !!installation && active?.version.version === manifest.version &&
+          installation.packVersion !== manifest.version,
         installation: installation
           ? {
               packVersion: installation.packVersion,

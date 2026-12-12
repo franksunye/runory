@@ -151,7 +151,7 @@ Customer-facing service reports require a human session to create or modify thro
 
 | Tool | What it does |
 | --- | --- |
-| `pack.list` | List all available packs with installation status, demo-data status, and update availability |
+| `pack.list` | List catalog Packs and visible workspace installations with version, demo status and update availability |
 | `pack.install` | Install a pack by pack ID, optionally loading demo data in the same call |
 
 #### Object / View inspection
@@ -317,6 +317,8 @@ See [Release Notes](./release-notes.md) for the version roadmap.
 Use a private test workspace and synthetic data for each brief. These examples describe the v0.9.0 source server over stdio MCP. Check the actual release, client transport and tool schemas before proceeding. A missing tool is a reason to stop and report the gap. Do not substitute a demo Pack, create credentials for a member or use direct database writes.
 
 ### Review the common starter
+
+An empty `pack.list` on a new Cloud workspace can mean the platform catalog is empty. Check `starter.plan` for the official starter and `workspace.capabilities` for installed versions. A `workspace_installation` row reports an existing installation without claiming a catalog release or upgrade. Self-hosted candidates require the bundled catalog and matching lock.
 
 1. Record the exact release or source revision and workspace ID. Run `starter.plan` with the authorized workspace ID. The read-only HTTP equivalent is `GET /api/workspaces/{id}/field-starter/plan`.
 2. Review `small-business-field-service@1.0.0`, `fsm-pack@1.2.0` and the 11 modules in dependency order. For example, `runory.work-order@1.1.0` depends on company, contact, service site, asset and technician. The Visit depends on the Work Order and Technician. Check the actual version and action on every returned row, including reused modules. Check the Pack's permission groups, form and template layout. A blocked plan can have incomplete rows. Resolve the listed blockers and preview again.

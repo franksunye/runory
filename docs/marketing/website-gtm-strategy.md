@@ -49,14 +49,15 @@ Avoid near-identical trade pages or generic AI articles. Expand the set after ob
 
 ### First repair evaluation entry
 
-The first source-backed entry uses two English-first pages:
+The repair evaluation path has three English pages.
 
 - `/en/solutions/repair-job-management` explains a small repair team's customer → site → work order → visit → evidence/review workflow, with a clearly labeled synthetic plumbing example and the office PC / field PWA roles.
-- `/en/templates/repair-work-order` explains selected fields and relationships from `small-business-field-service@1.0.0` and `fsm-pack@1.2.0`, links the maintained manifests, and provides an evaluation brief for a supported Agent. A catalog-drift check verifies the described fields, relationships, role permissions, and source versions.
+- `/en/templates/repair-work-order` explains selected fields and relationships from `small-business-field-service@1.0.0` and `fsm-pack@1.2.0`, links the maintained manifests, and provides owner and dispatcher briefs for an Agent. A catalog-drift check verifies the described fields, relationships, role permissions, and source versions.
+- `/en/guides/assemble-repair-software-with-ai` walks through preview, approval, installation, technician setup, the optional dispatcher field and confirmation of one reservation. It describes a source build over stdio MCP and links to synthetic evidence.
 
-The homepage's primary content action and the Plumbing Repair entry on the solutions index lead into this evaluation path. The two pages offer the verified release index and `AGENT-INSTALL.md` as the currently available installation route, with the engineering-preview profile stated in a separate availability section. They do not require a pilot request or expose the protected Demo.
+The homepage's primary content action and the Plumbing Repair entry on the solutions index lead into this evaluation path. The solution and template offer the verified release index and `AGENT-INSTALL.md` as the currently available installation route, with the engineering-preview profile stated in a separate availability section. They do not require a pilot request or expose the protected Demo.
 
-The template explanation is a guide to maintained assets, not a standalone import manifest or an accepted end-to-end Agent assembly guide. The source catalog can be newer than an installable bundle; the visitor must inspect the selected release's actual versions and tools. Independent Cloud activation remains gated by #36, and a reproducible assembly guide remains gated by #38. Publication, crawlability, indexation, and user conversion require separate deployment and market evidence.
+The template describes maintained assets. Verify the actual versions and tools in the selected bundle before following the guide. Track independent Cloud activation in #36 and independent assembly acceptance in #38. Publication, crawlability, indexation, and user conversion require separate deployment and market evidence.
 
 ## Technical discovery contract
 

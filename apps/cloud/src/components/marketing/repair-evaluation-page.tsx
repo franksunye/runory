@@ -7,7 +7,7 @@ import { MarketingFooter } from "@/components/marketing-footer";
 import { publicPageUrl } from "@/lib/public-site";
 import {
   REPAIR_EVALUATION_BRIEF, REPAIR_VARIANTS, REPAIR_EVALUATION_LINKS, REPAIR_SOLUTION_PATH,
-  REPAIR_STARTING_POINT, REPAIR_TEMPLATE_PATH,
+  REPAIR_GUIDE_PATH, REPAIR_STARTING_POINT, REPAIR_TEMPLATE_PATH,
 } from "@/lib/repair-workflow-content";
 
 const sectionClass = "mx-auto max-w-7xl px-5 py-14 sm:px-6 sm:py-20 lg:px-10";
@@ -57,17 +57,22 @@ function EvaluationStart() {
   </section>;
 }
 
-function PageShell({ children }: { children: ReactNode }) {
+export function RepairEvaluationLayout({ children, ...page }: {
+  children: ReactNode; title: string; description: string; path: string; section: string;
+}) {
   return <div className="min-h-screen bg-[#fbf8f1] text-neutral-950">
     <MarketingHeader primaryAction={{ href: "#evaluate", label: "Evaluate the preview" }} />
-    <main lang="en">{children}</main>
+    <main lang="en">
+      <StructuredPage {...page} />
+      {children}
+      <EvaluationStart />
+    </main>
     <MarketingFooter evaluation />
   </div>;
 }
 
 export function RepairJobSolution() {
-  return <PageShell>
-    <StructuredPage title="Repair job management for small field teams" description="Connect the customer, service site, work order and visit using Runory's maintained field-service assets." path={REPAIR_SOLUTION_PATH} section="Repair job management" />
+  return <RepairEvaluationLayout title="Repair job management for small field teams" description="Connect the customer, service site, work order and visit using Runory's maintained field-service assets." path={REPAIR_SOLUTION_PATH} section="Repair job management">
     <section className={`${sectionClass} grid gap-12 lg:grid-cols-[1.2fr_.8fr] lg:items-center`}>
       <div>
         <p className="text-sm font-semibold uppercase tracking-[.18em] text-orange-600">Repair job management</p>
@@ -101,7 +106,12 @@ export function RepairJobSolution() {
     </section>
     <section className={sectionClass}>
       <div className="grid gap-9 lg:grid-cols-[.85fr_1.15fr]">
-        <div><p className="text-sm font-semibold uppercase tracking-[.18em] text-orange-600">A maintained starting point</p><h2 className="mt-4 font-serif text-4xl tracking-[-.035em]">Adapt the workflow around your team.</h2><p className="mt-5 leading-8 text-neutral-600">Start from the official Field Service Management Pack and Small Business Field Service template. Review the installed objects, roles and supported extension points with your Agent before changing a field or view.</p><Link href={`/en${REPAIR_TEMPLATE_PATH}`} className="mt-6 inline-flex min-h-11 items-center gap-2 font-semibold text-orange-700">Inspect the template <ArrowRight size={18} /></Link></div>
+        <div><p className="text-sm font-semibold uppercase tracking-[.18em] text-orange-600">A maintained starting point</p><h2 className="mt-4 font-serif text-4xl tracking-[-.035em]">Adapt the workflow around your team.</h2><p className="mt-5 leading-8 text-neutral-600">Start from the official Field Service Management Pack and Small Business Field Service template. Review the installed objects, roles and supported extension points with your Agent before changing a field or view.</p>
+          <div className="mt-6 flex flex-wrap gap-x-6">
+            <Link href={`/en${REPAIR_TEMPLATE_PATH}`} className="inline-flex min-h-11 items-center gap-2 font-semibold text-orange-700">Inspect the template <ArrowRight size={18} /></Link>
+            <Link href={`/en${REPAIR_GUIDE_PATH}`} className="inline-flex min-h-11 items-center gap-2 font-semibold text-orange-700">Follow the AI setup guide <ArrowRight size={18} /></Link>
+          </div>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">{[
           ["Office · PC web", "Owners and dispatchers review work, coordinate visits and manage configuration."],
           ["Field · installable PWA", "Technicians open assigned work and capture field inputs through the same business capabilities."],
@@ -110,13 +120,11 @@ export function RepairJobSolution() {
         ].map(([title, body]) => <article key={title} className="rounded-2xl border border-black/10 bg-white p-6"><h3 className="font-semibold">{title}</h3><p className="mt-3 text-sm leading-7 text-neutral-600">{body}</p></article>)}</div>
       </div>
     </section>
-    <EvaluationStart />
-  </PageShell>;
+  </RepairEvaluationLayout>;
 }
 
 export function RepairWorkOrderTemplate() {
-  return <PageShell>
-    <StructuredPage title="Repair work order template" description="Inspect the official Runory field-service starting template, its customer/site/job/visit fields and a brief to evaluate with your own supported Agent." path={REPAIR_TEMPLATE_PATH} section="Repair work order template" />
+  return <RepairEvaluationLayout title="Repair work order template" description="Inspect the official Runory field-service starting template, its customer/site/job/visit fields and a brief to evaluate with your own supported Agent." path={REPAIR_TEMPLATE_PATH} section="Repair work order template">
     <section className={sectionClass}>
       <p className="text-sm font-semibold uppercase tracking-[.18em] text-orange-600">Repair work order template</p>
       <h1 className="mt-5 max-w-4xl font-serif text-5xl leading-[1.04] tracking-[-.045em] sm:text-6xl">Start with the records a repair team needs.</h1>
@@ -142,9 +150,11 @@ export function RepairWorkOrderTemplate() {
     <section id="evaluation-brief" className="scroll-mt-24 border-t border-black/10 bg-white">
       <div className={sectionClass}>
         <h2 className="font-serif text-4xl tracking-[-.035em]">Give your Agent a concrete brief.</h2>
-        <p className="mt-5 max-w-3xl leading-8 text-neutral-600">Choose who schedules the visit. Each brief includes the same test job and approval steps. Check your release for a compatible stdio MCP server before you begin.</p>
+        <p className="mt-5 max-w-3xl leading-8 text-neutral-600">Choose who schedules the visit. Each brief includes the same test job and approval steps. Check your release for a compatible stdio MCP server before you begin.{" "}
+          <Link href={`/en${REPAIR_GUIDE_PATH}`} className="font-semibold text-orange-700 underline underline-offset-4">Follow the AI setup guide</Link>.
+        </p>
         <div className="mt-8 grid gap-5 md:grid-cols-2">
-          {REPAIR_VARIANTS.map(variant => <article key={variant.label} className="flex flex-col items-start rounded-2xl border border-black/10 bg-[#fbf8f1] p-6 sm:p-8">
+          {REPAIR_VARIANTS.map(variant => <article key={variant.label} id={`${variant.label}-brief`} className="scroll-mt-24 flex flex-col items-start rounded-2xl border border-black/10 bg-[#fbf8f1] p-6 sm:p-8">
             <h3 className="text-xl font-semibold">{variant.title}</h3>
             <p className="mb-6 mt-3 grow leading-7 text-neutral-700">{variant.brief}</p>
             <CopyRepairBrief label={variant.label} brief={variant.brief + "\n\n" + REPAIR_EVALUATION_BRIEF} />
@@ -156,6 +166,5 @@ export function RepairWorkOrderTemplate() {
         <details className="mt-7 rounded-2xl border border-black/10 p-5"><summary className="cursor-pointer font-semibold">Inspect the maintained source assets</summary><dl className="mt-5 grid gap-5 text-sm sm:grid-cols-2"><div><dt className="font-semibold">Template</dt><dd className="mt-2 break-words leading-7"><a className="text-orange-700 underline underline-offset-4" href={REPAIR_EVALUATION_LINKS.template}>{REPAIR_STARTING_POINT.templateName}</a><br /><code>{REPAIR_STARTING_POINT.templateId}@{REPAIR_STARTING_POINT.templateVersion}</code></dd></div><div><dt className="font-semibold">Pack</dt><dd className="mt-2 break-words leading-7"><a className="text-orange-700 underline underline-offset-4" href={REPAIR_EVALUATION_LINKS.pack}>{REPAIR_STARTING_POINT.packName}</a><br /><code>{REPAIR_STARTING_POINT.packId}@{REPAIR_STARTING_POINT.packVersion}</code></dd></div></dl><p className="mt-4 text-sm leading-7 text-neutral-600">This page summarizes the source catalog. Check the exact versions bundled in the selected release before relying on a field or operation.</p></details>
       </div>
     </section>
-    <EvaluationStart />
-  </PageShell>;
+  </RepairEvaluationLayout>;
 }

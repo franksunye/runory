@@ -10,8 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   SESSION_COOKIE_NAME, generateSessionToken, db, createWorkspace, createApiKey, revokeApiKey, installPack, createRecord,
   queryOne, queryAll, execute, genId, now, businessTable, TABLES, _clearAccessCache,
-  syncPackPermissionGroups, getPackPermissionGroups, assignPackPermissionGroup,
+  syncPackPermissionGroups, getPackPermissionGroups, assignPackPermissionGroup, listCatalogItems, ConflictError,
 } from "@runory/platform-core";
+import * as bundledCatalog from "@/lib/self-host-catalog";
+import { GET as listPacks } from "@/app/api/workspaces/[id]/packs/route";
 import { GET as listExtensions } from "@/app/api/workspaces/[id]/extensions/route";
 import { GET as planStarter } from "@/app/api/workspaces/[id]/field-starter/plan/route";
 import { POST as planRoute } from "@/app/api/workspaces/[id]/agent/plan/route";
@@ -83,6 +85,7 @@ async function route(request: NextRequest) {
   const [, , id, family, first, second, third, fourth] = parts;
   if (parts[0] !== "api" || parts[1] !== "workspaces" || !id) return new Response(null, { status: 404 });
   const context = { params: Promise.resolve({ id }) };
+  if (family === "packs" && !first && request.method === "GET") return listPacks(request, context);
   if (family === "extensions") return listExtensions(request, context);
   if (family === "field-starter" && first === "plan") return planStarter(request, context);
   if (family === "agent" && first === "plan") return planRoute(request, context);
@@ -268,6 +271,43 @@ async function memberSession(ws: string, groupKey: "dispatcher" | "field_technic
     },
   };
 }
+
+it("lists only this workspace's installed packs without publishing a Catalog or offering unverified updates", async () => {
+  // The other workspace installed CRM before the owner applied FSM. Neither
+  // workspace has permission to publish a global release through discovery.
+  expect(await listCatalogItems({ itemType: "pack" })).toEqual([]);
+  const packs = (await call(reader, "pack.list", {})).data;
+  expect(packs).toMatchObject([{ packId: "fsm-pack", source: "workspace_installation",
+    installed: true, updateAvailable: false, recommended: false, version: "1.2.0",
+    installation: { packVersion: "1.2.0", demoDataStatus: "none" } }]);
+  expect(packs[0]).not.toHaveProperty("release");
+  expect(await listCatalogItems({ itemType: "pack" })).toEqual([]);
+});
+
+it("checks the self-hosted pack lock on both preview and application", async () => {
+  const { id } = await createWorkspace("Candidate lock", undefined, {
+    externalId: ownerExternalId, email: "owner@first-job.test", displayName: "Synthetic owner",
+  });
+  const client = await connect((await createApiKey(id, ownerId, {
+    name: "Candidate setup", scopes: ["workspace:read", "extensions:manage"],
+  })).token, id);
+  expect((await call(client, "pack.list", {})).data).toEqual([]);
+  const approved = (await call(client, "starter.plan", {})).data.template;
+  // Simulate a lock mismatch without opening a real candidate volume.
+  const check = vi.spyOn(bundledCatalog, "assertBundledPack").mockRejectedValue(new ConflictError("Bundled catalog mismatch"));
+  vi.stubEnv("RUNORY_SELF_HOST_CANDIDATE", "1");
+  try {
+    expect((await call(reader, "pack.list", {})).data).toEqual([]);
+    expect((await call(client, "starter.plan", {})).isError).toBe(true);
+    expect((await call(client, "starter.apply", { id: approved.id, version: approved.version })).isError).toBe(true);
+    expect(check.mock.calls).toEqual([["fsm-pack"], ["fsm-pack"]]);
+  } finally {
+    check.mockRestore();
+    vi.unstubAllEnvs();
+  }
+  expect((await call(client, "pack.list", {})).data).toEqual([]);
+  expect((await call(client, "starter.readiness", {})).data.applied).toBeNull();
+});
 
 it("keeps a legacy workspace slug stable across repeated read-only starter previews", async () => {
   const { id } = await createWorkspace("Legacy repairs", undefined, {

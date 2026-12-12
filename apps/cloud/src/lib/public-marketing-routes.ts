@@ -15,12 +15,14 @@ export const PUBLIC_MARKETING_PATHS = [
   "/resources/crm-sales-fsm-operating-loop", "/resources/fsm-pilot-in-1-2-weeks",
   "/docs", "/packs", "/open-source", "/security",
   "/solutions/repair-job-management", "/templates/repair-work-order",
+  "/guides/assemble-repair-software-with-ai",
 ] as const;
 
 export function publicPageLocales(path: string): readonly Locale[] {
   // English-first pages must not advertise an untranslated /zh variant.
   const englishOnly = [
     "/solutions/waterproofing-repair", "/solutions/repair-job-management", "/templates/repair-work-order",
+    "/guides/assemble-repair-software-with-ai",
   ];
   return englishOnly.includes(path) ? ["en"] : SUPPORTED_LOCALES;
 }
