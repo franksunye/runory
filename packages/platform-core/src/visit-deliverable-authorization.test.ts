@@ -7,7 +7,7 @@ import { installPackFormContributions } from "./pack-form-contributions";
 import { createRecord, _clearSoftDeleteColumnCache } from "./metadata";
 import { arriveOnSite, cancelVisit, completeVisit, createVisit, startTravel, triageWorkOrder, type CommandActor } from "./fsm-commands";
 import {
-  acceptFormSubmission, getFormSubmission, publishFormDefinition, returnFormSubmission,
+  acceptFormSubmission, getFormSubmission, getFormSubmissions, publishFormDefinition, returnFormSubmission,
   saveFormDraft, submitForm, validateAnswers,
 } from "./forms";
 import { getUserPermissionGroups } from "./permission-groups";
@@ -163,6 +163,40 @@ describe("assigned visit deliverable completion authorization", () => {
     dispatcher = { type: "user", id: dispatcherUser!.id };
   });
   afterAll(resetDatabase);
+
+  it.each(["reassigned", "released", "cancelled"])("blocks obsolete corrections after a Visit is %s", async change => {
+    const item = await createDeliverable();
+    const { submissionId } = await submitDeliverable(item);
+    const reviewer = await queryOne<{ id: string }>(
+      `SELECT id FROM ${TABLES.users} WHERE external_id = 'persona:supervisor'`,
+    );
+    await completeWorkItem(workspaceId, item.id, technician, 1);
+    const { newSubmissionId } = await returnFormSubmission(workspaceId, submissionId, reviewer!.id, "Private reason");
+    const draft = await getFormSubmission(workspaceId, newSubmissionId);
+    const replacement = await replacementTechnician();
+    const hidden = { userId: replacement.user_id, role: "member" };
+    const visible = { userId: technician.id, role: "member" };
+    for (const filters of [{}, { workItemId: item.id }, { subjectId: item.subject_id }]) {
+      const rows = await getFormSubmissions(workspaceId, filters, hidden);
+      expect(rows.some(row => row.id === submissionId || row.id === newSubmissionId)).toBe(false);
+    }
+    await expect(getFormSubmission(workspaceId, submissionId, hidden)).rejects.toMatchObject({ name: "NotFoundError" });
+    expect(await getFormSubmissions(workspaceId, { workItemId: item.id }, visible)).toHaveLength(2);
+    expect(await getFormSubmission(workspaceId, newSubmissionId, visible)).toEqual(draft);
+    const assignment = await assignmentIdFor(item);
+    if (change === "reassigned") await reassignAssignment(workspaceId, assignment, replacement.resource_id, dispatcher.id);
+    else if (change === "released") await releaseAssignment(workspaceId, assignment, dispatcher.id);
+    else await cancelVisit(workspaceId, item.subject_id, { type: "user", id: reviewer!.id }, 1, "Cancellation");
+    const params = {
+      subjectType: "service_visit", subjectId: item.subject_id, workItemId: item.id,
+      bindingId: item.binding_id, formDefinitionId: item.form_definition_id,
+      formVersionId: item.form_version_id, submittedBy: technician.id, draftSubmissionId: newSubmissionId,
+      answers: { ...JSON.parse(draft.answers_json), "sig-customer": { acknowledged: true, signedBy: "New signer" } },
+    };
+    await expect(saveFormDraft(workspaceId, params)).rejects.toThrow(/assigned technician/);
+    await expect(submitForm(workspaceId, params)).rejects.toThrow(/assigned technician/);
+    expect(await getFormSubmission(workspaceId, newSubmissionId)).toEqual(draft);
+  });
 
   it("preserves the returned original while the assigned technician corrects a completed task", async () => {
     const { id: reviewer } = (await queryOne<{ id: string }>(

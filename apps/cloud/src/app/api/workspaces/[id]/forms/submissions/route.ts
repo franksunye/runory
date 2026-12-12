@@ -61,7 +61,8 @@ export async function POST(
         draftSubmissionId: body.draftSubmissionId,
       },
       idempotencyKey,
-      ctx.requestId
+      ctx.requestId,
+      { id: userId, type: ctx.principal?.authMethod === "api_key" ? "api_key" : "user" }
     );
 
     return successResponse(result, 201, ctx.requestId);
@@ -97,7 +98,7 @@ export async function GET(
       workItemId,
       bindingId,
       status,
-    });
+    }, { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole });
 
     return successResponse(submissions, 200, ctx.requestId);
   } catch (e) {

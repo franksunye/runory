@@ -17,6 +17,7 @@ import {
   batch,
   type BatchStatement,
 } from "./db";
+import { resolveRecordVisibility, type VisibilityScope } from "./visibility";
 import { TABLES, businessTable } from "./contracts";
 import { AuthorizationError, BusinessError, NotFoundError, InvalidInputError } from "./context";
 import { ERROR_CODES } from "./errors";
@@ -512,6 +513,28 @@ export interface SubmitFormAggregate {
   revisionNumber: number;
 }
 
+// Completed work items retain their historical assignee after dispatch changes.
+// Check the current Visit allocation both on read and within the command batch.
+async function visitWriteGuards(workspaceId: string, params: SaveFormDraftParams, pinned: string | null): Promise<BatchStatement[]> {
+  if (!pinned) return [];
+  const sql = `SELECT i.id FROM ${TABLES.workItems} i
+    JOIN ${TABLES.visitExecutionItems} v ON v.workspace_id = i.workspace_id AND v.visit_id = i.subject_id
+    JOIN ${TABLES.visitExecutionRequirements} req ON req.workspace_id = i.workspace_id
+      AND req.id = i.step_id AND req.visit_id = v.visit_id AND req.binding_id = i.form_binding_id
+    JOIN ${TABLES.resources} r ON r.workspace_id = v.workspace_id AND r.id = v.resource_id AND r.active = 1
+    JOIN ${TABLES.assignments} a ON a.workspace_id = v.workspace_id AND a.id = v.assignment_id
+      AND a.resource_id = r.id AND a.subject_type = 'service_visit' AND a.subject_id = v.visit_id
+    WHERE i.workspace_id = ? AND i.id = ? AND i.subject_type = 'service_visit' AND v.visit_id = ?
+      AND i.instance_id = 'visit_execution:' || v.visit_id AND i.form_binding_id = ?
+      AND req.form_version_id = ? AND req.form_definition_id = ?
+      AND i.assignee_type = 'user' AND i.assignee_id = ? AND r.user_id = i.assignee_id
+      AND i.status IN ('ready','active','completed') AND a.status IN ('assigned','accepted')
+      AND (v.status IN ('ready','active') OR (v.status = 'completed' AND i.status = 'completed'))`;
+  const args = [workspaceId, params.workItemId, params.subjectId, params.bindingId, pinned, params.formDefinitionId, params.submittedBy];
+  if (!await queryOne(sql, args)) throw new AuthorizationError("Only the assigned technician can write this Visit record.");
+  return [{ sql: `UPDATE ${TABLES.workItems} SET id = id WHERE id IN (${sql})`, args, expectedRowsAffected: 1 }];
+}
+
 async function dispatchedFormVersion(workspaceId: string, params: SaveFormDraftParams): Promise<string | null> {
   if (params.subjectType !== "service_visit" || !params.workItemId) return null;
   const item = await queryOne<{
@@ -572,6 +595,7 @@ export async function submitFormHandler(
   }
 
   const pinned = await dispatchedFormVersion(workspaceId, params);
+  const guards = await visitWriteGuards(workspaceId, params, pinned);
   if (pinned && params.formVersionId && pinned !== params.formVersionId) {
     throw new InvalidInputError("The submitted version must match the dispatched visit requirement.");
   }
@@ -635,22 +659,18 @@ export async function submitFormHandler(
         `SELECT id FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ? AND instance_id = 'visit_execution:' || subject_id`,
         [workspaceId, draft.work_item_id],
       );
-    const taskSql = `SELECT id FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ?
-      AND instance_id = 'visit_execution:' || subject_id AND subject_id = ? AND form_binding_id = ?
-      AND assignee_type = 'user' AND assignee_id = ? AND status != 'cancelled'`;
-    const taskArgs = [workspaceId, draft.work_item_id, draft.subject_id, draft.binding_id, params.submittedBy];
-    if (correction && (!pinned || !await queryOne(taskSql, taskArgs))) {
+    if (correction && !pinned) {
       throw new AuthorizationError("Only the assigned technician can submit this Visit correction.");
     }
     return {
       statements: [
+        ...guards,
         {
           sql: `UPDATE ${TABLES.formSubmissions}
                 SET status = 'submitted', answers_json = ?, submitted_by = ?, form_version_id = ?,
                     submitted_at = ?, updated_at = ?
-                WHERE id = ? AND workspace_id = ? AND status = 'draft'
-                  ${correction ? "AND EXISTS (" + taskSql + ")" : ""}`,
-          args: [JSON.stringify(params.answers), params.submittedBy, versionRow.id, ts, ts, draft.id, workspaceId, ...(correction ? taskArgs : [])],
+                WHERE id = ? AND workspace_id = ? AND status = 'draft'`,
+          args: [JSON.stringify(params.answers), params.submittedBy, versionRow.id, ts, ts, draft.id, workspaceId],
           expectedRowsAffected: 1,
         },
       ],
@@ -705,6 +725,7 @@ export async function submitFormHandler(
   }
 
   const statements: BatchStatement[] = [
+    ...guards,
     {
       sql: params.supersedesSubmissionId
         ? `INSERT INTO ${TABLES.formSubmissions}
@@ -853,6 +874,7 @@ export async function saveFormDraftHandler(
   const ts = now();
 
   const pinned = await dispatchedFormVersion(workspaceId, params);
+  const guards = await visitWriteGuards(workspaceId, params, pinned);
   // Visit corrections can be opened by a supervisor and completed by the
   // assigned technician. A correction takes precedence over any old initial draft.
   const existing = await queryOne<Pick<FormSubmissionRow, "id" | "answers_json">>(
@@ -872,6 +894,7 @@ export async function saveFormDraftHandler(
     // Update the existing draft's answers in place
     return {
       statements: [
+        ...guards,
         {
           sql: `UPDATE ${TABLES.formSubmissions}
                 SET answers_json = ?, updated_at = ?, form_version_id = COALESCE(?, form_version_id)
@@ -933,6 +956,7 @@ export async function saveFormDraftHandler(
 
   return {
     statements: [
+      ...guards,
       {
         sql: `INSERT INTO ${TABLES.formSubmissions}
               (id, workspace_id, form_definition_id, form_version_id, binding_id,
@@ -1002,7 +1026,8 @@ export async function saveFormDraft(
   workspaceId: string,
   params: SaveFormDraftParams,
   commandId?: string,
-  requestId?: string | null
+  requestId?: string | null,
+  actorOverride?: CommandActor,
 ): Promise<SaveFormDraftAggregate> {
   const result = await executeCommand<SaveFormDraftAggregate>(
     {
@@ -1012,7 +1037,7 @@ export async function saveFormDraft(
       aggregateType: "form_submission",
       aggregateId: params.formDefinitionId,
       expectedVersion: null,
-      actor: { type: "user", id: params.submittedBy },
+      actor: actorOverride ?? { type: "user", id: params.submittedBy },
       input: params as unknown as Record<string, unknown>,
       occurredAt: now(),
       requestId: requestId ?? null,
@@ -1216,7 +1241,8 @@ export async function reviseFormSubmission(
   revisedBy: string,
   reason?: string | null,
   commandId?: string,
-  requestId?: string | null
+  requestId?: string | null,
+  actorOverride?: CommandActor,
 ): Promise<ReviseFormSubmissionAggregate> {
   const result = await executeCommand<ReviseFormSubmissionAggregate>(
     {
@@ -1226,7 +1252,7 @@ export async function reviseFormSubmission(
       aggregateType: "form_submission",
       aggregateId: submissionId,
       expectedVersion: null,
-      actor: { type: "user", id: revisedBy },
+      actor: actorOverride ?? { type: "user", id: revisedBy },
       input: { submissionId, revisedBy, reason: reason ?? null },
       occurredAt: now(),
       requestId: requestId ?? null,
@@ -1557,9 +1583,27 @@ export async function acceptFormSubmission(
 
 // ── getFormSubmissions ──
 
-/**
- * Query form submissions by subject, binding, work item, or status.
- */
+/** Reuse the Visit read policy before returning rows or computing parent totals. */
+export async function visibleVisitIds(workspaceId: string, scope: VisibilityScope) {
+  const visitTable = businessTable("service_visit");
+  const visibility = await resolveRecordVisibility(workspaceId, "service_visit", scope);
+  const columns = visibility.canRead ? await queryAll<{ name: string }>(`PRAGMA table_info(${visitTable})`) : [];
+  // The Forms runtime can be installed without FSM or its Visit table.
+  if (!columns.length) return { sql: "SELECT NULL WHERE 0", args: [] };
+  return {
+    sql: `SELECT t.id FROM ${visitTable} t WHERE t.workspace_id = ?
+      ${columns.some(column => column.name === "deleted_at") ? "AND t.deleted_at IS NULL" : ""}
+      ${visibility.rowFilterSql ? "AND (" + visibility.rowFilterSql + ")" : ""}`,
+    args: [workspaceId, ...visibility.rowFilterArgs],
+  };
+}
+
+async function submissionScope(workspaceId: string, scope?: VisibilityScope) {
+  if (!scope) return { predicate: "1 = 1", args: [] };
+  const visits = await visibleVisitIds(workspaceId, scope);
+  return { predicate: `(subject_type IS NOT 'service_visit' OR subject_id IN (${visits.sql}))`, args: visits.args };
+}
+
 export async function getFormSubmissions(
   workspaceId: string,
   filters: {
@@ -1568,10 +1612,12 @@ export async function getFormSubmissions(
     workItemId?: string;
     bindingId?: string;
     status?: string;
-  }
+  },
+  scope?: VisibilityScope,
 ): Promise<Record<string, unknown>[]> {
-  const conditions: string[] = ["workspace_id = ?"];
-  const args: unknown[] = [workspaceId];
+  const filter = await submissionScope(workspaceId, scope);
+  const conditions: string[] = ["workspace_id = ?", filter.predicate];
+  const args: unknown[] = [workspaceId, ...filter.args];
 
   if (filters.subjectType) {
     conditions.push("subject_type = ?");
@@ -1688,12 +1734,14 @@ export async function getFormDefinition(
  */
 export async function getFormSubmission(
   workspaceId: string,
-  submissionId: string
+  submissionId: string,
+  scope?: VisibilityScope,
 ): Promise<FormSubmissionRow> {
+  const filter = await submissionScope(workspaceId, scope);
   const row = await queryOne<FormSubmissionRow>(
     `SELECT * FROM ${TABLES.formSubmissions}
-     WHERE workspace_id = ? AND id = ?`,
-    [workspaceId, submissionId]
+     WHERE workspace_id = ? AND id = ? AND ${filter.predicate}`,
+    [workspaceId, submissionId, ...filter.args]
   );
   if (!row) {
     throw new NotFoundError(`Form submission not found: ${submissionId}`);

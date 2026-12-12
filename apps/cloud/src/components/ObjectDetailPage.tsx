@@ -911,7 +911,7 @@ function ServiceVisitRequiredWorkPanel({
   const { data, isLoading, error, mutate } = useSWR<{ requirements: VisitRequirement[] }>(
     `/api/workspaces/${workspaceId}/service-visits/${visitId}/execution`
   );
-  const { data: workspaceAccess, error: accessError } = useWorkspaceAccess(workspaceId);
+  const { data: workspaceAccess, error: accessError, isValidating } = useWorkspaceAccess(workspaceId);
   const allowed = (permission: string) => {
     const grants = workspaceAccess?.accessSummary?.permissions ?? [];
     return !accessError && workspaceAccess?.workspaceRole !== "viewer"
@@ -957,6 +957,7 @@ function ServiceVisitRequiredWorkPanel({
           )}
         </div>
       ) : (
+        <fieldset disabled={isValidating} aria-busy={isValidating} className="min-w-0">
         <ul className="divide-y divide-slate-100">
           {requirements.map((requirement) => (
             <VisitRequirementDetails
@@ -970,6 +971,7 @@ function ServiceVisitRequiredWorkPanel({
             />
           ))}
         </ul>
+        </fieldset>
       )}
     </section>
   );

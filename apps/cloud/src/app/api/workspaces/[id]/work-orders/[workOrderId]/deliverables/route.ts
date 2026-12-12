@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import {
   businessTable,
   getRecord,
+  visibleVisitIds,
   queryAll,
   TABLES,
   type VisibilityScope,
@@ -57,13 +58,16 @@ export async function GET(
   try {
     const { id, workOrderId } = await params;
     const { ctx, workspaceId } = await requireWorkspaceContext(request, id, "viewer");
+    const scope = visibilityScopeFor(ctx);
+    if (!scope) return notFound("Work Order not found", ctx.requestId);
     const workOrder = await getRecord(workspaceId, "work_order", workOrderId, {
-      visibilityScope: visibilityScopeFor(ctx),
+      visibilityScope: scope,
     });
     if (!workOrder) {
       return notFound(`Work Order ${workOrderId} not found`, ctx.requestId);
     }
 
+    const allowedVisits = await visibleVisitIds(workspaceId, scope);
     const rows = await queryAll<DeliverableRow>(
       `SELECT visit.id AS visit_id,
               visit.title AS visit_title,
@@ -109,9 +113,9 @@ export async function GET(
            ORDER BY candidate.revision_number DESC, candidate.created_at DESC
            LIMIT 1
          )
-       WHERE visit.workspace_id = ? AND visit.work_order_id = ?
+       WHERE visit.workspace_id = ? AND visit.work_order_id = ? AND visit.id IN (${allowedVisits.sql})
        ORDER BY visit.scheduled_start ASC, visit.id ASC, requirement.created_at ASC`,
-      [workspaceId, workOrderId]
+      [workspaceId, workOrderId, ...allowedVisits.args]
     );
 
     const visits = new Map<string, {
@@ -179,4 +183,3 @@ export async function GET(
     return handleError(error, requestId);
   }
 }
-

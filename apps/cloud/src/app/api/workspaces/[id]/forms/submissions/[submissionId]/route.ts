@@ -1,14 +1,12 @@
 import { NextRequest } from "next/server";
 import {
   getFormSubmission,
-  getRecord,
   acceptFormSubmission,
   returnFormSubmission,
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import {
   successResponse,
-  notFound,
   handleError,
   invalidInput,
   getOrCreateRequestId,
@@ -31,13 +29,7 @@ export async function GET(
       "viewer"
     );
 
-    const submission = await getFormSubmission(workspaceId, submissionId);
-    if (submission.subject_type === "service_visit" && submission.subject_id) {
-      const visit = await getRecord(workspaceId, "service_visit", submission.subject_id, {
-        visibilityScope: { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
-      });
-      if (!visit) return notFound("Submission not found", ctx.requestId);
-    }
+    const submission = await getFormSubmission(workspaceId, submissionId, { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole });
     return successResponse(submission, 200, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);
@@ -58,13 +50,7 @@ export async function POST(
       "member"
     );
 
-    const submission = await getFormSubmission(workspaceId, submissionId);
-    if (submission.subject_type === "service_visit" && submission.subject_id) {
-      const visit = await getRecord(workspaceId, "service_visit", submission.subject_id, {
-        visibilityScope: { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
-      });
-      if (!visit) return notFound("Submission not found", ctx.requestId);
-    }
+    await getFormSubmission(workspaceId, submissionId, { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole });
     const body = (await request.json()) as {
       action: "accept" | "return";
       returnReason?: string;
