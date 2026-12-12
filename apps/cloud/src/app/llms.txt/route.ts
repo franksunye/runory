@@ -26,6 +26,8 @@ Agents propose and execute authorized operations. Runory enforces business data,
 - Agent interface: ${publicPageUrl("/agent")}
 - Platform: ${publicPageUrl("/platform")}
 - Service scenarios: ${publicPageUrl("/solutions")}
+- Repair job workflow: ${publicPageUrl("/solutions/repair-job-management")}
+- Repair work order template and evaluation brief: ${publicPageUrl("/templates/repair-work-order")}
 - Business Packs: ${publicPageUrl("/packs")}
 - Resources: ${publicPageUrl("/resources")}
 - Documentation: ${publicPageUrl("/docs")}
