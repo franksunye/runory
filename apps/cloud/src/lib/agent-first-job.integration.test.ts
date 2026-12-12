@@ -13,6 +13,7 @@ import {
   syncPackPermissionGroups, getPackPermissionGroups, assignPackPermissionGroup, listCatalogItems, ConflictError,
 } from "@runory/platform-core";
 import * as bundledCatalog from "@/lib/self-host-catalog";
+import { GET as packDetail } from "@/app/api/workspaces/[id]/packs/[packId]/route";
 import { GET as listPacks } from "@/app/api/workspaces/[id]/packs/route";
 import { GET as auditEvents } from "@/app/api/workspaces/[id]/audit-events/route";
 import { GET as listExtensions } from "@/app/api/workspaces/[id]/extensions/route";
@@ -88,6 +89,9 @@ async function route(request: NextRequest) {
   if (parts[0] !== "api" || parts[1] !== "workspaces" || !id) return new Response(null, { status: 404 });
   const context = { params: Promise.resolve({ id }) };
   if (family === "packs" && !first && request.method === "GET") return listPacks(request, context);
+  if (family === "packs" && first && request.method === "GET") {
+    return packDetail(request, { params: Promise.resolve({ id, packId: first }) });
+  }
   if (family === "audit-events" && request.method === "GET") return auditEvents(request, context);
   if (family === "extensions") return listExtensions(request, context);
   if (family === "field-starter" && first === "plan") return planStarter(request, context);
@@ -288,6 +292,14 @@ it("lists only this workspace's installed packs without publishing a Catalog or 
     installed: true, updateAvailable: false, recommended: false, version: "1.2.0",
     installation: { packVersion: "1.2.0", demoDataStatus: "none" } }]);
   expect(packs[0]).not.toHaveProperty("release");
+  const { token } = await createApiKey(workspaceId, ownerId, { name: "Pack detail", scopes: ["workspace:read"] });
+  const detail = await fetch(`${baseUrl}/api/workspaces/${workspaceId}/packs/fsm-pack`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(detail.status).toBe(200);
+  expect((await detail.json()).data.installation).toMatchObject({
+    installed: true, packVersion: "1.2.0", updateAvailable: false,
+  });
   expect(await listCatalogItems({ itemType: "pack" })).toEqual([]);
 });
 
