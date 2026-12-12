@@ -1,6 +1,6 @@
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "Runory Pricing for Voice, CRM, Sales and FSM",
   description: "Compare Runory Starter, Growth, Pro, and Enterprise plans for service operations, including voice intake minutes, implementation scope, and provider usage.",
   path: "/pricing",

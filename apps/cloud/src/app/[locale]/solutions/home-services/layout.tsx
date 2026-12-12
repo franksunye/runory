@@ -1,7 +1,6 @@
-import type { Metadata } from "next";
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata: Metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "Home Services Software | CRM, Voice Intake and FSM",
   description: "Runory connects omnichannel intake, CRM, sales, scheduling, dispatch, field execution, payments, and follow-up for home service businesses.",
   path: "/solutions/home-services",

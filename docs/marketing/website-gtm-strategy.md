@@ -1,142 +1,92 @@
 # Runory Website GTM Strategy
 
-Status: Proposed  
-Date: 2026-07-15  
+| Metadata | Value |
+| --- | --- |
+| Status | `active` |
+| Topic | `product` |
+| Applies to | Current website and B4 discovery delivery |
+| Owner | Product / Engineering |
+| Last reviewed | 2026-12-12 |
+| Supersedes | The 2026-07-15 proposed pilot-led website journey |
+| Superseded by | — |
 
-## Purpose
+## Purpose and authority
 
-The Runory website is the primary marketing and conversion surface. It should not replicate product proposals, architecture documents, or engineering references. Its purpose is to communicate value quickly, establish differentiation, and convert qualified SME field service customers into pilot conversations.
+The website helps a repair business discover Runory, understand its reusable capabilities, evaluate a supported solution, and reach a self-serve starting point. SEO and search-enabled Agent discovery are the primary acquisition work. Business development, outbound selling, and a required paid implementation are not the default adoption path.
 
-## Positioning
+This strategy supports the [Product Definition](../product/product-definition.md) and [Agent-first Product Strategy and Delivery Contract](../product/agent-first-product-strategy.md). [Issue #29](https://github.com/franksunye/runory/issues/29) owns the discovery work; [#36](https://github.com/franksunye/runory/issues/36) owns independent Cloud activation; [#43](https://github.com/franksunye/runory/issues/43) coordinates the two workstreams. Planned outcomes must remain distinct from accepted product and release evidence.
 
-Runory is a field service operating system for the Agent era.
+## Positioning and initial audience
 
-Runory combines:
+Runory is a field service operating system for the Agent era. Users should be able to use their own supported Agent to assemble and adapt maintained business assets, then operate the same records and rules through PC web and an installable mobile PWA.
 
-- CRM Pack
-- Sales Pack
-- FSM Pack
-- Omnichannel Intake (Voice, Phone, SMS, Web)
-- External Super Agent operation
+The first content hypothesis is an English-speaking owner, dispatcher, or operations builder at a reactive-repair business with roughly 2–10 field technicians. Start with one plumbing-repair example inside the FSM offer. This is a testable audience and messaging hypothesis, not verified demand volume or a separate product fork.
 
-into one adaptive business system for service companies.
+Explain the concrete job: customer request → work order → appointment → field evidence and review. Show which Packs, configuration, permissions, and human decisions support it. Do not turn a source capability into a claim of accepted full-journey or provider support.
 
-## Website vs Presentation Materials
+## Standard journey
 
-The website and enterprise proposal share the same brand DNA but serve different purposes.
+1. A user or search-enabled Agent finds an original solution explanation, useful template, or reproducible assembly guide.
+2. The page explains the intended user, actual workflow, reusable assets, operating limits, and supported deployment profile.
+3. The visitor evaluates real product evidence or follows the verified installation path. The shared Demo remains protected until an explicitly accepted public evaluation path exists.
+4. The visitor starts the supported self-serve flow. Cloud activation is accepted only after #36 proves a fresh user can create a persistent real work order and appointment without staff setup.
+5. Meaningful repeat use and later subscription adoption feed back into product and commercial decisions.
 
-### Website
+Until a destination passes its gate, state its availability and link only to a verified alternative such as the release index and Agent installation contract. Existing pilot pages may remain as historical or specialist material while their copy is reconciled. They must not become a mandatory prerequisite for using the standard offer. No launch-time or production-readiness promise is inferred from a suggested timeline.
 
-Goal:
+## One evidence-backed content set
 
-- Identify the problem
-- Communicate product value
-- Demonstrate product experience
-- Generate qualified leads
+Reuse existing URLs when they already serve the same purpose:
 
-Style:
+| Asset | What the visitor receives | Evidence and next action |
+| --- | --- | --- |
+| Repair-job solution | The problem, workflow, users, PC/PWA experience, and limits | Actual product screens and supported evaluation/start route |
+| Starting template | Fields, relationships, example records, and supported variation | A matching installed template or clearly disclosed availability |
+| Agent assembly guide | Brief, actual assets, permissions, configuration, verification | Reproducible #38 result and explicit client/transport |
+| Versioned capability reference | Installed operations, dependencies, versions, and constraints | Current contracts and exact release evidence |
 
-- concise
-- visual
-- product-oriented
-- conversion-focused
+Avoid near-identical trade pages or generic AI articles. Expand the set after observed intent and activation evidence. Screenshots and examples must come from the current implementation; label synthetic data.
 
-### Proposal / Architecture Documents
+## Technical discovery contract
 
-Goal:
+- `NEXT_PUBLIC_SITE_URL` is the optional canonical marketing origin. It takes precedence over `NEXT_PUBLIC_APP_URL`, which continues to own application return URLs. Both must be absolute HTTP(S) origins without credentials, path, query, or fragment for marketing use.
+- Preserve the existing `https://runory.vercel.app` fallback until the production canonical domain is verified. A configurable source fix is not proof of the live deployment's settings, domain redirects, crawlability, or index status.
+- Public marketing routes already use `/en` and `/zh`. Canonicals, Open Graph URLs, sitemap locations, language alternates, and machine-readable product links must point to those served URLs rather than the unprefixed locale redirect. English is the `x-default` destination.
+- Include existing public pages only. Do not generate `lastModified` from the current time or deployment time. Add it when a meaningful content revision date is maintained.
+- The sitemap and page alternates describe supported page translations. The existing waterproofing-repair page has English body copy only, so its duplicate /zh URL canonicalizes to /en and is not advertised as a Chinese translation. Locale URLs do not by themselves prove translation completeness or organic performance.
+- Keep application routes, account access, customer access, mobile work, and Demo out of the public sitemap and mark their responses `noindex`. Robots directives are indexing hints; authorization remains the data-access boundary.
+- Demo deployments and Vercel previews do not publish a sitemap or Agent discovery text and reject indexing. Never remove Demo authentication to make an SEO check pass.
+- Public explanation pages remain readable without sign-in. Structured data must describe visible content; never invent prices, ratings, reviews, release status, or customer outcomes.
+- The source-level crawler rule remains `User-agent: *` for permitted public paths. Search crawler controls and model-training crawler controls are separate decisions; this increment does not introduce a new training opt-out policy.
+- `llms.txt` is a concise discovery aid, not an access protocol, client compatibility certificate, or ranking mechanism. It describes the actual stdio MCP transport and accepted preview boundary and links to current contracts.
 
-- explain strategy
-- prove technical credibility
-- support enterprise discussions
+Deployment verification must record the actual canonical origin, redirects, status, rendered metadata, robots, sitemap, private-surface authorization, and any access limitation. Search Console access and indexing are separate checks. Local source tests do not establish those live facts.
 
-Style:
+## Measurement and decisions
 
-- detailed
-- analytical
-- architectural
+Track the funnel with raw counts and explicit unknowns:
 
-## Homepage Principles
+| Stage | Observation |
+| --- | --- |
+| Search visibility | Search Console impressions/clicks by page and query, with nonbrand queries where available |
+| Visits | Actual landing sessions and source attribution; unknown remains unknown |
+| Evaluation | Product evidence or installation/start interactions |
+| Activation | Independent first real work order plus appointment, time to value, and assistance required |
+| Continued use | Meaningful recurring operations by real companies |
 
-The homepage should answer:
+Search clicks and site sessions are different measures. An Agent citation is not a visit or an activated user. Synthetic verification is not organic adoption.
 
-1. What is Runory?
-2. Why is it different?
-3. How does it work?
-4. What can customers achieve?
-5. How can customers start?
+For Agent discovery, repeat the same three neutral search-enabled tasks before and after publication: find request-to-appointment software; find a repair workflow adaptable with the owner's own AI; compare self-serve deployment and customization requirements. Do not name Runory or preload its Skill. Retain prompts, date, Agent/model when known, retrieved URLs, factual accuracy, selections, and failures. Three tasks provide directional evidence only.
 
-## Recommended Homepage Structure
+Review weekly and at each delivery exit. Low exposure calls for crawl/intent investigation; exposure without evaluation calls for promise and usability review; failed activation points to #36; weak repeat use points to #32. No indexing, ranking, citation, or conversion guarantee is made.
 
-1. Hero
+## Presentation
 
-Field service operating system for the Agent era.
+Keep the established warm ivory, near-black typography, orange accent, and restrained product imagery. Explain one practical workflow before architecture. Use real PC and mobile PWA surfaces, concise labels, and an explicit supported next action. Keep deeper implementation and release detail in linked resources and contracts.
 
-2. Market Shift
+## References
 
-Traditional software adds AI internally. Runory is designed for external Super Agents.
-
-3. Product Difference
-
-- Unified CRM + Sales + FSM
-- Agent-native operation
-- Adaptive runtime
-
-4. Product Experience
-
-Show real product surfaces:
-
-- Operations Workspace
-- Mobile Field App
-- Agent Interface
-
-5. End-to-End Service Journey
-
-Intake → CRM → Sales → FSM → Payment → Retention
-
-6. Business Outcomes
-
-- Faster implementation
-- Less administration
-- Better operational control
-- Continuous adaptation
-
-7. Focused Pilot
-
-A mature use case can typically launch in 1–2 weeks.
-
-8. CTA
-
-Start a focused pilot.
-
-## Content Strategy
-
-The website should remain concise. Deep explanations move to Resources:
-
-- Product guides
-- Architecture articles
-- Agent-native software concepts
-- FSM industry insights
-- Technical documentation
-
-## Design Direction
-
-Maintain Runory brand DNA:
-
-- warm ivory background
-- near black typography
-- orange accent
-- premium minimalism
-
-Add website-specific elements:
-
-- product screenshots
-- interactive demonstrations
-- customer scenarios
-- subtle motion
-
-Avoid:
-
-- AI cliché visuals
-- excessive gradients
-- dense text blocks
-- architecture-heavy homepage sections
+- [Google AI search guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
+- [Canonical URL guidance](https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls)
+- [Search Console and Analytics measures](https://developers.google.com/search/docs/monitor-debug/google-analytics-search-console)
+- [OpenAI search and training crawler controls](https://developers.openai.com/api/docs/bots)

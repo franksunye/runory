@@ -1,6 +1,6 @@
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "Governed Business Runtime for External AI Agents",
   description: "See how Runory provides business structure, permissions, deterministic commands, audit, extensions, and cloud-to-local deployment for external AI Agents.",
   path: "/platform",

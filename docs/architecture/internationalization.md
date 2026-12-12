@@ -1,7 +1,14 @@
 # Internationalization Architecture
 
-Status: Accepted for Cloud v0.1
-Date: 2026-06-22
+| Metadata | Value |
+| --- | --- |
+| Status | `active` |
+| Topic | `architecture` |
+| Applies to | Cloud v0.1+ and current public URL routes |
+| Owner | Engineering |
+| Last reviewed | 2026-12-12 |
+| Supersedes | The v0.1 unprefixed public canonical URL decision |
+| Superseded by | — |
 
 ## Decision
 
@@ -11,9 +18,9 @@ Runory is internationalized from the first Cloud release.
 - First additional locale: Simplified Chinese (`zh`).
 - Locale preference is stored in the `runory_locale` cookie and shared across public and authenticated surfaces.
 - Unknown, missing, or unsupported locale values always fall back to English.
-- The document language is rendered server-side as `en` or `zh-CN`; switching language updates the cookie, document language, and current route without losing user state.
+- The URL selects the marketing content locale during static rendering. The current root HTML shell begins with `lang="en"`; LocaleProvider updates it to `en` or `zh-CN` on the client. Full server-rendered root-language alignment remains an explicit follow-up. Switching language updates the cookie, document language, and current route.
 
-The v0.1 website uses unprefixed canonical URLs. Locale-specific URL prefixes and translated SEO alternates are deferred until Runory has an indexed content system. Locale selection must not be encoded in API paths.
+Public marketing pages use `/en` and `/zh` URL prefixes. Unprefixed marketing URLs redirect according to the locale cookie or Accept-Language header, with English as the default. Each translated public page has its own locale-prefixed canonical and reciprocal `en` / `zh-CN` language alternates; `x-default` points to the English page. The sitemap includes the supported translations. English-only page variants canonicalize to English and do not advertise an untranslated /zh variant; the current exception is `/solutions/waterproofing-repair`. The shared public-origin configuration is defined in the [Website GTM Strategy](../marketing/website-gtm-strategy.md). Locale selection must not be encoded in API paths.
 
 ## Code Ownership
 
@@ -65,7 +72,7 @@ Templates may localize navigation labels, dashboard titles, terminology, empty s
 
 - Typed `en` and `zh` locale resources.
 - English default and persisted language switch.
-- Server-rendered document language.
+- URL-selected marketing locale and client-side document-language synchronization; see the remaining root HTML language limit above.
 - Full public website translation for Home, Pricing, Open Source, Header, and Footer.
 
 ### v0.1 completion
@@ -79,7 +86,7 @@ Templates may localize navigation labels, dashboard titles, terminology, empty s
 
 - User profile locale synchronized across devices, with Cookie as anonymous fallback.
 - Locale-aware email templates and notification delivery.
-- Translated documentation routes, `hreflang`, localized sitemap, and optional URL prefixes.
+- Complete translation ownership and server-rendered root HTML language alignment. Public URL prefixes, language alternates, and localized sitemap are already part of the current route contract.
 - Additional locales only after translation ownership and release QA are defined.
 
 ### v0.4 public launch

@@ -1,12 +1,14 @@
 import type { MetadataRoute } from "next";
+import { getPublicSiteOrigin, isPublicDiscoveryEnabled, PRIVATE_DISCOVERY_PATHS } from "@/lib/public-site";
 
 export default function robots(): MetadataRoute.Robots {
-  const base = process.env.NEXT_PUBLIC_APP_URL ?? "https://runory.vercel.app";
+  if (!isPublicDiscoveryEnabled()) return { rules: { userAgent: "*", disallow: "/" } };
+  const base = getPublicSiteOrigin();
   return {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/api/", "/dashboard", "/w/", "/admin/"],
+      disallow: PRIVATE_DISCOVERY_PATHS,
     },
     sitemap: `${base}/sitemap.xml`,
     host: base,

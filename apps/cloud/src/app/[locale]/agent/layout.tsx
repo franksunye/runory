@@ -1,8 +1,8 @@
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "External Super Agent Interface for Service Operations",
-  description: "Connect Codex, ChatGPT, Claude, Cursor, Trae, and enterprise Agents to governed CRM, Sales, scheduling, and FSM capabilities through Runory.",
+  description: "Inspect Runory business capabilities and connect a compatible stdio MCP client using scoped credentials and governed operations.",
   path: "/agent",
   keywords: ["external AI agents", "MCP agent interface", "agent-native business software", "governed AI automation"],
 });

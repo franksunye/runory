@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 import { AgentRuntimeArticlePage } from "@/components/marketing/agent-runtime-article-page";
 
-export const metadata: Metadata = { title: "Agent Token Efficiency | Runory", description: "How governed business runtimes reduce repeated Agent context, code generation, testing, and repair overhead." };
+export const generateMetadata = createMarketingMetadata({ title: "Agent Token Efficiency | Runory", description: "How governed business runtimes reduce repeated Agent context, code generation, testing, and repair overhead.", type: "article", path: "/resources/agent-token-efficiency" });
 type PageProps = { params: Promise<{ locale: string }> };
 
 export default async function Page({ params }: PageProps) {

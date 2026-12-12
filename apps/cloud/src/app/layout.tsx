@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getPublicSiteOrigin, isPublicDiscoveryEnabled } from "@/lib/public-site";
 import "./globals.css";
 import { DEFAULT_LOCALE } from "@/i18n/config";
 import { LocaleProvider } from "@/i18n/locale-provider";
@@ -7,7 +8,8 @@ import PersonaSwitcher from "@/components/PersonaSwitcher";
 import DemoBanner from "@/components/DemoBanner";
 import { isDemoDeploymentConfigured } from "@runory/platform-core";
 
-const siteUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://runory.vercel.app";
+const siteUrl = getPublicSiteOrigin();
+const canIndex = isPublicDiscoveryEnabled();
 const isDemo = isDemoDeploymentConfigured();
 
 export const metadata: Metadata = {
@@ -25,9 +27,8 @@ export const metadata: Metadata = {
     "service operations platform",
   ],
   metadataBase: new URL(siteUrl),
-  alternates: { canonical: "/" },
   manifest: "/manifest.json",
-  robots: { index: !isDemo, follow: !isDemo, googleBot: { index: !isDemo, follow: !isDemo, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 } },
+  robots: { index: canIndex, follow: canIndex, googleBot: { index: canIndex, follow: canIndex, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 } },
   openGraph: {
     title: "Runory | Agent-native Operating System for Service Businesses",
     description:

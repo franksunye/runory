@@ -40,6 +40,7 @@ Runory documentation is organized by topic authority and lifecycle rather than b
 
 - [Product Definition](product/product-definition.md) — canonical Agent-first product boundary, positioning and strategic objective.
 - [Agent-first Product Strategy and Delivery Contract](product/agent-first-product-strategy.md) — active execution contract: public discovery, independent distribution, Cloud, business assets, governed Agent operation, acceptance benchmark, and bilingual strategic wording for commercial materials.
+- [Website GTM Strategy](marketing/website-gtm-strategy.md) — active SEO/GEO discovery, evaluation, source truth, and supported self-serve adoption contract.
 - [Agent-first Engineering Execution Plan](product/agent-first-engineering-execution-plan.md) — active R&D backlog, pinned baseline, batch order, dependencies, role-task coverage, and candidate/benchmark acceptance gates; the starting point for the next implementation batch.
 - [Repair Quote Review and Handoff](product/repair-quote-review-and-handoff-plan.md) — active bounded work plan: selected working priority, customer hypotheses, reusable engineering assets, backlog, and separate engineering/commercial validation; supports the Product Definition without replacing v0.9 or GA gates.
 - [FSM AI Market Review — 2026-11-24](research/fsm-ai-market-review-2026-11-24.md) — dated market evidence for 2026-05-24–2026-11-24, with source/maturity limits and revised competitive assumptions; informs the work plan and creates no scope by itself.

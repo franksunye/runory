@@ -1,7 +1,6 @@
-import type { Metadata } from "next";
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata: Metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "HVAC Service Software | CRM, Scheduling and FSM",
   description: "Runory connects HVAC intake, customer and equipment context, quoting, maintenance plans, technician scheduling, field execution, and service history.",
   path: "/solutions/hvac",
