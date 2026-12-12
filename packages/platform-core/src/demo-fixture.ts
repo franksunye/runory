@@ -4,7 +4,7 @@ import { createRequestContext } from "./context";
 import { TABLES, businessTable } from "./contracts";
 import { batch, db, ensureSchema, queryAll, queryOne } from "./db";
 import type { DemoFixtureIdentity } from "./demo-provision";
-import { DEMO_MARKER_TABLE, DEMO_PROJECT_ID, DEMO_ROLE_ALIASES, isDemoDeploymentConfigured } from "./demo-session";
+import { DEMO_AVATAR_URLS, DEMO_DISPLAY_NAMES, DEMO_MARKER_TABLE, DEMO_PROJECT_ID, DEMO_ROLE_ALIASES, isDemoDeploymentConfigured } from "./demo-session";
 import { installPack } from "./installer";
 import { createRecord, getRecord, getRecords, updateRecord } from "./metadata";
 import { assignBusinessRole, assignPackPermissionGroup, getPackPermissionGroups } from "./permission-groups";
@@ -17,8 +17,7 @@ import { actOnFieldHandoff, getFieldHandoff } from "./field-handoff";
 import { createVoiceWorkOrder, ingestVoiceEvent, upsertVoiceCall } from "./voice-intake";
 
 const PACKS = ["crm-lite-pack", "fsm-pack", "sales-quote-pack", "voice-intake-poc-pack", "demo-review-pack"] as const;
-const roleNames = { owner: "Alex Morgan · Demo Owner", dispatcher: "Lisa Wang · Demo Dispatcher",
-  technician: "David Park · Demo Technician", viewer: "Demo Viewer" };
+const roleNames = DEMO_DISPLAY_NAMES;
 
 function check(value: unknown): asserts value { if (!value) throw new Error("Demo fixture validation failed"); }
 
@@ -30,16 +29,16 @@ async function identities(identity: DemoFixtureIdentity) {
   await batch([
     { sql: `INSERT INTO ${TABLES.organizations}(id,name,slug,status,created_at,updated_at)
         VALUES(?,?,?,'active',?,?) ON CONFLICT(id) DO NOTHING`,
-      args: [organizationId, "Runory Demo · Synthetic service company", identity.workspaceSlug, createdAt, createdAt] },
+      args: [organizationId, "Acme Service Co.", identity.workspaceSlug, createdAt, createdAt] },
     { sql: `INSERT INTO ${TABLES.workspaces}(id,name,slug,status,created_at,updated_at)
         VALUES(?,?,?,'active',?,?) ON CONFLICT(id) DO NOTHING`,
-      args: [workspaceId, "Runory Demo", identity.workspaceSlug, createdAt, createdAt] },
+      args: [workspaceId, "Acme Service Co.", identity.workspaceSlug, createdAt, createdAt] },
     { sql: `INSERT INTO ${TABLES.workspaceTenants}(workspace_id,organization_id,created_at)
         VALUES(?,?,?) ON CONFLICT(workspace_id) DO NOTHING`, args: [workspaceId, organizationId, createdAt] },
     ...DEMO_ROLE_ALIASES.flatMap(role => [
-      { sql: `INSERT INTO ${TABLES.users}(id,external_id,email,display_name,status,created_at,updated_at)
-          VALUES(?,?,?,?,'active',?,?) ON CONFLICT(id) DO NOTHING`,
-        args: [roleUsers[role], `demo:${identity.instanceId}:${role}`, `${role}.${workspaceId.slice(8)}@runory.invalid`, roleNames[role], createdAt, createdAt] },
+      { sql: `INSERT INTO ${TABLES.users}(id,external_id,email,display_name,avatar_url,status,created_at,updated_at)
+          VALUES(?,?,?,?,?,'active',?,?) ON CONFLICT(id) DO NOTHING`,
+        args: [roleUsers[role], `demo:${identity.instanceId}:${role}`, `${role}.${workspaceId.slice(8)}@runory.invalid`, roleNames[role], DEMO_AVATAR_URLS[role], createdAt, createdAt] },
       { sql: `INSERT INTO ${TABLES.organizationMemberships}(id,organization_id,user_id,role,status,created_at,updated_at)
           VALUES(?,?,?,?,'active',?,?) ON CONFLICT(organization_id,user_id) DO NOTHING`,
         args: [`orgmem_${roleUsers[role]}`, organizationId, roleUsers[role], role === "owner" ? "owner" : "member", createdAt, createdAt] },
@@ -92,29 +91,29 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
   check(voiceGroup);
   await assignPackPermissionGroup(workspaceId, voiceGroup.id, roleUsers.dispatcher, roleUsers.owner);
 
-  // Reuse the Golden Demo's Acme / HVAC story and installed Pack contracts,
+  // Use a fictional service company and the installed Pack contracts,
   // with fresh explicit Demo identities and no legacy seeded completion rows.
-  const company = await record(workspaceId, "company", "domain", "acme.runory.invalid", { name: "Acme Facilities · Demo" });
+  const company = await record(workspaceId, "company", "domain", "northline.runory.invalid", { name: "Northline Property Services" });
   const contact = await record(workspaceId, "contact", "phone", "+12025550142", {
-    name: "Maya Chen · Demo Customer", company_id: company.id,
+    name: "Maya Chen", primary_company_id: company.id,
     // Deliberately no delivery address: voice intake must create no mail intent.
     email: null,
   });
-  const site = await record(workspaceId, "service_site", "name", "Acme Demo Service Site", {
+  const site = await record(workspaceId, "service_site", "name", "Northline Service Depot", {
     company_id: company.id, primary_contact_id: contact.id,
-    address: "42 Demo Service Lane · Synthetic address", city: "Demo City", region: "Demo Region",
-    access_notes: "Synthetic scenario: reception grants access to the rooftop plant room.", status: "active",
+    address: "42 Harbor Lane", city: "Fairview", region: "North district",
+    access_notes: "Check in at reception for access to the rooftop plant room.", status: "active",
   });
   const asset = await record(workspaceId, "asset", "serial_number", "RUNORY-DEMO-HVAC-001", {
-    name: "Rooftop HVAC Unit · Demo", asset_type: "HVAC", company_id: company.id, service_site_id: site.id,
-    status: "active", notes: "Synthetic equipment record. Filter maintenance and cooling diagnostics.",
+    name: "Rooftop HVAC Unit", asset_type: "HVAC", company_id: company.id, service_site_id: site.id,
+    status: "active", notes: "Filter maintenance and cooling diagnostics.",
   });
   const resourceId = `res_${roleUsers.technician}`;
   await batch([{ sql: `INSERT INTO ${TABLES.resources}(id,workspace_id,resource_type,display_name,user_id,active,created_at,updated_at)
     VALUES(?,?,'technician',?,?,1,?,?) ON CONFLICT(id) DO NOTHING`,
     args: [resourceId, workspaceId, roleNames.technician, roleUsers.technician, identity.createdAt, identity.createdAt] }]);
   const technician = await record(workspaceId, "technician", "email", `technician.${workspaceId.slice(8)}@runory.invalid`, {
-    name: "David Park · Demo", skills: "HVAC, Electrical · Synthetic qualification profile", region: "Demo service area",
+    name: roleNames.technician, skills: "HVAC, Electrical", region: "North district",
     availability_status: "available", user_id: roleUsers.technician, resource_id: resourceId,
   });
   check(technician.user_id === roleUsers.technician && technician.resource_id === resourceId);
@@ -123,7 +122,7 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
     `SELECT id,active_version_id FROM ${TABLES.formDefinitions} WHERE workspace_id=? AND form_key='demo-service-deliverable'`, [workspaceId]);
   if (!form?.active_version_id) {
     const published = await publishFormDefinition(workspaceId, {
-      formKey: "demo-service-deliverable", name: "Demo service completion record", schema: { blocks: [
+      formKey: "demo-service-deliverable", name: "Service completion record", schema: { blocks: [
         { block_type: "field", id: "work", field_key: "work_performed", field_type: "text", label: "Work performed", required: true },
         { block_type: "field", id: "result", field_key: "test_result", field_type: "text", label: "Test result", required: true },
         { block_type: "field", id: "parts", field_key: "parts_used", field_type: "text", label: "Parts used" },
@@ -151,12 +150,12 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
   await ingestVoiceEvent(workspaceId, {
     eventId: `demo:${identity.instanceId}:call-analyzed`, providerCallId, eventType: "call_analyzed", status: "analyzed", sequence: 1,
     startedAt: identity.createdAt, endedAt: identity.createdAt, durationSeconds: 64,
-    transcript: "Synthetic demo transcript. Maya: The rooftop unit is not cooling. Agent: I found your service site and equipment history. The service team will review the request before scheduling.",
-    summary: "Demo intake: rooftop cooling issue. Customer/site matched; dispatcher to choose a qualified technician and time window.",
+    transcript: "Maya: The rooftop unit is not cooling. Agent: I found your service site and equipment history. The service team will review the request before scheduling.",
+    summary: "Rooftop cooling issue. Customer and site matched; the dispatcher will choose a technician and time window.",
   });
   const intake = await createVoiceWorkOrder(workspaceId, {
     providerCallId, callerPhone: "+12025550142", contactName: String(contact.name), serviceAddress: String(site.address),
-    serviceCategory: "HVAC", issueDescription: "Demo: rooftop cooling diagnostics", urgency: "high",
+    serviceCategory: "HVAC", issueDescription: "Rooftop cooling diagnostics", urgency: "high",
     confirmedFields: ["serviceAddress", "serviceCategory", "urgency", "issueDescription"],
   }, { provider: "retell", providerCallId, integrationPrincipalId: `demo:${identity.instanceId}:synthetic-intake` }, `demo:${identity.instanceId}:create-intake`);
   const intakeOrder = await getRecord(workspaceId, "work_order", String(intake.workOrderId));
@@ -166,11 +165,11 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
   // 2. A scheduled Visit is directly assigned to the fixed technician account.
   // 3. A second Visit has a genuine command/form history ready for Owner review.
   for (const scenario of [
-    { key: "TODAY", title: "Demo · Inspect rooftop cooling unit", hour: 13, submitted: false },
-    { key: "HANDOFF", title: "Demo · Completed filter maintenance", hour: 9, submitted: true },
+    { key: "TODAY", title: "Inspect rooftop cooling unit", hour: 13, submitted: false },
+    { key: "HANDOFF", title: "Filter maintenance", hour: 9, submitted: true },
   ]) {
     const order = await record(workspaceId, "work_order", "work_order_number", `WO-DEMO-${scenario.key}`, {
-      ...common, title: scenario.title, description: "Synthetic field-service scenario for repeatable product review.",
+      ...common, title: scenario.title, description: "Inspection and maintenance of the rooftop HVAC system.",
     });
     let current = await getRecord(workspaceId, "work_order", String(order.id));
     check(current);
@@ -185,7 +184,7 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
     if (!visits.length) {
       await createVisit(workspaceId, String(order.id), dispatcher, Number(current.aggregate_version), {
         title: scenario.title, technicianId: String(technician.id), scheduledStart: fixtureTime(identity.createdAt, scenario.hour),
-        scheduledEnd: fixtureTime(identity.createdAt, scenario.hour + 1), notes: "Synthetic Demo booking; no external calendar reservation.",
+        scheduledEnd: fixtureTime(identity.createdAt, scenario.hour + 1), notes: "Check in at reception for access to the rooftop plant room.",
       }, `demo:${identity.instanceId}:${scenario.key}:dispatch`);
       visits = await getRecords(workspaceId, "service_visit", { filters: { work_order_id: String(order.id) }, limit: 2 });
     }
@@ -210,8 +209,8 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
     const submitted = await submitForm(workspaceId, {
       formDefinitionId: item.form_definition_id, formVersionId: item.form_version_id, bindingId: item.binding_id,
       workItemId: item.id, subjectType: "service_visit", subjectId: visitId, submittedBy: roleUsers.technician,
-      answers: { work_performed: "Demo record: replaced the air filter and cleaned the condenser coils.",
-        test_result: "Demo reading: cooling output returned to the expected range; no active fault observed.", parts_used: "Synthetic filter kit · 1" },
+      answers: { work_performed: "Replaced the air filter and cleaned the condenser coils.",
+        test_result: "Cooling output returned to the expected range. No active fault observed.", parts_used: "Filter kit · 1" },
     }, `demo:${identity.instanceId}:submit-field-record`);
     if (item.status !== "completed") await completeWorkItem(workspaceId, item.id, fieldActor, item.version, undefined,
       `demo:${identity.instanceId}:complete-deliverable`);

@@ -12,6 +12,10 @@ export default function EarlyAccessBanner() {
   const [dismissed, setDismissed] = useState(true);
 
   useEffect(() => {
+    // The dedicated Demo already identifies itself with a persistent banner.
+    // Keep the normal Early Access notice for Cloud without saving a dismissal
+    // that could affect the user's ordinary workspace on this browser.
+    if (document.body.dataset.runoryDemo === "true") return;
     try {
       setDismissed(localStorage.getItem(STORAGE_KEY) === "1");
     } catch {

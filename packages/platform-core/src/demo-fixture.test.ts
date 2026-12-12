@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
-import { DEMO_PROJECT_ID, createDemoSession, getDemoSessionMetadata } from "./demo-session";
+import { DEMO_AVATAR_URLS, DEMO_DISPLAY_NAMES, DEMO_PROJECT_ID, DEMO_ROLE_ALIASES, createDemoSession, getDemoSessionMetadata } from "./demo-session";
 import { provisionDemoDatabase } from "./demo-provision";
 
 const directory = mkdtempSync(join(tmpdir(), "runory-demo-fixture-"));
@@ -34,15 +34,29 @@ it("creates a real replayable four-role Demo with dispatched work and submitted 
   })).rejects.toMatchObject({ code: "FAILED" });
   await expect(provisionDemoDatabase(seedDemoFixture)).resolves.toEqual({ status: "READY" });
   const metadata = await getDemoSessionMetadata();
+  expect(metadata.workspaceName).toBe("Acme Service Co.");
   expect(metadata.roles.map(role => role.role)).toEqual(["owner", "dispatcher", "technician", "viewer"]);
   const { queryAll, queryOne } = await import("./db");
   const { TABLES, businessTable } = await import("./contracts");
   const ws = metadata.workspaceId;
-  const users = await queryAll<{ id: string; external_id: string; email: string }>(`SELECT id,external_id,email FROM ${TABLES.users}`);
+  const users = await queryAll<{ id: string; external_id: string; email: string; display_name: string; avatar_url: string; updated_at: string }>(
+    `SELECT id,external_id,email,display_name,avatar_url,updated_at FROM ${TABLES.users} ORDER BY id`);
   expect(users).toHaveLength(4);
   expect(users.every(user => user.email.endsWith("@runory.invalid") && user.external_id.startsWith("demo:integration_demo_fixture:"))).toBe(true);
+  for (const role of DEMO_ROLE_ALIASES) {
+    expect(users.find(user => user.external_id.endsWith(`:${role}`))).toMatchObject({ display_name: DEMO_DISPLAY_NAMES[role], avatar_url: DEMO_AVATAR_URLS[role] });
+    expect(metadata.roles.find(item => item.role === role)).toMatchObject({ displayName: DEMO_DISPLAY_NAMES[role], avatarUrl: DEMO_AVATAR_URLS[role] });
+  }
+  const handoffOrder = await queryOne<{ id: string; title: string }>(`SELECT id,title FROM ${businessTable("work_order")} WHERE workspace_id=? AND work_order_number='WO-DEMO-HANDOFF'`, [ws]);
+  expect(handoffOrder?.title).toBe("Filter maintenance");
+  const handoffPath = `/w/${metadata.workspaceSlug}/work-orders/${handoffOrder!.id}?tab=handoff`;
+  expect(metadata.roles.find(role => role.role === "owner")?.redirectPath).toBe(handoffPath);
+  expect(metadata.roles.find(role => role.role === "dispatcher")?.redirectPath).toBe(`/w/${metadata.workspaceSlug}/calls`);
+  expect(metadata.roles.find(role => role.role === "technician")?.redirectPath).toBe(`/w/${metadata.workspaceSlug}/my-work`);
+  expect(metadata.roles.find(role => role.role === "viewer")?.redirectPath).toBe(`/w/${metadata.workspaceSlug}/companies`);
   const { resolveSession } = await import("./auth");
   const ownerSession = await createDemoSession("owner", { ip: "127.0.0.1", userAgent: "fixture-validation" });
+  expect(ownerSession.redirectPath).toBe(handoffPath);
   expect(await resolveSession(ownerSession.sessionToken)).toMatchObject({
     userId: users.find(user => user.external_id.endsWith(":owner"))!.id, authMethod: "session",
   });
@@ -60,8 +74,14 @@ it("creates a real replayable four-role Demo with dispatched work and submitted 
   expect(Number((await queryOne<{ count: number }>(`SELECT COUNT(*) AS count FROM ${TABLES.outboxMessages} WHERE message_type='message_delivery.email'`))?.count)).toBe(0);
   const before = await queryAll(`SELECT id,title,status FROM ${businessTable("work_order")} WHERE workspace_id=? ORDER BY id`, [ws]);
   expect(before).toHaveLength(3);
+  expect(before.map(order => order.title).sort()).toEqual(["Filter maintenance", "HVAC: Rooftop cooling diagnostics", "Inspect rooftop cooling unit"]);
+  const company = await queryOne<{ id: string; name: string }>(`SELECT id,name FROM ${businessTable("company")} WHERE workspace_id=?`, [ws]);
+  expect(company?.name).toBe("Northline Property Services");
+  expect(await queryOne<{ name: string; primary_company_id: string }>(`SELECT name,primary_company_id FROM ${businessTable("contact")} WHERE workspace_id=?`, [ws]))
+    .toEqual({ name: "Maya Chen", primary_company_id: company!.id });
   const populate = vi.fn(seedDemoFixture);
   await expect(provisionDemoDatabase(populate)).resolves.toEqual({ status: "ALREADY_READY" });
   expect(populate).not.toHaveBeenCalled();
   expect(await queryAll(`SELECT id,title,status FROM ${businessTable("work_order")} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(before);
+  expect(await queryAll(`SELECT id,external_id,email,display_name,avatar_url,updated_at FROM ${TABLES.users} ORDER BY id`)).toEqual(users);
 }, 120_000);

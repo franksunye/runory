@@ -12,6 +12,7 @@ import { acceptFormSubmission, createFormBinding, publishFormDefinition, reviseF
 import { installModule } from "./installer";
 import { createRecord, updateRecord, deleteRecord } from "./metadata";
 import { runMigrations } from "./migrations";
+import { assignPackPermissionGroup, getPackPermissionGroups, syncPackPermissionGroups } from "./permission-groups";
 import { completeWorkItem } from "./workflow";
 
 const workspaceId = genId("ws");
@@ -35,12 +36,12 @@ beforeAll(async () => {
     [orgId, "Workshop", orgId, ts, ts]);
   await execute(`INSERT INTO ${TABLES.workspaceTenants} (workspace_id,organization_id,created_at) VALUES (?,?,?)`, [workspaceId, orgId, ts]);
   for (const [id, name] of [[userId, principal.displayName], [technicianId, "Jordan Park"]]) {
-    await execute(`INSERT INTO ${TABLES.users} (id,external_id,display_name,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)`,
-      [id, id, name, ts, ts]);
+    await execute(`INSERT INTO ${TABLES.users} (id,external_id,display_name,avatar_url,status,created_at,updated_at) VALUES (?,?,?,?,'active',?,?)`,
+      [id, id, name, id === userId ? "/test/owner.svg" : "/test/technician.svg", ts, ts]);
     await execute(`INSERT INTO ${TABLES.workspaceMemberships} (id,workspace_id,user_id,role,status,created_at,updated_at) VALUES (?,?,?,'admin','active',?,?)`,
       [genId("membership"), workspaceId, id, ts, ts]);
   }
-  for (const name of ["contact","asset","work-order","service-visit","service-report"]) {
+  for (const name of ["company","contact","service-site","asset","work-order","service-visit","service-report"]) {
     await installModule(workspaceId, "runory." + name);
   }
   await repairWorkspaceCommandContracts(workspaceId);
@@ -100,7 +101,7 @@ describe("field report handoff", () => {
     const before = await getFieldHandoff(agent, workOrderId);
     expect(before).toMatchObject({workOrder: {asset: {id: assetId, name: "Cooling unit 4"}}, canPrepare: true, canPublish: false});
     expect(before.sources).toMatchObject([{visitId, submissionId, submittedBy: "Jordan Park", revision: 1,
-      workPerformed: "Replaced the worn seal.", result: "", resultFieldKey: null, photos: [{id: validPhoto, name: "after.jpg"}], draft: null}]);
+      submittedByAvatarUrl: "/test/technician.svg", workPerformed: "Replaced the worn seal.", result: "", resultFieldKey: null, photos: [{id: validPhoto, name: "after.jpg"}], draft: null}]);
 
     const prepare = {action: "prepare", submissionId} as const;
     const readOnly = createRequestContext({...agent, principal: {...agent.principal!, apiKeyScopes: ["workspace:read"]}});
@@ -109,7 +110,7 @@ describe("field report handoff", () => {
     const [prepared, retry] = await Promise.all([actOnFieldHandoff(agent, workOrderId, prepare), actOnFieldHandoff(agent, workOrderId, prepare)]);
     expect(prepared).toEqual(retry);
     expect(prepared.sources[0].draft).toMatchObject({version: 1, status: "draft", summary: before.sources[0].workPerformed,
-      resolution: "", preparedByType: "api_key", preparedByName: "Dispatch assistant", reportId: null});
+      resolution: "", preparedByType: "api_key", preparedByName: "Dispatch assistant", preparedByAvatarUrl: null, reportId: null});
     const publish = {action: "publish", submissionId, expectedVersion: 1, summary: "Seal replaced.", resolution: ""} as const;
     await expect(actOnFieldHandoff(agent, workOrderId, publish)).rejects.toThrow();
     await expect(actOnFieldHandoff(orgAdmin, workOrderId, {...publish, action: "save"})).rejects.toThrow();
@@ -154,11 +155,38 @@ describe("field report handoff", () => {
     await expect(getFieldHandoff(wrongTenant, a.workOrderId)).rejects.toThrow();
     const prepared = await actOnFieldHandoff(owner, a.workOrderId, prepare);
     expect(prepared.sources[0].resultFieldKey).toBe("test_result");
-    expect(prepared.sources[0].draft).toMatchObject({resolution: "24 V measured.", preparedByType: "user", preparedByName: principal.displayName});
+    expect(prepared.sources[0].draft).toMatchObject({resolution: "24 V measured.", preparedByType: "user", preparedByName: principal.displayName, preparedByAvatarUrl: "/test/owner.svg"});
     await reviseFormSubmission(workspaceId, a.submissionId, technicianId, "Correct the reading");
     expect((await getFieldHandoff(owner, a.workOrderId)).sources).toEqual([]);
     await expect(actOnFieldHandoff(owner, a.workOrderId, {action: "publish", submissionId: a.submissionId,
       expectedVersion: 1, summary: "Wiring", resolution: "24 V"})).rejects.toThrow(/source/i);
+  });
+  it("shows persisted customer context only when the reviewing role may read each linked record", async () => {
+    const { workOrderId } = await fieldVisit({ work_performed: "Replaced the filter." });
+    const customer = await createRecord(workspaceId, "company", { name: "Northline Facilities" });
+    const site = await createRecord(workspaceId, "service_site", { name: "Northline service depot", address: "Test service address", company_id: customer.id });
+    await updateRecord(workspaceId, "work_order", workOrderId, { company_id: customer.id, service_site_id: site.id, work_order_number: "WO-1042" });
+    expect((await getFieldHandoff(owner, workOrderId)).workOrder).toMatchObject({
+      number: "WO-1042", customer: { id: customer.id, name: "Northline Facilities" }, site: { id: site.id, name: "Northline service depot" },
+    });
+
+    const readerId = genId("usr"), ts = now();
+    await execute(`INSERT INTO ${TABLES.users} (id,external_id,display_name,status,created_at,updated_at) VALUES (?,?,'Report reviewer','active',?,?)`,
+      [readerId, readerId, ts, ts]);
+    await execute(`INSERT INTO ${TABLES.workspaceMemberships} (id,workspace_id,user_id,role,status,created_at,updated_at) VALUES (?,?,?,'viewer','active',?,?)`,
+      [genId("membership"), workspaceId, readerId, ts, ts]);
+    // This role can inspect operational work but has no customer/site/asset read
+    // grants. The work order's foreign keys must not expose those records.
+    await syncPackPermissionGroups(workspaceId, "handoff-context-test", [{ key: "review", label: "Report review",
+      permissions: ["work_order.triage", "service_visit.read", "service_report.read"] }]);
+    const [group] = await getPackPermissionGroups(workspaceId, "handoff-context-test");
+    await assignPackPermissionGroup(workspaceId, group.id, readerId, userId);
+    const restricted = createRequestContext({ workspaceId, workspaceRole: "viewer", organizationRole: "member",
+      principal: { userId: readerId, displayName: "Report reviewer", email: null, authMethod: "session" } });
+    const view = await getFieldHandoff(restricted, workOrderId);
+    expect(view.workOrder).toMatchObject({ number: "WO-1042", customer: null, site: null, asset: null });
+    expect(view.sources).toHaveLength(1);
+    expect(view.canPrepare).toBe(false);
   });
   it("matches a dispatched requirement's immutable form version and preserves human review of legacy work-order forms", async () => {
     const {workOrderId, visitId, submissionId: unlinked} = await fieldVisit({work_performed: "Sealed the supply line."});

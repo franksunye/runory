@@ -296,6 +296,36 @@ export default function PlanningPage() {
   const selectEntry = (entry: PlanningEntry) => setSelectedId(entry.id);
   const activeLoad = useRef<AbortController | null>(null);
 
+  // The shared Demo keeps its bookings and user edits. Start its calendar on
+  // the sample business day instead of moving stored visits on every login.
+  // A deliberate deep link or a person's date choice always takes precedence.
+  const calendarInteracted = useRef(false);
+  useEffect(() => {
+    if (document.body.dataset.runoryDemo !== "true" || new URLSearchParams(window.location.search).has("date")) return;
+    const controller = new AbortController();
+    const noteInteraction = () => { calendarInteracted.current = true; };
+    document.addEventListener("pointerdown", noteInteraction, { once: true });
+    document.addEventListener("keydown", noteInteraction, { once: true });
+    void apiFetch<{ success: boolean; data?: { workspaceId: string; workspaceSlug: string; showcaseDate?: string } }>(
+      "/api/demo/session", { cache: "no-store", signal: controller.signal },
+    ).then(result => {
+      const data = result.data;
+      if (!result.success || !data || controller.signal.aborted || calendarInteracted.current
+        || (workspaceId !== data.workspaceId && workspaceId !== data.workspaceSlug)
+        || new URLSearchParams(window.location.search).has("date")
+        || !data.showcaseDate || !/^\d{4}-\d{2}-\d{2}$/.test(data.showcaseDate)) return;
+      const date = new Date(`${data.showcaseDate}T00:00:00`);
+      if (Number.isNaN(date.getTime()) || dateKey(date) !== data.showcaseDate) return;
+      setAnchorDate(date);
+      setRangeMode("day");
+    }).catch(() => { /* Ordinary calendar behavior remains available. */ });
+    return () => {
+      controller.abort();
+      document.removeEventListener("pointerdown", noteInteraction);
+      document.removeEventListener("keydown", noteInteraction);
+    };
+  }, [workspaceId]);
+
   // Deep links from a work record open the same entry in its local calendar day.
   useEffect(() => {
     const followLink = () => {

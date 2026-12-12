@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { ArrowUpRight, Camera, Check, CircleCheck, ClipboardList, FileText, LoaderCircle, Pencil, Smartphone } from "lucide-react";
+import { ArrowUpRight, Bot, Camera, Check, CircleCheck, ClipboardList, FileText, LoaderCircle, Pencil, Smartphone } from "lucide-react";
 import type { FieldHandoffAction, FieldHandoffSource, FieldHandoffView } from "@runory/platform-core";
 import { useI18n } from "@/i18n/locale-provider";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { fieldRecordLabel, fieldRecordStatus } from "@/components/forms/field-record-label";
+import UserAvatar from "@/components/UserAvatar";
 import styles from "./customer-handoff.module.css";
 
 const words = {
@@ -16,7 +17,8 @@ const words = {
     retry: "Try again", noSource: "Waiting for a field record", archive: "Browse reports for this work order", noSourceDetail: "A submitted completion record from a visit on this work order will appear here.",
     source: "Technician’s field record", select: "Choose a field record", agent: "Authorized Agent", member: "Team member", work: "Work performed", result: "Recorded result", noResult: "No result recorded",
     noWork: "No work description recorded", photos: "Attached evidence", visit: "Open visit", record: "Source record", submitted: "Submitted",
-    equipment: "Work order equipment", report: "Customer report", history: "Handoff activity", draft: "Draft", published: "Published",
+    equipment: "Equipment", customer: "Customer", site: "Service site", workOrder: "Work order", serviceReport: "Service report", preparedBy: "Prepared by",
+    report: "Customer report", history: "Handoff activity", draft: "Draft", published: "Published",
     prepare: "Prepare draft", prepared: "Report drafted from the field record", started: "Field record submitted",
     beforeDraft: "Ready to prepare a report", beforeDraftDetail: "The draft uses the work and result recorded in this submission.", waitingDraft: "Waiting for an authorized user or Agent to prepare the report.",
     summary: "Work summary", resolution: "Service result", noResolution: "No result recorded", reportLink: "Open published report",
@@ -35,7 +37,8 @@ const words = {
     retry: "重试", noSource: "等待现场提交", archive: "查看本工单的服务报告", noSourceDetail: "技师提交这张工单的上门完工记录后，便可在这里核对并起草客户报告。",
     source: "技师现场记录", select: "选择现场记录", agent: "获授权的 Agent", member: "团队成员", work: "现场处理", result: "现场结果", noResult: "未记录结果",
     noWork: "未填写现场处理", photos: "随记录提交的附件", visit: "打开上门记录", record: "来源表单", submitted: "已提交",
-    equipment: "工单关联设备", report: "客户报告", history: "交接记录", draft: "草稿", published: "已发布",
+    equipment: "设备", customer: "客户", site: "服务地点", workOrder: "工单", serviceReport: "服务报告", preparedBy: "起草人",
+    report: "客户报告", history: "交接记录", draft: "草稿", published: "已发布",
     prepare: "起草报告", prepared: "已根据现场记录起草报告", started: "已提交现场记录",
     beforeDraft: "可以起草客户报告", beforeDraftDetail: "从这次现场提交的处理内容和结果生成草稿。", waitingDraft: "等待获授权的人员或 Agent 起草报告。",
     summary: "处理摘要", resolution: "维修结果", noResolution: "未记录结果", reportLink: "打开已发布报告",
@@ -79,6 +82,11 @@ function stamp(value: string, locale: string) {
   return date.toLocaleString(locale, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+function reportDate(value: string, locale: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+}
+
 function ReportText({ summary, resolution, labels }: Pick<Editor, "summary" | "resolution"> & { labels: Labels }) {
   return <dl className={styles.answers}>
     <div><dt>{labels.summary}</dt><dd>{summary || "—"}</dd></div>
@@ -95,7 +103,10 @@ function SubmittedRecord({ source, workspaceId, locale, labels }: {
     <header className={styles.sectionHeading}><Smartphone size={17} aria-hidden/><h2>{labels.source}</h2></header>
     <div className={styles.sourceBody}>
       <div className={styles.sourceHead}>
-        <div><strong>{source.submittedBy || source.visitTitle}</strong><time dateTime={source.submittedAt}>{stamp(source.submittedAt, locale)}</time></div>
+        <div className={styles.person}>
+          {source.submittedBy && <UserAvatar name={source.submittedBy} avatarUrl={source.submittedByAvatarUrl} size="md" />}
+          <div><strong>{source.submittedBy || source.visitTitle}</strong><time dateTime={source.submittedAt}>{stamp(source.submittedAt, locale)}</time></div>
+        </div>
         <span className={styles.status} data-tone="done"><Check size={12} aria-hidden/>{labels.submitted}</span>
       </div>
       <dl className={styles.sourceFacts}>
@@ -176,14 +187,17 @@ function CustomerReport({ view, source, workspaceId, url, onUpdate, onRefresh, o
     }
   }
   const events = [
-    { title: labels.started, actor: source.submittedBy, at: source.submittedAt },
-    ...(draft ? [{ title: labels.prepared, actor: draft.preparedByType === "api_key" ? [labels.agent, draft.preparedByName].filter(Boolean).join(" · ") : draft.preparedByName || labels.member, at: draft.preparedAt }] : []),
-    ...(draft?.publishedAt ? [{ title: labels.publishedHistory, actor: null, at: draft.publishedAt }] : []),
+    { title: labels.started, actor: source.submittedBy, avatarUrl: source.submittedByAvatarUrl, human: true, at: source.submittedAt },
+    ...(draft ? [{ title: labels.prepared, actor: draft.preparedByType === "api_key" ? [labels.agent, draft.preparedByName].filter(Boolean).join(" · ") : draft.preparedByName || labels.member,
+      avatarUrl: draft.preparedByAvatarUrl, human: draft.preparedByType === "user", at: draft.preparedAt }] : []),
+    ...(draft?.publishedAt ? [{ title: labels.publishedHistory, actor: null, avatarUrl: null, human: false, at: draft.publishedAt }] : []),
   ];
   return <div className={styles.review}>
     <section className={styles.activity}>
       <header className={styles.sectionHeading}><ClipboardList size={17} aria-hidden/><h2>{labels.history}</h2></header>
-      <ol>{events.map(item => <li key={item.title}><CircleCheck size={15} aria-hidden/><span>{item.title}{item.actor && <small className={styles.actor}>{item.actor}</small>}</span><time dateTime={item.at}>{stamp(item.at, locale)}</time></li>)}</ol>
+      <ol>{events.map(item => <li key={item.title}><CircleCheck size={15} aria-hidden/><span>{item.title}{item.actor && <small className={styles.actor}>
+        {item.human ? <UserAvatar name={item.actor} avatarUrl={item.avatarUrl} size="xs" /> : <Bot size={13} aria-hidden/>}{item.actor}
+      </small>}</span><time dateTime={item.at}>{stamp(item.at, locale)}</time></li>)}</ol>
     </section>
     <section className={styles.report} aria-busy={working}>
       <header className={styles.reportHead}>
@@ -194,8 +208,14 @@ function CustomerReport({ view, source, workspaceId, url, onUpdate, onRefresh, o
       </header>
       {draft ? <>
         <div className={styles.paper}>
+          <div className={styles.paperMeta}><span>{labels.serviceReport}</span><time dateTime={draft.preparedAt}>{reportDate(draft.preparedAt, locale)}</time></div>
           <h3>{view.workOrder.title}</h3>
-          {view.workOrder.asset && <p className={styles.asset}>{labels.equipment} · <Link href={`/w/${encodeURIComponent(workspaceId)}/assets/${encodeURIComponent(view.workOrder.asset.id)}`}>{view.workOrder.asset.name || view.workOrder.asset.id}</Link></p>}
+          {view.workOrder.customer && <p className={styles.customer}><Link href={`/w/${encodeURIComponent(workspaceId)}/companies/${encodeURIComponent(view.workOrder.customer.id)}`}>{view.workOrder.customer.name || labels.customer}</Link></p>}
+          {(view.workOrder.number || view.workOrder.asset || view.workOrder.site) && <dl className={styles.context}>
+            {view.workOrder.number && <div><dt>{labels.workOrder}</dt><dd>{view.workOrder.number}</dd></div>}
+            {view.workOrder.site && <div><dt>{labels.site}</dt><dd><Link href={`/w/${encodeURIComponent(workspaceId)}/service-sites/${encodeURIComponent(view.workOrder.site.id)}`}>{view.workOrder.site.name || labels.site}</Link></dd></div>}
+            {view.workOrder.asset && <div><dt>{labels.equipment}</dt><dd><Link href={`/w/${encodeURIComponent(workspaceId)}/assets/${encodeURIComponent(view.workOrder.asset.id)}`}>{view.workOrder.asset.name || labels.equipment}</Link></dd></div>}
+          </dl>}
           {editor ? <form id="handoff-edit-form" onSubmit={event => {
             event.preventDefault();
             if (!stale && view.canPublish) void act({ action: "save", submissionId: source.submissionId, expectedVersion: editor.version, summary: editor.summary, resolution: editor.resolution });
@@ -204,6 +224,10 @@ function CustomerReport({ view, source, workspaceId, url, onUpdate, onRefresh, o
             <label>{labels.summary}<textarea required rows={3} value={editor.summary} disabled={working} onChange={event => setEditor({ ...editor, summary: event.target.value })}/></label>
             <label>{labels.resolution}<textarea rows={3} value={editor.resolution} disabled={working} onChange={event => setEditor({ ...editor, resolution: event.target.value })}/></label>
           </form> : <ReportText summary={draft.summary} resolution={draft.resolution} labels={labels}/>}
+          <div className={styles.preparedBy}>
+            {draft.preparedByType === "user" ? <UserAvatar name={draft.preparedByName || labels.member} avatarUrl={draft.preparedByAvatarUrl} size="sm" /> : <Bot size={20} aria-hidden/>}
+            <div><span>{labels.preparedBy}</span><strong>{draft.preparedByType === "api_key" ? [labels.agent, draft.preparedByName].filter(Boolean).join(" · ") : draft.preparedByName || labels.member}</strong></div>
+          </div>
         </div>
         {(stale || notice?.kind === "conflict") && editor && <div className={styles.conflict} role="alert">
           <strong>{labels.stale}</strong> {labels.changed}

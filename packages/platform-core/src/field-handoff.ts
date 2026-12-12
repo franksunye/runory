@@ -19,6 +19,7 @@ export interface FieldHandoffDraft {
   resolution: string;
   preparedByType: "api_key" | "user";
   preparedByName: string | null;
+  preparedByAvatarUrl: string | null;
   preparedAt: string;
   updatedAt: string;
   publishedAt: string | null;
@@ -33,6 +34,7 @@ export interface FieldHandoffSource {
   formName: string;
   submittedAt: string;
   submittedBy: string | null;
+  submittedByAvatarUrl: string | null;
   workPerformed: string;
   result: string;
   resultFieldKey: "test_result" | "system_status_after_service" | null;
@@ -41,7 +43,14 @@ export interface FieldHandoffSource {
 }
 
 export interface FieldHandoffView {
-  workOrder: { id: string; title: string; asset: { id: string; name: string } | null };
+  workOrder: {
+    id: string;
+    title: string;
+    number: string | null;
+    asset: { id: string; name: string } | null;
+    customer: { id: string; name: string } | null;
+    site: { id: string; name: string } | null;
+  };
   canPrepare: boolean;
   canPublish: boolean;
   sources: FieldHandoffSource[];
@@ -55,6 +64,7 @@ interface SourceRow {
   formName: string;
   submittedAt: string;
   submittedBy: string | null;
+  submittedByAvatarUrl: string | null;
   authorId: string | null;
   workItem: string | null;
   answers: string;
@@ -64,6 +74,7 @@ interface SourceRow {
   resolution: string;
   preparedByType: "api_key" | "user";
   preparedByName: string | null;
+  preparedByAvatarUrl: string | null;
   preparedAt: string;
   updatedAt: string;
   publishedAt: string | null;
@@ -119,9 +130,10 @@ async function readSources(workspaceId: string, workOrderId: string, scope: Visi
   const rows = await queryAll<SourceRow>(
     `SELECT candidate.id AS submissionId, t.id AS visitId, t.title AS visitTitle, candidate.revision_number AS revision,
             def.name AS formName, candidate.submitted_at AS submittedAt, u.display_name AS submittedBy,
+            u.avatar_url AS submittedByAvatarUrl,
             candidate.submitted_by AS authorId, candidate.work_item_id AS workItem, candidate.answers_json AS answers,
             v.schema_json AS schema, d.version, d.summary, d.resolution, d.prepared_by_type AS preparedByType,
-            d.prepared_by_name AS preparedByName, d.prepared_at AS preparedAt,
+            d.prepared_by_name AS preparedByName, preparer.avatar_url AS preparedByAvatarUrl, d.prepared_at AS preparedAt,
             d.updated_at AS updatedAt, d.published_at AS publishedAt, d.report_id AS reportId
      FROM ${businessTable("service_visit")} t
      JOIN ${TABLES.formSubmissions} candidate ON candidate.workspace_id=t.workspace_id AND candidate.subject_type='service_visit' AND candidate.subject_id=t.id
@@ -130,6 +142,7 @@ async function readSources(workspaceId: string, workOrderId: string, scope: Visi
      LEFT JOIN ${TABLES.formBindings} b ON b.workspace_id=candidate.workspace_id AND b.id=candidate.binding_id AND b.form_definition_id=def.id
      LEFT JOIN ${TABLES.users} u ON u.id=candidate.submitted_by
      LEFT JOIN ${TABLES.fieldReportDrafts} d ON d.workspace_id=candidate.workspace_id AND d.submission_id=candidate.id AND d.work_order_id=t.work_order_id AND d.visit_id=t.id
+     LEFT JOIN ${TABLES.users} preparer ON d.prepared_by_type='user' AND preparer.id=d.prepared_by_id
      WHERE t.workspace_id=? AND t.work_order_id=? AND candidate.submitted_at IS NOT NULL
        ${softDelete.deletedAt ? "AND t.deleted_at IS NULL" : ""}
        ${visibility.rowFilterSql ? "AND (" + visibility.rowFilterSql + ")" : ""}
@@ -172,10 +185,11 @@ async function readSources(workspaceId: string, workOrderId: string, scope: Visi
     sources.push({
       submissionId: row.submissionId, visitId: row.visitId, visitTitle: row.visitTitle || row.visitId,
       revision: row.revision, formName: row.formName, submittedAt: row.submittedAt,
-      submittedBy: row.submittedBy, workPerformed, result, resultFieldKey, photos,
+      submittedBy: row.submittedBy, submittedByAvatarUrl: row.submittedByAvatarUrl, workPerformed, result, resultFieldKey, photos,
       draft: row.version == null ? null : {
         version: row.version, status: row.reportId ? "published" : "draft", summary: row.summary,
         resolution: row.resolution, preparedByType: row.preparedByType, preparedByName: row.preparedByName,
+        preparedByAvatarUrl: row.preparedByAvatarUrl,
         preparedAt: row.preparedAt, updatedAt: row.updatedAt,
         publishedAt: row.publishedAt, reportId: row.reportId,
       },
@@ -193,12 +207,20 @@ export async function getFieldHandoff(ctx: RequestContext, workOrderId: string):
   if (!await getObject(workspaceId, "work_order")) throw new NotFoundError("Work order unavailable.");
   const work = await getRecord(workspaceId, "work_order", workOrderId, { visibilityScope: scope });
   if (!work) throw new NotFoundError("Work order unavailable.");
-  let asset: FieldHandoffView["workOrder"]["asset"] = null;
-  if (typeof work.asset_id === "string" && work.asset_id && await getObject(workspaceId, "asset")) {
-    const record = await getRecord(workspaceId, "asset", work.asset_id, { visibilityScope: scope });
-    if (record) asset = {id: String(record.id), name: String(record.name || record.id)};
+  // Related context is independently permission-filtered. A readable work order
+  // must not turn its linked customer or service site into an access bypass.
+  async function linkedRecord(object: string, id: unknown) {
+    if (typeof id !== "string" || !id || !await getObject(workspaceId, object)) return null;
+    const record = await getRecord(workspaceId, object, id, { visibilityScope: scope });
+    return record ? { id: String(record.id), name: String(record.name || "") } : null;
   }
-  const workOrder = {id: workOrderId, title: String(work.title || workOrderId), asset};
+  const [asset, customer, site] = await Promise.all([
+    linkedRecord("asset", work.asset_id),
+    linkedRecord("company", work.company_id),
+    linkedRecord("service_site", work.service_site_id),
+  ]);
+  const number = typeof work.work_order_number === "string" && work.work_order_number.trim() ? work.work_order_number.trim() : null;
+  const workOrder = {id: workOrderId, title: String(work.title || number || "Work order"), number, asset, customer, site};
   if (!await getObject(workspaceId, "service_report") || !await getObject(workspaceId, "service_visit")) {
     return {workOrder, canPrepare: false, canPublish: false, sources: []};
   }
