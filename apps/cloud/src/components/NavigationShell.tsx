@@ -677,13 +677,13 @@ export default function NavigationShell({
         {/* Mobile header */}
         <header className="sticky top-0 z-30 flex h-16 items-center border-b border-slate-200/80 bg-white/75 px-4 backdrop-blur-xl md:hidden">
           <button
-            className="grid size-10 place-items-center rounded-lg border border-slate-200 bg-white"
+            className="grid size-10 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white"
             onClick={() => setMobileOpen(true)}
             aria-label={t("workspace.nav.openNav")}
           >
             <Menu size={20} />
           </button>
-          <span className="ml-3 font-bold">{workspaceName || "Runory"}</span>
+          <span className="ml-3 min-w-0 truncate font-bold" title={workspaceName}>{workspaceName || "Runory"}</span>
         </header>
 
         <div className={`mx-auto px-4 py-7 sm:px-7 lg:px-10 lg:py-9 ${administrationContext ? "max-w-[1180px]" : "max-w-[1280px]"}`}>

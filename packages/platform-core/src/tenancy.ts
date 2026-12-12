@@ -1,3 +1,4 @@
+import { isSafeWorkspaceSlug } from "./workspace-slug";
 import { batch, genId, now, queryAll, queryOne } from "./db";
 import { TABLES } from "./contracts";
 import { provisionEntitlement } from "./entitlements";
@@ -275,7 +276,9 @@ export async function listUserWorkspaces(userId: string, workspaceId?: string): 
   return rows.map((r) => ({
     workspaceId: r.workspace_id,
     workspaceName: r.workspace_name,
-    workspaceSlug: r.workspace_slug,
+    // An old email-derived slug can change on first access. Use the
+    // stable route ID until getWorkspace repairs it, even for parallel reads.
+    workspaceSlug: isSafeWorkspaceSlug(r.workspace_slug) ? r.workspace_slug : r.workspace_id,
     workspaceStatus: r.workspace_status,
     organizationId: r.organization_id,
     organizationName: r.organization_name,

@@ -60,7 +60,7 @@ export default function FieldSetup({ workspaceId }: { workspaceId: string }) {
     </div>
     {state?.applied && <p className="text-sm">Starter v{state.applied.version} · FSM v{state.packVersion} · {state.forms.map(f => f.form + " v" + f.version).join(", ")}</p>}
     {state?.applied && !state.configured && <p role="status">{state.blockers.join(" ")}</p>}
-    {self && <p className="text-sm">{self.name} · {self.issue ?? "Linked to your account"}</p>}
+    {self && <p className="text-sm [overflow-wrap:anywhere]">{self.name} · {self.issue ?? "Linked to your account"}</p>}
     {state?.configured && !self && unlinked.length > 0 && <label className="block text-sm">Technician profile
       <select className="app-input mt-1" value={selection} onChange={e => setSelection(e.target.value)}>
         <option value="">New profile</option>
