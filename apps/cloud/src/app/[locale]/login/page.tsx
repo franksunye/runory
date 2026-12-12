@@ -6,6 +6,7 @@ import { ArrowRight, Mail, ShieldCheck, Sparkles } from "lucide-react";
 import { MarketingHeader } from "@/components/marketing-header";
 import { useI18n } from "@/i18n/locale-provider";
 import { apiFetch } from "@/lib/api-fetch";
+import { confirmDeviceDraftSignIn } from "@/lib/mobile-device-draft";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -74,6 +75,7 @@ export default function LoginPage() {
       const json = await res.json();
       if (json.success) {
         // Redirect to dashboard or onboarding
+        confirmDeviceDraftSignIn(json.data.principal.userId);
         router.push("/dashboard");
         router.refresh();
       } else {

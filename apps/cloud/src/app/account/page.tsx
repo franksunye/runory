@@ -21,6 +21,7 @@ import {
 import TrustIndicators from "@/components/TrustIndicators";
 import { useI18n } from "@/i18n/locale-provider";
 import { apiFetch, apiPatch, apiPost } from "@/lib/api-fetch";
+import { clearDeviceDrafts } from "@/lib/mobile-device-draft";
 
 interface WorkspaceEntry {
   workspaceId: string;
@@ -127,6 +128,7 @@ export default function AccountPage() {
   };
 
   const handleLogout = async () => {
+    clearDeviceDrafts();
     await apiPost("/api/auth/logout").catch(() => {});
     // Clear ephemeral UI state per v0.5.1 Spec §7
     try {
@@ -141,6 +143,7 @@ export default function AccountPage() {
   };
 
   const handleLogoutAll = async () => {
+    clearDeviceDrafts();
     await apiPost("/api/auth/sessions").catch(() => {});
     router.push("/login");
     router.refresh();

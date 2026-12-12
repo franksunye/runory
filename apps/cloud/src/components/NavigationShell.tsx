@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import type { NavigationItem } from "@runory/platform-core";
 import type { WorkspaceSurfaceKey } from "@runory/contracts";
 import { useI18n } from "@/i18n/locale-provider";
+import { clearDeviceDrafts } from "@/lib/mobile-device-draft";
 import type { MessageKey } from "@/i18n/messages";
 import UserAvatar from "./UserAvatar";
 import PersonaSwitcher from "./PersonaSwitcher";
@@ -319,6 +320,7 @@ export default function NavigationShell({
   };
 
   const handleLogout = async () => {
+    clearDeviceDrafts();
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", {
