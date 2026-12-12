@@ -204,6 +204,8 @@ export async function expectCommandDeniedFromUi(
     allowedPersonaId: string;
     deniedPersonaId: string;
     recordVisibility: "visible" | "hidden";
+    /** Default is strict permission denial; opt in only when the command conceals an invisible target. */
+    commandDenial?: "permission" | "hidden_record";
     input?: Record<string, unknown>;
     submitUi?: () => Promise<void>;
   },
@@ -273,7 +275,7 @@ export async function expectCommandDeniedFromUi(
   }
 
   // An absent button alone is not denial evidence: send an otherwise valid
-  // command as the denied actor, and require an authorization error.
+  // command as the denied actor and require the exact authorization boundary.
   const response = await page.request.post(
     `/api/workspaces/${options.workspaceId}/commands/${options.commandType}`,
     {
@@ -286,9 +288,17 @@ export async function expectCommandDeniedFromUi(
     },
   );
   const body = await response.json() as { success?: boolean; error?: { code?: string; message?: string } };
-  expect(response.status(), `${options.commandType} API permission denial: ${body.error?.message}`).toBe(403);
   expect(body.success).toBe(false);
-  expect(["PERMISSION_DENIED", "AUTH_FORBIDDEN"]).toContain(body.error?.code);
+  if (options.commandDenial === "hidden_record") {
+    // The eligible actor saw the record/action above, while both denied-actor
+    // GETs proved the record is hidden. Do not accept another 4xx failure.
+    expect(options.recordVisibility).toBe("hidden");
+    expect(response.status(), `${options.commandType} API visibility denial: ${body.error?.message}`).toBe(404);
+    expect(body.error?.code).toBe("NOT_FOUND");
+  } else {
+    expect(response.status(), `${options.commandType} API permission denial: ${body.error?.message}`).toBe(403);
+    expect(["PERMISSION_DENIED", "AUTH_FORBIDDEN"]).toContain(body.error?.code);
+  }
   if (options.objectKey === "work_order") {
     // The field app has its own record detail page, independent of the office toolbar.
     await page.goto("about:blank");

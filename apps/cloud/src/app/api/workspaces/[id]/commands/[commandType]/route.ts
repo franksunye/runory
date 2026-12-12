@@ -58,9 +58,10 @@ import {
   type CommandHandlerResult,
   issueInvoiceFromWorkOrder,
   voidInvoice,
+  getRecord,
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
-import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
+import { successResponse, handleError, getOrCreateRequestId, notFound } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -151,6 +152,27 @@ export async function POST(
       return handleError(new Error("expectedVersion is required for this command"), requestId);
     }
     const expectedVersion = body.expectedVersion ?? 1;
+
+    // The Agent's first-job commands use the same record visibility as the UI.
+    // A known ID (including a related record ID) never grants cross-workspace
+    // or hidden-record access. The Contract Runtime still authorizes execution.
+    if (commandType === "work_order.triage" || commandType === "work_order.create_visit") {
+      const visibilityScope = {
+        userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole,
+      };
+      const targets: Array<[string, unknown]> = [["work_order", body.aggregateId]];
+      if (commandType === "work_order.triage") {
+        if (body.companyId !== undefined) targets.push(["company", body.companyId]);
+        if (body.contactId !== undefined) targets.push(["contact", body.contactId]);
+      } else if (body.technicianId !== undefined) {
+        targets.push(["technician", body.technicianId]);
+      }
+      for (const [objectKey, recordId] of targets) {
+        if (typeof recordId !== "string" || !await getRecord(workspaceId, objectKey, recordId, { visibilityScope })) {
+          return notFound("A command target or related record is not available in this workspace.", ctx.requestId);
+        }
+      }
+    }
 
     const actor: CommandActor = {
       id: ctx.principal?.userId ?? "unknown",
