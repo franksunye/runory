@@ -87,9 +87,12 @@ export default function WorkspaceLayout({
     void loadWorkspaceShell();
     const refreshNavigation = () => { void loadWorkspaceShell(true); };
     const events = [WORKSPACE_NAVIGATION_CHANGED, WORKSPACE_DATA_CHANGED, "focus"];
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") refreshNavigation(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     events.forEach((event) => window.addEventListener(event, refreshNavigation));
     return () => {
       latestLoad.current++;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       events.forEach((event) => window.removeEventListener(event, refreshNavigation));
     };
   }, [loadWorkspaceShell]);
@@ -127,7 +130,7 @@ export default function WorkspaceLayout({
       platformSurfaces={platformSurfaces}
       workspaceId={workspaceRef}
       workspaceName={workspaceName}
-      role={workspaceRole}
+      role={workspaceRole ?? ""}
       currentUser={currentUser}
     >
       <EarlyAccessBanner />

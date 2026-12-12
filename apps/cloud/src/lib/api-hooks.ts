@@ -265,10 +265,19 @@ export function useWorkspaceChangeEvent(workspaceId: string): void {
       );
     };
 
+    // A pre-demotion request may still be in flight. A forced revalidation
+    // supersedes it even when focus returns before that response arrives.
+    const refreshAccess = () => {
+      if (document.visibilityState === "visible") void mutate(`/api/workspaces/${workspaceId}`);
+    };
+    window.addEventListener("focus", refreshAccess);
+    document.addEventListener("visibilitychange", refreshAccess);
     window.addEventListener(WORKSPACE_NAVIGATION_CHANGED, revalidate);
     window.addEventListener(WORKSPACE_DATA_CHANGED, revalidate);
 
     return () => {
+      window.removeEventListener("focus", refreshAccess);
+      document.removeEventListener("visibilitychange", refreshAccess);
       window.removeEventListener(WORKSPACE_NAVIGATION_CHANGED, revalidate);
       window.removeEventListener(WORKSPACE_DATA_CHANGED, revalidate);
     };
