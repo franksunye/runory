@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import NavigationShell from "@/components/NavigationShell";
 import EarlyAccessBanner from "@/components/EarlyAccessBanner";
-import { WORKSPACE_NAVIGATION_CHANGED } from "@/lib/workspace-events";
+import { WORKSPACE_NAVIGATION_CHANGED, WORKSPACE_DATA_CHANGED } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
 import type { NavigationItem } from "@runory/platform-core";
 import type { WorkspaceSurfaceKey } from "@runory/contracts";
@@ -44,7 +44,9 @@ export default function WorkspaceLayout({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
 
-  const loadWorkspaceShell = useCallback(async () => {
+  const latestLoad = useRef(0);
+  const loadWorkspaceShell = useCallback(async (background = false) => {
+    const request = ++latestLoad.current;
     try {
       setError(undefined);
       const [wsRes, navRes] = await Promise.all([
@@ -53,6 +55,7 @@ export default function WorkspaceLayout({
       ]);
       const wsJson = await wsRes.json();
       const navJson = await navRes.json();
+      if (request !== latestLoad.current) return;
       if (wsJson.success) {
         setWorkspaceName(wsJson.data.name);
         setWorkspaceRole(wsJson.data.workspaceRole ?? wsJson.data.organizationRole ?? undefined);
@@ -62,6 +65,7 @@ export default function WorkspaceLayout({
           router.replace(`/w/${wsJson.data.slug}${pathname.slice(prefix.length)}`);
         }
       }
+      if (!wsJson.success) setWorkspaceRole(undefined);
       if (navJson.success) {
         const data = navJson.data as NavigationApiResponse;
         setNavigation(data.items);
@@ -71,18 +75,22 @@ export default function WorkspaceLayout({
         setPlatformSurfaces(data.platformSurfaces ?? []);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("workspace.loadFailed"));
+      if (request !== latestLoad.current) return;
+      setWorkspaceRole(undefined);
+      if (!background) setError(e instanceof Error ? e.message : t("workspace.loadFailed"));
     } finally {
-      setLoading(false);
+      if (request === latestLoad.current) setLoading(false);
     }
   }, [pathname, router, workspaceRef]);
 
   useEffect(() => {
     void loadWorkspaceShell();
-    const refreshNavigation = () => { void loadWorkspaceShell(); };
-    window.addEventListener(WORKSPACE_NAVIGATION_CHANGED, refreshNavigation);
+    const refreshNavigation = () => { void loadWorkspaceShell(true); };
+    const events = [WORKSPACE_NAVIGATION_CHANGED, WORKSPACE_DATA_CHANGED, "focus"];
+    events.forEach((event) => window.addEventListener(event, refreshNavigation));
     return () => {
-      window.removeEventListener(WORKSPACE_NAVIGATION_CHANGED, refreshNavigation);
+      latestLoad.current++;
+      events.forEach((event) => window.removeEventListener(event, refreshNavigation));
     };
   }, [loadWorkspaceShell]);
 

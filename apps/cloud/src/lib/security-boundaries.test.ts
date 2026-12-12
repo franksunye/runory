@@ -112,15 +112,25 @@ it("tracks workspace role changes on detail controls and rejects viewer writes e
   const actor = { externalId: genId("detail"), email: "detail@security.test", displayName: "Detail" };
   const id = (await createWorkspace("Detail roles", undefined, actor)).id;
   const user = (await queryOne<{ id: string }>(`SELECT id FROM ${TABLES.users} WHERE external_id=?`, [actor.externalId]))!;
-  const headers = {cookie:await sessionCookie(user.id)};
+  const headers = { cookie: await sessionCookie(user.id) };
+  const manager = genId("mgr");
+  await execute(`INSERT INTO ${TABLES.organizationMemberships} (id, organization_id, user_id, role, status, created_at, updated_at)
+    SELECT ?, organization_id, ?, 'admin', 'active', ?, ? FROM ${TABLES.workspaceTenants} WHERE workspace_id = ?`,
+    [manager, ownerId, now(), now(), id]);
+  _clearAccessCache();
   const path = "/api/workspaces/" + id;
   const read = async () => (await (await getWorkspaceRoute(request(path,headers),params(id))).json()).data;
   expect((await read()).canWriteWorkspaceRecords).toBe(true);
   for (const role of ["viewer","member","viewer"]) {
-    await execute(`UPDATE ${TABLES.workspaceMemberships} SET role=? WHERE workspace_id=? AND user_id=?`, [role,id,user.id]);
-    _clearAccessCache();
+    const changed = await updateMemberRoute(
+      request(path + "/access/members/" + user.id, { cookie: ownerCookie }, "PATCH", { workspaceRole: role }),
+      { params: Promise.resolve({ id, userId: user.id }) },
+    );
+    expect(changed.status).toBe(200);
     expect((await read()).canWriteWorkspaceRecords).toBe(role === "member");
   }
+  await execute(`DELETE FROM ${TABLES.organizationMemberships} WHERE id=?`, [manager]);
+  _clearAccessCache();
   for (const [method, handler] of [["PUT",putDetail],["PATCH",patchDetail],["DELETE",deleteDetail]] as const) {
     const response = await handler(request(path + "/objects/company/records/item",headers,method,{name:"Blocked"}),
       {params:Promise.resolve({id,objectKey:"company",recordId:"item"})});

@@ -84,7 +84,7 @@ export interface WorkspaceAccessData {
 
 export function useWorkspaceAccess(workspaceId: string) {
   const { data, error, isLoading, isValidating } = useSWR<WorkspaceAccessData>(
-    `/api/workspaces/${workspaceId}`, { revalidateOnFocus: true, focusThrottleInterval: 0 }
+    `/api/workspaces/${workspaceId}`, { revalidateOnFocus: true, focusThrottleInterval: 0, dedupingInterval: 0 }
   );
   return { data, error, isLoading, isValidating };
 }

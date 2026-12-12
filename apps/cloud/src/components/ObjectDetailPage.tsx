@@ -2026,16 +2026,18 @@ export default function ObjectDetailPage({
       {handoffOpen && !editing ? (
         <CustomerHandoffPanel key={workspaceId + "/" + recordId} workspaceId={workspaceId} workOrderId={recordId} onDirtyChange={setHandoffDirty} />
       ) : editing && viewConfig ? (
-        <SchemaForm
-          fields={fields}
-          viewConfig={viewConfig}
-          initialValues={record}
-          onSubmit={handleUpdate}
-          onCancel={() => setEditor(null)}
-          submitLabel={submitting ? t("workspace.saving") : t("workspace.save")}
-          workspaceId={workspaceId}
-          readOnlyFields={readOnlyFields}
-        />
+        <fieldset disabled={!writable || submitting} aria-busy={!writable || submitting} className="min-w-0">
+          <SchemaForm
+            fields={fields}
+            viewConfig={viewConfig}
+            initialValues={record}
+            onSubmit={handleUpdate}
+            onCancel={() => setEditor(null)}
+            submitLabel={submitting ? t("workspace.saving") : t("workspace.save")}
+            workspaceId={workspaceId}
+            readOnlyFields={readOnlyFields}
+          />
+        </fieldset>
       ) : (
         <div className="space-y-6">
           <RecordLifecycleBar
