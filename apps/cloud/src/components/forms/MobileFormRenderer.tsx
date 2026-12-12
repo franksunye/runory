@@ -14,17 +14,20 @@
 // inside a form answer (Spec §5.5).  Uploads report real progress via
 // XMLHttpRequest upload events and support explicit, idempotent retry.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FormBlock } from "@runory/contracts";
 import {
   AlertCircle,
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   FileText,
   Film,
   Loader2,
   RefreshCw,
+  Send,
+  Smartphone,
   Upload,
   X,
 } from "lucide-react";
@@ -40,6 +43,7 @@ import {
   deviceDraftSnapshot, discardDeviceDraft, enableDeviceDraft, hasDeviceDraftIdentityChanged, readDeviceDraft, writeDeviceDraft,
   type DeviceDraftLease, type DeviceDraftScope, type DeviceDraftWrite,
 } from "@/lib/mobile-device-draft";
+import styles from "./mobile-form-renderer.module.css";
 
 // ── Internal answer value types ──
 
@@ -114,6 +118,8 @@ export interface MobileFormRendererProps {
   deviceDraft?: { scope: DeviceDraftScope; lease: DeviceDraftLease };
   deviceDraftInitiallyEnabled?: boolean;
   deviceDraftRecoveryWarning?: { incompleteEvidence: number; signatureOmitted: boolean };
+  /** Focused Visit presentation; keeps the same schema, answers and commands. */
+  presentation?: "default" | "field-record";
 }
 
 // ── Helpers ──
@@ -138,6 +144,23 @@ function isImageType(file?: File): boolean {
 
 function isVideoType(file?: File): boolean {
   return !!file && file.type.startsWith("video/");
+}
+
+/** Count configured requirements using the same validation as submission. */
+function requiredProgress(blocks: FormBlock[], answers: Record<string, unknown>) {
+  const requirements = blocks.flatMap((block): FormBlock[] => {
+    if (block.block_type === "checklist") {
+      const values = answers[block.id] as ChecklistBlockAnswer | undefined;
+      return (block.items ?? [])
+        .filter((item) => item.required || (item.note_required_on_fail && checklistItemAnswer(values?.[item.id]).result === "fail"))
+        .map((item) => ({ ...block, items: [item] }));
+    }
+    return block.block_type !== "header" && block.required ? [block] : [];
+  });
+  return {
+    total: requirements.length,
+    complete: requirements.filter((block) => Object.keys(validateMobileFormAnswers([block], answers)).length === 0).length,
+  };
 }
 
 // Pass/Fail/N/A button styles
@@ -189,6 +212,7 @@ export function MobileFormRenderer({
   deviceDraft,
   deviceDraftInitiallyEnabled = false,
   deviceDraftRecoveryWarning,
+  presentation = "default",
 }: MobileFormRendererProps) {
   const [answers, setAnswers] = useState<Record<string, unknown>>(
     initialAnswers ?? {}
@@ -196,11 +220,16 @@ export function MobileFormRenderer({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { t, locale } = useI18n();
   const zh = locale === "zh";
+  const fieldRecord = presentation === "field-record";
   const localized = (value: string | undefined) => fieldRecordLabel(value ?? "", locale);
   const [uploadPolicy, setUploadPolicy] = useState<AttachmentUploadPolicy | null>(null);
   const [uploadPolicyError, setUploadPolicyError] = useState(false);
   const [policyRetry, setPolicyRetry] = useState(0);
   const hasEvidence = schema.blocks.some((block) => block.block_type === "evidence");
+  const [evidenceExpanded, setEvidenceExpanded] = useState<Record<string, boolean>>({});
+  const [deviceExpanded, setDeviceExpanded] = useState(deviceDraftInitiallyEnabled);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [dockHeight, setDockHeight] = useState(0);
 
   useEffect(() => {
     setUploadPolicy(null);
@@ -239,6 +268,22 @@ export function MobileFormRenderer({
   const identityEndedRef = useRef(false);
   const acknowledgedDeviceSnapshot = useRef<string | null>(null);
   const draftEnabled = Boolean(draftContext && onSaveDraft);
+
+  // The focused action dock stays visible without covering the last field or
+  // a validation message, including when translated copy wraps.
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!fieldRecord || !dock || identityEnded) return;
+    const measure = () => setDockHeight(Math.ceil(dock.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [fieldRecord, identityEnded]);
   // Latest answers/saver kept in refs so the save routine is stable and always
   // operates on current state without re-creating on every keystroke.
   const answersRef = useRef(answers);
@@ -715,15 +760,24 @@ export function MobileFormRenderer({
     const error = errors[key];
     const inputId = `field-${block.id}`;
     const isVisitNote = draftContext?.subjectType === "service_visit" && ["work_performed", "test_result"].includes(key);
+    const descriptions = [
+      isVisitNote && key === "work_performed" ? `${inputId}-help` : undefined,
+      error ? `${inputId}-error` : undefined,
+    ].filter(Boolean).join(" ");
+    const inputAccessibility = {
+      "aria-required": Boolean(block.required),
+      "aria-invalid": Boolean(error),
+      "aria-describedby": descriptions || undefined,
+    };
 
     return (
-      <div data-error-key={key}>
+      <div data-error-key={key} className={fieldRecord ? styles.field : undefined}>
         <label
           htmlFor={inputId}
-          className="mb-1.5 flex items-center gap-1 text-sm font-semibold text-slate-700"
+          className={fieldRecord ? styles.fieldLabel : "mb-1.5 flex items-center gap-1 text-sm font-semibold text-slate-700"}
         >
-          {localized(block.label)}
-          {block.required && <span className="text-red-500">*</span>}
+          <span>{localized(block.label)}{!fieldRecord && block.required && <span className="ml-1 text-red-500">*</span>}</span>
+          {fieldRecord && <span className={styles.qualifier}>{block.required ? (zh ? "必填" : "Required") : (zh ? "选填" : "Optional")}</span>}
         </label>
 
         {block.field_type === "text" && isVisitNote && (
@@ -733,10 +787,10 @@ export function MobileFormRenderer({
               rows={4}
               value={(value as string) ?? ""}
               onChange={(e) => setAnswer(key, e.target.value)}
-              aria-describedby={key === "work_performed" ? `${inputId}-help` : undefined}
-              className="app-input w-full resize-y leading-6"
+              {...inputAccessibility}
+              className={fieldRecord ? `${styles.input} ${key === "test_result" ? styles.resultInput : styles.noteInput}` : "app-input w-full resize-y leading-6"}
             />
-            {key === "work_performed" && <p id={`${inputId}-help`} className="mt-1.5 text-xs leading-5 text-slate-500">
+            {key === "work_performed" && <p id={`${inputId}-help`} className={fieldRecord ? styles.fieldHelp : "mt-1.5 text-xs leading-5 text-slate-500"}>
               {zh ? "记录现场处理。如已试机，请写下观察到的结果。" : "Describe the work performed. If you tested the equipment, record what you observed."}
             </p>}
           </>
@@ -748,7 +802,8 @@ export function MobileFormRenderer({
             type="text"
             value={(value as string) ?? ""}
             onChange={(e) => setAnswer(key, e.target.value)}
-            className="app-input min-h-[48px]"
+            {...inputAccessibility}
+            className={fieldRecord ? styles.input : "app-input min-h-[48px]"}
             placeholder={localized(block.label)}
           />
         )}
@@ -764,7 +819,8 @@ export function MobileFormRenderer({
                 e.target.value === "" ? "" : Number(e.target.value)
               )
             }
-            className="app-input min-h-[48px]"
+            {...inputAccessibility}
+            className={fieldRecord ? styles.input : "app-input min-h-[48px]"}
             placeholder={localized(block.label)}
             inputMode="numeric"
           />
@@ -776,7 +832,8 @@ export function MobileFormRenderer({
             type="date"
             value={(value as string) ?? ""}
             onChange={(e) => setAnswer(key, e.target.value)}
-            className="app-input min-h-[48px]"
+            {...inputAccessibility}
+            className={fieldRecord ? styles.input : "app-input min-h-[48px]"}
           />
         )}
 
@@ -785,7 +842,8 @@ export function MobileFormRenderer({
             id={inputId}
             value={(value as string) ?? ""}
             onChange={(e) => setAnswer(key, e.target.value)}
-            className="app-input min-h-[48px]"
+            {...inputAccessibility}
+            className={fieldRecord ? styles.input : "app-input min-h-[48px]"}
           >
             <option value="">{zh ? "请选择…" : "Select…"}</option>
             {(block.options ?? []).map((opt) => (
@@ -801,7 +859,8 @@ export function MobileFormRenderer({
             id={inputId}
             value={value === true ? "true" : value === false ? "false" : ""}
             onChange={(e) => setAnswer(key, e.target.value === "" ? undefined : e.target.value === "true")}
-            className="app-input min-h-[48px]"
+            {...inputAccessibility}
+            className={fieldRecord ? styles.input : "app-input min-h-[48px]"}
           >
             <option value="">{zh ? "请选择…" : "Select…"}</option>
             <option value="true">{zh ? "是" : "Yes"}</option>
@@ -810,7 +869,7 @@ export function MobileFormRenderer({
         )}
 
         {error && (
-          <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-red-600">
+          <p id={`${inputId}-error`} className="mt-1.5 flex items-center gap-1 text-xs font-medium text-red-600">
             <AlertCircle size={12} />
             {error}
           </p>
@@ -910,13 +969,17 @@ export function MobileFormRenderer({
     );
   };
 
-  const renderEvidence = (block: FormBlock) => {
+  const renderEvidence = (block: FormBlock, hideHeading = false) => {
     const files = getEvidenceFiles(block);
     const error = errors[block.id];
     const required = block.required ? (block.required_count ?? 1) : 0;
     const uploadedCount = uploadedEvidenceCount(files);
     const hasDuplicates = files.filter((file) => file.status === "uploaded").length > uploadedCount;
     const isUploading = files.some((f) => f.status === "uploading");
+    const imagesOnly = Boolean(block.accepted_types?.length && block.accepted_types.every((type) => type.startsWith("image/")));
+    const acceptedLabels = block.accepted_types?.map((type) => ({
+      "image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP", "image/heic": "HEIC", "application/pdf": "PDF", "video/mp4": "MP4",
+    }[type] ?? type)).join(", ");
 
     // Gallery input accepts the full server whitelist unless the form author
     // restricted accepted_types. The camera input stays image-only because
@@ -928,7 +991,7 @@ export function MobileFormRenderer({
 
     return (
       <div data-error-key={block.id}>
-        <div className="mb-1.5 flex items-center justify-between">
+        {!hideHeading && <div className="mb-1.5 flex items-center justify-between">
           <label className="flex items-center gap-1 text-sm font-semibold text-slate-700">
             {localized(block.label)}
             {required > 0 && (
@@ -937,7 +1000,7 @@ export function MobileFormRenderer({
               </span>
             )}
           </label>
-        </div>
+        </div>}
 
         {hasDuplicates && <p role="status" className="mb-2 text-xs text-amber-800">
           {zh ? "相同文件只计一次。请选用不同的现场照片或附件。" : "Duplicate files count once. Choose different field photos or files."}
@@ -951,7 +1014,7 @@ export function MobileFormRenderer({
             className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border border-indigo-300 bg-indigo-50 text-sm font-semibold text-indigo-700 active:bg-indigo-100 disabled:opacity-50"
           >
             <Camera size={16} />
-            {zh ? "拍摄照片" : "Take Photo"}
+            {zh ? "拍摄照片" : fieldRecord ? "Take photo" : "Take Photo"}
           </button>
           <button
             type="button"
@@ -960,11 +1023,12 @@ export function MobileFormRenderer({
             className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 active:bg-slate-50 disabled:opacity-50"
           >
             <Upload size={16} />
-            {zh ? "添加附件" : "Attach File"}
+            {zh ? (fieldRecord && imagesOnly ? "选择照片" : "添加附件") : fieldRecord && imagesOnly ? "Choose photo" : "Attach File"}
           </button>
         </div>
 
         <p className="mt-2 text-xs text-slate-500" aria-live="polite">
+          {fieldRecord && acceptedLabels && <span>{acceptedLabels}{zh ? " 格式。" : ". "}</span>}
           {uploadPolicy
             ? (zh ? `每个文件最大 ${uploadPolicy.maxFileSizeBytes / (1024 * 1024)} MiB。` : `Maximum ${uploadPolicy.maxFileSizeBytes / (1024 * 1024)} MiB per file.`)
             : uploadPolicyError ? "Upload limits are unavailable." : "Loading upload limits…"}
@@ -1218,8 +1282,27 @@ export function MobileFormRenderer({
       return <div key={block.id}>{renderHeader(block)}</div>;
     }
 
+    if (fieldRecord && block.block_type === "evidence" && !block.required
+      && getEvidenceFiles(block).length === 0 && !errors[block.id] && !uploadPolicyError) {
+      return (
+        <details key={block.id} className={styles.optionalEvidence} data-evidence-block={block.id}
+          open={evidenceExpanded[block.id] ?? false}
+          onToggle={(event) => {
+            const open = event.currentTarget.open;
+            setEvidenceExpanded((current) => current[block.id] === open ? current : { ...current, [block.id]: open });
+          }}>
+          <summary data-evidence-summary={block.id}>
+            <span className={styles.evidenceIcon}><Camera size={18} aria-hidden /></span>
+            <span className={styles.summaryCopy}><span className={styles.summaryTitle}>{localized(block.label)}</span><span className={styles.summaryHint}>{zh ? "选填 · 尚未添加附件" : "Optional · No attachments added"}</span></span>
+            <ChevronDown size={17} className={styles.chevron} aria-hidden />
+          </summary>
+          <div className={styles.evidenceBody}>{renderEvidence(block, true)}</div>
+        </details>
+      );
+    }
+
     return (
-      <div key={block.id} className="app-card p-4 shadow-sm">
+      <div key={block.id} className={fieldRecord ? styles.card : "app-card p-4 shadow-sm"} data-evidence-block={block.block_type === "evidence" ? block.id : undefined}>
         {block.block_type === "field" && renderField(block)}
         {block.block_type === "checklist" && renderChecklist(block)}
         {block.block_type === "evidence" && renderEvidence(block)}
@@ -1232,16 +1315,33 @@ export function MobileFormRenderer({
 
   // Evidence controls and their handlers also depend on the asynchronous
   // upload policy. Render from current state even when answers have not changed.
-  const renderedBlocks = schema.blocks.map(renderBlock);
+  const renderedBlocks = fieldRecord ? (() => {
+    const result: ReactNode[] = [];
+    let group: FormBlock[] = [];
+    const flush = () => {
+      if (!group.length) return;
+      result.push(<section key={`fields:${group[0].id}`} className={styles.fieldGroup} aria-label={zh ? "记录内容" : "Record details"}>
+        {group.map((block) => <div key={block.id}>{renderField(block)}</div>)}
+      </section>);
+      group = [];
+    };
+    for (const block of schema.blocks) {
+      if (block.block_type === "field") group.push(block);
+      else { flush(); result.push(renderBlock(block)); }
+    }
+    flush();
+    return result;
+  })() : schema.blocks.map(renderBlock);
+  const progress = fieldRecord ? requiredProgress(schema.blocks, answers) : null;
 
   // ── Draft save status indicator (v0.5.1 Spec §5.4) ──
   // Subtle, non-blocking status shown only while a draft is being persisted
   // or after a save has settled. Hidden entirely when auto-save is disabled or
   // before the first save so it never competes with form content for attention.
   const renderDraftIndicator = () => {
-    if (!draftEnabled || draftStatus === "idle") return null;
+    if (!draftEnabled || (!fieldRecord && draftStatus === "idle")) return null;
     let icon: React.ReactNode = null;
-    let text = "";
+    let text = fieldRecord ? (zh ? "草稿" : "Draft") : "";
     let className = "text-slate-400";
     if (draftStatus === "unsaved") {
       text = zh ? "有未保存的更改" : "Unsaved changes";
@@ -1252,26 +1352,51 @@ export function MobileFormRenderer({
       className = "text-indigo-500";
     } else if (draftStatus === "saved") {
       icon = <CheckCircle2 size={12} />;
-      text = t("form.draftSaved");
+      text = fieldRecord ? (zh ? "草稿已保存" : "Draft saved") : t("form.draftSaved");
       className = "text-slate-400";
     } else if (draftStatus === "error") {
       icon = <AlertCircle size={12} />;
       text = t("form.draftSaveFailed");
       className = "text-red-500";
     }
-    return (
-      <div className="flex items-center justify-end px-1 -mt-1 mb-1">
-        <span
-          role="status"
-          aria-live="polite"
-          className={`flex items-center gap-1 text-[11px] font-medium ${className}`}
-        >
-          {icon}
-          {text}
-        </span>
-      </div>
-    );
+    const indicator = <span role="status" aria-live="polite"
+      className={fieldRecord ? `${styles.draftStatus} ${draftStatus === "error" ? styles.statusError : draftStatus === "unsaved" ? styles.statusUnsaved : ""}` : `flex items-center gap-1 text-[11px] font-medium ${className}`}>
+      {icon}{text}
+    </span>;
+    return fieldRecord ? indicator : <div className="flex items-center justify-end px-1 -mt-1 mb-1">{indicator}</div>;
   };
+
+  const deviceChoice = deviceDraft && <label className={fieldRecord ? styles.deviceChoice : "flex min-h-11 items-start gap-3"}>
+    <input type="checkbox" checked={deviceEnabled} className="mt-1 h-5 w-5" onChange={(event) => {
+      const enabled = event.target.checked;
+      setDeviceEnabled(enabled);
+      acknowledgedDeviceSnapshot.current = null;
+      if (enabled) enableDeviceDraft(deviceDraft.scope, deviceDraft.lease);
+      if (!enabled) { discardDeviceDraft(deviceDraft.scope, deviceDraft.lease); setDeviceStatus("idle"); }
+    }} />
+    <span>{zh ? "在此设备保留未发送的输入，最长 24 小时。" : "Keep unsent entries on this device for up to 24 hours."}
+      <span className="mt-1 block text-xs text-slate-500">{zh ? "仅在私人设备开启。照片文件和签名不会保留；退出登录会清除副本。" : "Use a private device. Photo files and signatures are not retained; signing out clears copies."}</span>
+    </span>
+  </label>;
+  const deviceStatusText = deviceEnabled && <p role="status" aria-live="polite" className={`mt-2 text-xs leading-5 ${deviceStatus === "full" || deviceStatus === "unavailable" ? "text-red-600" : "text-slate-600"}`}>
+    {deviceStatus === "saved" ? (zh ? "已保留设备副本，尚未确认提交。" : "Device copy kept. Submission is not confirmed.")
+      : deviceStatus === "server" ? (zh ? "草稿已保存到服务器，设备副本已清除。" : "Draft saved to the server; device copy cleared.")
+      : deviceStatus === "full" || deviceStatus === "unavailable" ? (zh ? "无法保留设备副本。请保持此页面打开并重试服务器保存。" : "Device copy unavailable. Keep this page open and retry the server save.")
+      : deviceStatus === "closed" ? (zh ? "此任务已有提交，请重新载入。" : "This task already has a submission. Reload it.")
+      : deviceStatus === "disabled" ? (zh ? "此设备上的恢复功能已关闭。可重新勾选以开启。" : "Recovery was turned off on this device. Select the option again to enable it.")
+      : (zh ? "设备副本仅用于恢复输入，不会自动提交。" : "Recovery keeps inputs only; it never submits automatically.")}
+  </p>;
+  const deviceRecovery = deviceDraft && (fieldRecord ? <section className={styles.deviceRecovery}>
+    <details data-device-recovery open={deviceExpanded} onToggle={(event) => setDeviceExpanded(event.currentTarget.open)}>
+      <summary><Smartphone size={17} aria-hidden /><span>{zh ? "设备恢复" : "Device recovery"}</span><span className={styles.deviceValue}>{deviceEnabled ? (zh ? "已开启" : "On") : (zh ? "已关闭" : "Off")}</span><ChevronDown size={17} className={styles.chevron} aria-hidden /></summary>
+      <div className={styles.deviceBody}>
+        {deviceChoice}
+        <p>{zh ? "在线登录并确认当前任务权限后，才能选择恢复。恢复输入不会自动保存或提交；后续编辑才会恢复在线草稿保存。" : "Recovery is available after online sign-in and current task access are checked. Restoring inputs does not save or submit them; a later edit resumes online draft saving."}</p>
+        <p>{zh ? "关闭此选项会移除可恢复的输入。" : "Turning this option off removes the recoverable inputs."}</p>
+      </div>
+    </details>
+    {deviceStatusText}
+  </section> : <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">{deviceChoice}{deviceStatusText}</section>);
 
   if (identityEnded) {
     return <section role="alert" className="app-card m-4 p-4 text-sm">
@@ -1283,52 +1408,41 @@ export function MobileFormRenderer({
   }
 
   return (
-    <div className="flex min-h-[100dvh] flex-col">
+    <div className={fieldRecord ? styles.renderer : "flex min-h-[100dvh] flex-col"}
+      data-form-presentation={presentation}
+      style={fieldRecord && dockHeight ? { "--mobile-form-dock-height": `${dockHeight}px` } as CSSProperties : undefined}>
       {/* Form body */}
-      <div className="flex-1 space-y-4 px-4 py-4">
-        {deviceDraft && <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-          <label className="flex min-h-11 items-start gap-3">
-            <input type="checkbox" checked={deviceEnabled} className="mt-1 h-5 w-5" onChange={(event) => {
-              const enabled = event.target.checked;
-              setDeviceEnabled(enabled);
-              acknowledgedDeviceSnapshot.current = null;
-              if (enabled) enableDeviceDraft(deviceDraft.scope, deviceDraft.lease);
-              if (!enabled) { discardDeviceDraft(deviceDraft.scope, deviceDraft.lease); setDeviceStatus("idle"); }
-            }} />
-            <span>{zh ? "在此设备保留未发送的输入，最长 24 小时。" : "Keep unsent entries on this device for up to 24 hours."}
-              <span className="mt-1 block text-xs text-slate-500">{zh ? "仅在私人设备开启。照片文件和签名不会保留；退出登录会清除副本。" : "Use a private device. Photo files and signatures are not retained; signing out clears copies."}</span>
-            </span>
-          </label>
-          {deviceEnabled && <p role="status" aria-live="polite" className={`mt-2 text-xs ${deviceStatus === "full" || deviceStatus === "unavailable" ? "text-red-600" : "text-slate-600"}`}>
-            {deviceStatus === "saved" ? (zh ? "已保留设备副本，尚未确认提交。" : "Device copy kept. Submission is not confirmed.")
-              : deviceStatus === "server" ? (zh ? "草稿已保存到服务器，设备副本已清除。" : "Draft saved to the server; device copy cleared.")
-              : deviceStatus === "full" || deviceStatus === "unavailable" ? (zh ? "无法保留设备副本。请保持此页面打开并重试服务器保存。" : "Device copy unavailable. Keep this page open and retry the server save.")
-              : deviceStatus === "closed" ? (zh ? "此任务已有提交，请重新载入。" : "This task already has a submission. Reload it.")
-              : deviceStatus === "disabled" ? (zh ? "此设备上的恢复功能已关闭。可重新勾选以开启。" : "Recovery was turned off on this device. Select the option again to enable it.")
-              : (zh ? "设备副本仅用于恢复输入，不会自动提交。" : "Recovery keeps inputs only; it never submits automatically.")}
-          </p>}
-        </section>}
+      <div className={fieldRecord ? styles.body : "flex-1 space-y-4 px-4 py-4"}>
+        {!fieldRecord && deviceRecovery}
         {deviceDraftRecoveryWarning && (deviceDraftRecoveryWarning.incompleteEvidence > 0 || deviceDraftRecoveryWarning.signatureOmitted) &&
           <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
             {deviceDraftRecoveryWarning.incompleteEvidence > 0 && (zh ? "部分照片尚未上传，无法从设备副本恢复。请重新选择并上传。 " : "Some photos had not finished uploading and could not be recovered. Select and upload them again. ")}
             {deviceDraftRecoveryWarning.signatureOmitted && (zh ? "请重新填写签名确认。" : "Enter the signature acknowledgement again.")}
           </p>}
-        {renderDraftIndicator()}
+        {fieldRecord ? <div className={styles.formState}>
+          {renderDraftIndicator()}
+          {progress && progress.total > 0 && <span className={styles.requiredProgress} data-required-progress>
+            <strong>{progress.complete} {zh ? "/" : "of"} {progress.total}</strong>{zh ? " 必填已完成" : " required complete"}
+          </span>}
+        </div> : renderDraftIndicator()}
         {(draftStatus === "error" || (deviceDraftInitiallyEnabled && draftStatus === "idle")) && <button type="button" disabled={submitting} onClick={() => { dirtyRef.current = true; void doSaveDraft(); }} className="min-h-11 text-sm font-semibold text-indigo-700">
           {draftStatus === "error" ? (zh ? "重试保存草稿" : "Retry saving draft") : (zh ? "将恢复的输入保存为草稿" : "Save recovered entries as a draft")}
         </button>}
         {renderedBlocks}
+        {fieldRecord && deviceRecovery}
+        {fieldRecord && draftEnabled && <p className={styles.draftHelp}>{zh ? "在线编辑时自动保存草稿。" : "Drafts save as you edit online."}</p>}
       </div>
 
       {/* Sticky submit bar */}
       <div
-        className="sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md"
-        style={{
+        ref={dockRef}
+        className={fieldRecord ? styles.dock : "sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md"}
+        style={fieldRecord ? undefined : {
           paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)",
         }}
       >
         {hasErrors && (
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
+          <p role="alert" className="mb-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
             <AlertCircle size={13} />
             {zh ? "请检查标记的字段后提交。" : "Please fix the highlighted errors before submitting."}
           </p>
@@ -1337,15 +1451,18 @@ export function MobileFormRenderer({
           type="button"
           onClick={handleSubmit}
           disabled={submitting}
-          className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition active:bg-indigo-700 disabled:opacity-50"
+          className={fieldRecord ? styles.submitButton : "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition active:bg-indigo-700 disabled:opacity-50"}
         >
           {submitting ? (
             <Loader2 size={18} className="animate-spin" />
           ) : (
-            <Check size={18} />
+            fieldRecord ? <Send size={18} aria-hidden /> : <Check size={18} />
           )}
-          {submitting ? (zh ? "正在提交…" : "Submitting…") : (zh ? "提交表单" : "Submit Form")}
+          {submitting ? (zh ? "正在提交…" : "Submitting…") : fieldRecord ? (zh ? "提交记录" : "Submit record") : (zh ? "提交表单" : "Submit Form")}
         </button>
+        {fieldRecord && <p className={styles.submitHelp}>{draftContext?.subjectType === "service_visit"
+          ? (zh ? "提交本次记录，然后继续上门工作。" : "Submit this record, then continue your visit.")
+          : (zh ? "完成填写后提交本次记录。" : "Submit this record when it's ready.")}</p>}
       </div>
     </div>
   );

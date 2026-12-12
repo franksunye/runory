@@ -199,7 +199,7 @@ export default function MobileLayout({
   // Workspace account settings live under /m/w/:workspaceId/account.
   // Visit details and field forms have a focused action dock and a back entry.
   const hasExecutionDock = /\/work\/[^/]+\/form\/?$/.test(pathname)
-    || /\/visits\/[^/]+\/?$/.test(pathname);
+    || /\/visits\/[^/]+(?:\/records\/[^/]+)?\/?$/.test(pathname);
   const showBottomNav = Boolean(workspaceId) && !hasExecutionDock;
 
   interface TabDef {

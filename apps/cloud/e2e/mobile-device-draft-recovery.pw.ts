@@ -22,6 +22,14 @@ async function deviceCopies(page: Page) {
     .map(key => JSON.parse(localStorage.getItem(key)!)), storagePrefix);
 }
 
+async function openDeviceRecovery(page: Page) {
+  const disclosure = page.locator("details[data-device-recovery]");
+  await expect(disclosure).toBeVisible();
+  if (await disclosure.getAttribute("open") === null) {
+    await disclosure.locator("summary").click();
+  }
+}
+
 async function fixture(page: Page) {
   const state = {
     userId: "tech-a", access: true, failDraft: true, holdDraft: false,
@@ -46,10 +54,26 @@ async function fixture(page: Page) {
       assignee_type: "user", assignee_id: state.userId, claimed_by: null, form_binding_id: "binding-a", version: 1,
     });
     if (url.pathname === "/api/workspaces/draft-workspace/service-visits/visit-a/execution") return json({requirements: [{
-      id: "requirement-a", form_version_id: "form-version-a", form_key: "job-record",
-      ...(state.submitted ? {submission_id: "submitted-a", submission_status: "submitted"} : {}),
+      id: "requirement-a", label: "Job record", binding_id: "binding-a", form_definition_id: "form-a",
+      form_version_id: "form-version-a", form_key: "job-record", work_item_id: "draft-task",
+      work_item_status: state.completions ? "completed" : "ready",
+      ...(state.submitted ? {submission_id: "submitted-a", submission_status: "submitted", submission_revision: 1, submitted_at: "2026-01-01T01:00:00Z"} : {}),
     }]});
     if (url.pathname === "/api/workspaces/draft-workspace/forms/definitions/job-record") return json({definition: {id: "form-a", form_key: "job-record", name: "Job record", status: "active"}, schema});
+    if (url.pathname === "/api/workspaces/draft-workspace/objects/service_visit/records/visit-a") return json({
+      id: "visit-a", title: "Synthetic maintenance visit", status: "on_site", work_order_id: "order-a",
+    });
+    if (url.pathname === "/api/workspaces/draft-workspace/objects/work_order/records/order-a") return json({
+      id: "order-a", company_id: "customer-a", service_site_id: "site-a",
+    });
+    if (url.pathname === "/api/workspaces/draft-workspace/objects/company/records/customer-a") return json({id: "customer-a", name: "Synthetic customer"});
+    if (url.pathname === "/api/workspaces/draft-workspace/objects/service_site/records/site-a") return json({id: "site-a", name: "Synthetic site"});
+    if (url.pathname === "/api/workspaces/draft-workspace/forms/submissions/submitted-a") return json({
+      id: "submitted-a", workspace_id: "draft-workspace", form_definition_id: "form-a", form_version_id: "form-version-a",
+      binding_id: "binding-a", work_item_id: "draft-task", subject_type: "service_visit", subject_id: "visit-a",
+      status: "submitted", revision_number: 1, submitted_at: "2026-01-01T01:00:00Z", submitted_by: state.userId,
+      answers_json: JSON.stringify(state.submissions.at(-1)?.answers ?? {}), return_reason: null,
+    });
     if (url.pathname.endsWith("/commands/form_submission.save_draft") && request.method() === "POST") {
       state.draftCalls.push(request.postDataJSON());
       if (state.holdDraft) await new Promise<void>(resolve => { state.releaseDraft = resolve; });
@@ -74,6 +98,7 @@ async function fixture(page: Page) {
   await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
   await page.goto(path);
   await expect(page.getByLabel(/^Job notes/)).toBeVisible();
+  await openDeviceRecovery(page);
   // install() keeps time running. Pause after hydration and before edits so a
   // slow second-tab login cannot fire autosave before identity invalidation.
   // Only each test's explicit runFor() calls advance the application timers.
@@ -102,6 +127,7 @@ test("explicit recovery does not replay commands; server draft and final submiss
   await expect(page.getByRole("heading", {name: "Recover entries from this device?"})).toBeVisible();
   await page.getByRole("button", {name: "Recover device entries", exact: true}).click();
   await expect(page.getByLabel(/^Job notes/)).toHaveValue("Recovered job notes");
+  await openDeviceRecovery(page);
   await page.clock.runFor(31_000);
   expect(state.draftCalls).toHaveLength(1);
   expect(state.submissions).toHaveLength(0);
@@ -112,13 +138,15 @@ test("explicit recovery does not replay commands; server draft and final submiss
   await expect(page.getByText("Draft saved to the server; device copy cleared.")).toBeVisible();
   expect((await deviceCopies(page)).every(copy => !copy.snapshot)).toBe(true);
   await page.getByLabel(/^Job notes/).fill("Final reviewed notes");
-  await page.getByRole("button", {name: "Submit Form", exact: true}).click();
+  await page.getByRole("button", {name: "Submit record", exact: true}).click();
   await expect.poll(() => state.submissions.length).toBe(1);
   await expect.poll(() => state.completions).toBe(1);
   expect(state.submissions[0]).toMatchObject({draftSubmissionId: "server-draft-a", formVersionId: "form-version-a", answers: {notes: "Final reviewed notes"}});
   expect((await deviceCopies(page)).every(copy => copy.closed && !copy.snapshot)).toBe(true);
 
-  await page.reload();
+  // The successful field task now opens its focused read-only receipt. Enter
+  // the original form URL again to retain the submitted-recovery closure check.
+  await page.goto(path);
   await expect(page.getByRole("heading", {name: "Recover entries from this device?"})).toHaveCount(0);
   await page.clock.runFor(31_000);
   expect(state.submissions).toHaveLength(1);
@@ -178,6 +206,7 @@ test("account and workspace invalidation remove visible inputs and stop stale wr
   state.userId = "tech-b";
   await page.reload();
   await expect(page.getByLabel(/^Job notes/)).toBeVisible();
+  await openDeviceRecovery(page);
   await page.getByRole("checkbox", {name: /Keep unsent entries/}).check();
   await page.getByLabel(/^Job notes/).fill("Workspace copy");
   state.access = false;
@@ -197,7 +226,7 @@ for (const stage of ["submission", "completion"] as const) {
     state.holdCompletion = stage === "completion";
     await page.getByRole("checkbox", {name: /Keep unsent entries/}).check();
     await page.getByLabel(/^Job notes/).fill("Review before sending");
-    await page.getByRole("button", {name: "Submit Form", exact: true}).click();
+    await page.getByRole("button", {name: "Submit record", exact: true}).click();
     await expect.poll(() => stage === "submission" ? state.submissions.length : state.completions).toBe(1);
 
     const login = await context.newPage();

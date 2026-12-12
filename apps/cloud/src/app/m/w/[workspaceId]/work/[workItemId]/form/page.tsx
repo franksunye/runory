@@ -8,6 +8,7 @@
 // submission then completes the work item.
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -21,6 +22,8 @@ import {
 import type { FormBlock } from "@runory/contracts";
 import { fieldRecordLabel } from "@/components/forms/field-record-label";
 import { MobileFormRenderer } from "@/components/forms/MobileFormRenderer";
+import { FieldRecordContext, MobileFieldRecordFrame } from "@/components/forms/MobileFieldRecordFrame";
+import { loadVisitFieldContext, type VisitFieldContext } from "@/components/forms/visit-field-record-data";
 import { restoreMobileDraftAnswers, transformMobileFormAnswers } from "@/components/forms/mobile-form-answers";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
@@ -104,6 +107,10 @@ function MobileFormPage() {
   const [formVersionId, setFormVersionId] = useState<string | null>(null);
   const [formName, setFormName] = useState<string>("");
   const [schema, setSchema] = useState<FormSchemaData | null>(null);
+  const [visitContext, setVisitContext] = useState<VisitFieldContext | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
+  const [contextFailed, setContextFailed] = useState(false);
+  const [submittedRecordId, setSubmittedRecordId] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     type: "success" | "error";
     message: string;
@@ -144,6 +151,23 @@ function MobileFormPage() {
     []
   );
 
+  const loadContext = useCallback(async (visitId: string, canonicalWorkspaceId?: string) => {
+    const run = loadRun.current;
+    setContextLoading(true);
+    setContextFailed(false);
+    try {
+      const context = await loadVisitFieldContext(workspaceId, visitId, { canonicalWorkspaceId });
+      if (run === loadRun.current) setVisitContext(context);
+    } catch {
+      if (run === loadRun.current) {
+        setVisitContext(null);
+        setContextFailed(true);
+      }
+    } finally {
+      if (run === loadRun.current) setContextLoading(false);
+    }
+  }, [workspaceId]);
+
   // ── Load work item + form definition ──
 
   const load = useCallback(async () => {
@@ -152,6 +176,14 @@ function MobileFormPage() {
     try {
       setState("loading");
       setErrorMessage(null);
+      setWorkItem(null);
+      setFormDefId(null);
+      setFormName("");
+      setSchema(null);
+      setVisitContext(null);
+      setContextLoading(false);
+      setContextFailed(false);
+      setSubmittedRecordId(null);
       setDeviceDraft(undefined);
       setDevicePrompt(null);
       setDeviceRecovered(null);
@@ -181,6 +213,7 @@ function MobileFormPage() {
       const access = accessJson.data;
       const lease = activateDeviceDraftIdentity(access.currentUser!.userId);
       setWorkItem(item);
+      if (item.subject_type === "service_visit" && item.subject_id) void loadContext(item.subject_id, access.id);
 
       // Visits submit against the version pinned by Plan & dispatch, not a
       // later edited active form. Other work items keep the standard active
@@ -203,7 +236,11 @@ function MobileFormPage() {
           throw new Error("The dispatched form snapshot is unavailable. Refresh the visit or contact dispatch.");
         }
         if (requirement.submission_id && ["submitted", "accepted"].includes(requirement.submission_status ?? "")) {
+          setSubmittedRecordId(requirement.submission_id);
           setState(item.status === "completed" ? "success" : "delivery-pending");
+          if (item.status === "completed") {
+            router.replace(`/m/w/${encodeURIComponent(workspaceId)}/visits/${encodeURIComponent(item.subject_id)}/records/${encodeURIComponent(requirement.submission_id)}`);
+          }
           return;
         }
         if (requirement.submission_status === "draft") visitDraftId = requirement.submission_id ?? null;
@@ -343,7 +380,7 @@ function MobileFormPage() {
       );
       setState("error");
     }
-  }, [workspaceId, workItemId]);
+  }, [workspaceId, workItemId, loadContext, router]);
 
   useEffect(() => {
     void load();
@@ -360,6 +397,8 @@ function MobileFormPage() {
       setDraftPrompt(null);
       setDeviceRecovered(null);
       setDeviceDraft(undefined);
+      setVisitContext(null);
+      setSubmittedRecordId(null);
       setErrorMessage(locale === "zh" ? "登录身份已改变，请重新载入后继续。" : "Your sign-in changed. Reload before continuing.");
       setState("error");
     };
@@ -376,7 +415,7 @@ function MobileFormPage() {
 
   // ── Submit handler ──
 
-  const finishTask = useCallback(async (item: WorkItemDetail) => {
+  const finishTask = useCallback(async (item: WorkItemDetail, submissionId?: string | null) => {
     const run = loadRun.current;
     setFinishing(true);
     setErrorMessage(null);
@@ -389,6 +428,9 @@ function MobileFormPage() {
       if (run !== loadRun.current) return;
       notifyWorkspaceDataChanged();
       setState("success");
+      if (item.subject_type === "service_visit" && item.subject_id && submissionId) {
+        router.replace(`/m/w/${encodeURIComponent(workspaceId)}/visits/${encodeURIComponent(item.subject_id)}/records/${encodeURIComponent(submissionId)}`);
+      }
     } catch (error) {
       if (run !== loadRun.current) return;
       setErrorMessage(error instanceof Error ? error.message : t("mobile.errorOccurred"));
@@ -396,7 +438,7 @@ function MobileFormPage() {
     } finally {
       if (run === loadRun.current) setFinishing(false);
     }
-  }, [workspaceId, t]);
+  }, [workspaceId, t, router]);
 
   const handleSubmit = useCallback(async (rawAnswers: Record<string, unknown>) => {
     if (!workItem || !formDefId || !schema || submitting.current) return;
@@ -408,7 +450,7 @@ function MobileFormPage() {
       // An in-flight autosave may have just created the draft we must promote.
       await savingDraft.current;
       if (run !== loadRun.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return;
-      await apiPost(`/api/workspaces/${workspaceId}/forms/submissions`, {
+      const response = await apiPost<{data: {submissionId: string}}>(`/api/workspaces/${workspaceId}/forms/submissions`, {
         formDefinitionId: formDefId,
         subjectType: workItem.subject_type ?? undefined,
         subjectId: workItem.subject_id ?? undefined,
@@ -428,7 +470,9 @@ function MobileFormPage() {
       // A successful submission closes recovery even if completing the task
       // needs a later retry. No form data is ever replayed by recovery itself.
       if (deviceDraft) discardDeviceDraft(deviceDraft.scope, deviceDraft.lease, undefined, true);
-      await finishTask(workItem);
+      const submissionId = response.data?.submissionId ?? null;
+      setSubmittedRecordId(submissionId);
+      await finishTask(workItem, submissionId);
     } catch (error) {
       if (run !== loadRun.current) return;
       showToast("error", error instanceof Error ? error.message : t("mobile.errorOccurred"));
@@ -487,8 +531,13 @@ function MobileFormPage() {
 
   // ── Render ──
 
-  return (
-    <div className="flex min-h-[100dvh] flex-col">
+  const isVisitForm = workItem?.subject_type === "service_visit" && Boolean(workItem.subject_id);
+  const contextText = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const visitHref = isVisitForm
+    ? `/m/w/${encodeURIComponent(workspaceId)}/visits/${encodeURIComponent(workItem!.subject_id!)}`
+    : `/m/w/${encodeURIComponent(workspaceId)}`;
+  const content = (
+    <>
       {/* Toast */}
       {toast && (
         <div
@@ -507,7 +556,7 @@ function MobileFormPage() {
       )}
 
       {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
+      {!isVisitForm && <header className="sticky top-0 z-10 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <button
             onClick={() => router.back()}
@@ -523,10 +572,24 @@ function MobileFormPage() {
             </h1>
           </div>
         </div>
-      </header>
+      </header>}
 
       {/* Body */}
       <div className="flex-1">
+        {isVisitForm && formName && state !== "loading" && state !== "error" && (
+          <FieldRecordContext
+            formName={fieldRecordLabel(formName, locale)}
+            visitTitle={contextText(visitContext?.visit.title)}
+            customerName={contextText(visitContext?.visit.customer_name) || contextText(visitContext?.customer?.name) || contextText(visitContext?.workOrder?.company_name)}
+            siteName={contextText(visitContext?.visit.site_name) || contextText(visitContext?.site?.name)}
+          >
+            {contextLoading && <p role="status" className="mt-3 text-xs text-slate-500">{locale === "zh" ? "正在读取上门信息…" : "Loading visit context…"}</p>}
+            {contextFailed && <div role="status" className="mt-3 text-sm text-slate-600">
+              {locale === "zh" ? "暂时无法读取上门信息。" : "Visit context could not be loaded."}
+              <button type="button" onClick={() => void loadContext(workItem!.subject_id!)} className="ml-1 inline-flex min-h-11 items-center px-2 font-medium text-indigo-700 underline">{t("mobile.retry")}</button>
+            </div>}
+          </FieldRecordContext>
+        )}
         {state === "loading" && (
           <div className="flex flex-col items-center justify-center py-20">
             <Loader2 size={28} className="animate-spin text-slate-400" />
@@ -569,12 +632,15 @@ function MobileFormPage() {
               try {
                 const {data: item} = await apiFetch<{data: WorkItemDetail}>(`/api/workspaces/${workspaceId}/my-work/${workItemId}`, {cache: "no-store"});
                 if (run !== loadRun.current) return;
-                await finishTask(item);
+                await finishTask(item, submittedRecordId);
               } catch (error) {
                 if (run !== loadRun.current) return;
                 setErrorMessage(error instanceof Error ? error.message : t("mobile.errorOccurred"));
               }
             }}>{locale === "zh" ? "完成交付任务" : "Finish delivery task"}</button>
+            {isVisitForm && submittedRecordId && <Link className="flex min-h-11 items-center text-sm font-semibold text-indigo-700 underline" href={`${visitHref}/records/${encodeURIComponent(submittedRecordId)}`}>
+              {locale === "zh" ? "查看已提交记录" : "View submitted record"}
+            </Link>}
           </section>
         )}
 
@@ -693,6 +759,7 @@ function MobileFormPage() {
             deviceDraft={deviceDraft}
             deviceDraftInitiallyEnabled={Boolean(deviceRecovered)}
             deviceDraftRecoveryWarning={deviceRecovered ?? undefined}
+            presentation={isVisitForm ? "field-record" : "default"}
           />
         )}
 
@@ -707,6 +774,9 @@ function MobileFormPage() {
             </div>
         )}
       </div>
-    </div>
+    </>
   );
+  return isVisitForm
+    ? <MobileFieldRecordFrame backHref={visitHref}>{content}</MobileFieldRecordFrame>
+    : <div className="flex min-h-[100dvh] flex-col">{content}</div>;
 }

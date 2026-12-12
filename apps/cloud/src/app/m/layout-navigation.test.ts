@@ -58,7 +58,7 @@ describe("workspace mobile account navigation", () => {
     expect(activeLinks.some((link) => link.includes('href="/m/w/repair-one"'))).toBe(false);
   });
 
-  it.each(["visits/visit-one", "work/item-one/form"])("leaves %s to its own execution dock", (path) => {
+  it.each(["visits/visit-one", "visits/visit-one/records/submission-one", "work/item-one/form"])("leaves %s to its own execution dock", (path) => {
     route.pathname = `/m/w/repair-one/${path}`;
     const html = render();
     expect(html).not.toContain('aria-label="common.mobileNavigation"');
