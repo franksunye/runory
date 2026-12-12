@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
-import { loadPackManifest, getInstalledPacks, hasPackDemoData, uninstallPack } from "@runory/platform-core";
+import {
+  loadPackManifest, getInstalledPacks, hasPackDemoData, uninstallPack,
+  getCatalogItemByName, getActiveReleaseForItem, isPackUpdateAvailable,
+} from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 
@@ -19,6 +22,9 @@ export async function GET(
     const manifest = loadPackManifest(packId);
     const installedPacks = await getInstalledPacks(workspaceId);
     const installation = installedPacks.find((p) => p.packId === packId);
+
+    const item = installation ? await getCatalogItemByName(packId, "pack") : null;
+    const stable = item?.status === "active" ? await getActiveReleaseForItem(item.id, "stable") : null;
 
     return successResponse(
       {
@@ -41,7 +47,7 @@ export async function GET(
               demoDataLoadedAt: installation.demoDataLoadedAt,
               installErrorMessage: installation.installErrorMessage,
               demoDataErrorMessage: installation.demoDataErrorMessage,
-              updateAvailable: installation.packVersion !== manifest.version,
+              updateAvailable: isPackUpdateAvailable(installation.packVersion, manifest.version, stable?.version.version),
             }
           : { installed: false },
         demoDataAvailable: hasPackDemoData(packId),

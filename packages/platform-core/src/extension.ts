@@ -284,7 +284,9 @@ export async function previewExtension(workspaceId: string, plan: ExtensionPlan)
 
 // ── Apply Extension ──
 
-export async function applyExtension(workspaceId: string, plan: ExtensionPlan, createdBy: string): Promise<ExtensionVersion> {
+export async function applyExtension(
+  workspaceId: string, plan: ExtensionPlan, createdBy: string, requestId?: string,
+): Promise<ExtensionVersion> {
   const ts = now();
 
   // Validate first
@@ -320,13 +322,14 @@ export async function applyExtension(workspaceId: string, plan: ExtensionPlan, c
   }
 
   const versionId = genId("extv");
+  const changeSummary = plan.description ?? plan.name;
 
   // Create extension version
   writes.push({
     sql: `INSERT INTO ${TABLES.extensionVersions} (id, extension_id, version, manifest_json, diff_json, risk_level, change_summary, created_by, approved_by, applied_at, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [versionId, extId, newVersion, JSON.stringify(plan), JSON.stringify(diff),
-      plan.riskLevel, plan.description ?? plan.name, createdBy, createdBy, ts, ts],
+      plan.riskLevel, changeSummary, createdBy, createdBy, ts, ts],
   });
 
   // Apply each custom field
@@ -448,12 +451,13 @@ export async function applyExtension(workspaceId: string, plan: ExtensionPlan, c
     args: [newVersion, ts, extId, workspaceId],
   });
 
-  // Create audit log
+  // The version and its single audit event commit together. HTTP callers
+  // supply the authenticated actor and request ID for the same event.
   writes.push({
-    sql: `INSERT INTO ${TABLES.auditLogs} (id, workspace_id, actor_type, actor_id, action, entity_type, entity_id, before_json, after_json, extension_version_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO ${TABLES.auditLogs} (id, workspace_id, actor_type, actor_id, action, entity_type, entity_id, before_json, after_json, extension_version_id, request_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [genId("aud"), workspaceId, "agent", createdBy, "extension.apply", "extension", extId,
-      null, JSON.stringify({ plan, version: newVersion }), versionId, ts],
+      null, JSON.stringify({ plan, version: newVersion, riskLevel: plan.riskLevel, changeSummary }), versionId, requestId ?? null, ts],
   });
 
   // Atomic write
@@ -466,7 +470,7 @@ export async function applyExtension(workspaceId: string, plan: ExtensionPlan, c
     manifest: plan,
     diff: diff as unknown as Record<string, unknown>,
     riskLevel: plan.riskLevel,
-    changeSummary: plan.description ?? plan.name,
+    changeSummary,
     createdBy,
     approvedBy: createdBy,
     appliedAt: ts,

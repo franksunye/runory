@@ -26,6 +26,7 @@ import {
 } from "./catalog-registry";
 import { runCatalogValidation } from "./catalog-validation";
 import {
+  isPackUpdateAvailable,
   promoteCatalogRelease,
   deprecateCatalogVersion,
   withdrawCatalogVersion,
@@ -43,6 +44,16 @@ import {
   cancelReleaseRollout,
   listRolloutTargets,
 } from "./catalog-rollout";
+
+it("offers Pack upgrades only for a newer matching stable release", () => {
+  expect(isPackUpdateAvailable("1.1.0", "1.2.0", "1.2.0")).toBe(true);
+  expect(isPackUpdateAvailable("1.2.0-rc.1", "1.2.0", "1.2.0")).toBe(true);
+  expect(isPackUpdateAvailable("1.3.0", "1.2.0", "1.2.0")).toBe(false);
+  expect(isPackUpdateAvailable("1.2.0+build.3", "1.2.0", "1.2.0")).toBe(false);
+  expect(isPackUpdateAvailable("1.1.0", "1.2.0", "1.1.0")).toBe(false);
+  expect(isPackUpdateAvailable("1.1.0", "1.2.0")).toBe(false);
+  expect(isPackUpdateAvailable("unknown", "1.2.0", "1.2.0")).toBe(false);
+});
 
 const dataDir = join(process.cwd(), "data");
 if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });

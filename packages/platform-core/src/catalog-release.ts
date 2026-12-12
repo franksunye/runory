@@ -16,7 +16,19 @@ import {
   type CatalogVersion,
 } from "./catalog-registry";
 import { type PackManifest } from "@runory/contracts";
-import { satisfies as semverSatisfies, compare as semverCompare } from "semver";
+import { satisfies as semverSatisfies, compare as semverCompare, valid as semverValid } from "semver";
+
+// Only offer an upgrade the runtime can actually install. A workspace can
+// already be ahead of the current catalog, e.g. after a release rollback.
+export function isPackUpdateAvailable(
+  installedVersion: string,
+  manifestVersion: string,
+  stableVersion?: string,
+): boolean {
+  return stableVersion === manifestVersion &&
+    !!semverValid(installedVersion) && !!semverValid(manifestVersion) &&
+    semverCompare(manifestVersion, installedVersion) > 0;
+}
 
 // ── Types ──
 

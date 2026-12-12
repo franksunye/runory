@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { extensionPlanSchema, type ExtensionPlan } from "@runory/contracts";
-import { applyExtension, writeAuditEvent, enforceQuota } from "@runory/platform-core";
+import { applyExtension, enforceQuota } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 
@@ -25,24 +25,7 @@ export async function POST(
     }
     const plan = parsed.data as ExtensionPlan;
     if (ctx.organizationId) await enforceQuota(ctx.organizationId, "agent_operations");
-    const version = await applyExtension(workspaceId, plan, ctx.principal!.userId);
-    writeAuditEvent({
-      workspaceId,
-      actorType: "agent",
-      actorId: ctx.principal!.userId,
-      action: "extension.apply",
-      entityType: "extension",
-      entityId: version.extensionId,
-      after: {
-        version: version.version,
-        riskLevel: version.riskLevel,
-        changeSummary: version.changeSummary,
-      },
-      extensionVersionId: version.id,
-      requestId: ctx.requestId,
-    }).catch((err) => {
-      console.error("[audit] Failed to write audit event:", err);
-    });
+    const version = await applyExtension(workspaceId, plan, ctx.principal!.userId, ctx.requestId);
     return successResponse(version, 201, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);
