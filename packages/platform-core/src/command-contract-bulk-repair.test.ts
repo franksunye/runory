@@ -112,4 +112,34 @@ describe("all-Workspace Command Contract repair", () => {
     );
     expect(Number(persisted?.count)).toBe(0);
   });
+
+  it("keeps residual Commands owned by a commandless source visible and blocks bulk repair", async () => {
+    const visitComplete = loadModuleManifest(moduleId).domain!.commands
+      .find((contract) => contract.key === "visit.complete")!;
+    // This Workspace has no Visit module. Simulate an old persisted snapshot
+    // under a source that now declares no Commands, without an ownership clash.
+    await syncWorkspaceCommandContracts(
+      secondWorkspaceId,
+      "platform_service",
+      "runory.service-operations",
+      "0.9.0",
+      [visitComplete],
+    );
+
+    const preflight = await inspectAllWorkspaceCommandContractRepairs();
+    const affected = preflight.workspaces.find((report) => report.workspaceId === secondWorkspaceId)!;
+    expect(affected.sources.some((source) => source.status === "conflict")).toBe(false);
+    expect(affected.orphanedSources).toEqual([{
+      sourceKind: "platform_service",
+      sourceId: "runory.service-operations",
+      sourceVersions: ["0.9.0"],
+      commandKeys: ["visit.complete"],
+    }]);
+    expect(preflight.blockedWorkspaceCount).toBe(1);
+    await expect(repairAllWorkspaceCommandContracts())
+      .rejects.toThrow(/COMMAND_CONTRACT_BULK_REPAIR_BLOCKED.*ws_bulk_second/);
+
+    const unchanged = await inspectAllWorkspaceCommandContractRepairs();
+    expect(unchanged).toEqual(preflight);
+  });
 });
