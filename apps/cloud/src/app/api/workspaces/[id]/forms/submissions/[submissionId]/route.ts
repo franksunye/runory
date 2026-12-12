@@ -1,12 +1,14 @@
 import { NextRequest } from "next/server";
 import {
   getFormSubmission,
+  getRecord,
   acceptFormSubmission,
   returnFormSubmission,
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import {
   successResponse,
+  notFound,
   handleError,
   invalidInput,
   getOrCreateRequestId,
@@ -30,6 +32,12 @@ export async function GET(
     );
 
     const submission = await getFormSubmission(workspaceId, submissionId);
+    if (submission.subject_type === "service_visit" && submission.subject_id) {
+      const visit = await getRecord(workspaceId, "service_visit", submission.subject_id, {
+        visibilityScope: { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
+      });
+      if (!visit) return notFound("Submission not found", ctx.requestId);
+    }
     return successResponse(submission, 200, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);
@@ -50,6 +58,13 @@ export async function POST(
       "member"
     );
 
+    const submission = await getFormSubmission(workspaceId, submissionId);
+    if (submission.subject_type === "service_visit" && submission.subject_id) {
+      const visit = await getRecord(workspaceId, "service_visit", submission.subject_id, {
+        visibilityScope: { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
+      });
+      if (!visit) return notFound("Submission not found", ctx.requestId);
+    }
     const body = (await request.json()) as {
       action: "accept" | "return";
       returnReason?: string;
@@ -78,14 +93,16 @@ export async function POST(
     }
 
     // action === "return"
-    const returnReason = body.returnReason ?? "Returned for revision";
+    const returnReason = typeof body.returnReason === "string" ? body.returnReason.trim() : "";
+    if (!returnReason) return invalidInput("A return reason is required.", ctx.requestId);
     const result = await returnFormSubmission(
       workspaceId,
       submissionId,
       userId,
       returnReason,
       idempotencyKey,
-      ctx.requestId
+      ctx.requestId,
+      { id: userId, type: ctx.principal?.authMethod === "api_key" ? "api_key" : "user" }
     );
     return successResponse(result, 200, ctx.requestId);
   } catch (e) {

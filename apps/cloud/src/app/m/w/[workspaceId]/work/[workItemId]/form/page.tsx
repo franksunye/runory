@@ -119,6 +119,7 @@ function MobileFormPage() {
   // Draft recovery (v0.5.1 Spec §5.4): if a draft submission exists for this
   // work item, we prompt the user before rendering the form. `initialAnswers`
   // is set only when the user chooses to continue from the draft.
+  const [correction, setCorrection] = useState<{ original: string; reason: string } | null>(null);
   const [draftPrompt, setDraftPrompt] = useState<{
     id: string;
     answers: Record<string, unknown>;
@@ -186,6 +187,7 @@ function MobileFormPage() {
       setState("loading");
       setErrorMessage(null);
       setWorkItem(null);
+      setCorrection(null);
       setFormDefId(null);
       setFormName("");
       setSchema(null);
@@ -232,6 +234,7 @@ function MobileFormPage() {
       let resolvedFormKey: string | null = null;
       let resolvedFormVersionId: string | null = null;
       let visitDraftId: string | null = null;
+      let returnedId: string | null = null;
       let pinnedDefinition: string | null = null;
       if (item.instance_id.startsWith("visit_execution:") && item.subject_type === "service_visit" && item.subject_id) {
         void loadContext(item.subject_id, access.id);
@@ -256,7 +259,15 @@ function MobileFormPage() {
           }
           return;
         }
-        if (requirement.submission_status === "draft") visitDraftId = requirement.submission_id ?? null;
+        if (requirement.submission_status === "draft") {
+          visitDraftId = requirement.submission_id;
+          if (!visitDraftId) throw new Error("The field record draft is unavailable.");
+          returnedId = requirement.returned_submission_id ?? null;
+          if (returnedId) {
+            if (!requirement.assigned_to_me) throw new Error("Only the assigned technician can correct this record.");
+            setCorrection({ original: returnedId, reason: requirement.return_reason ?? "" });
+          }
+        }
         pinnedDefinition = requirement.form_definition_id;
         setFormVersionId(requirement.form_version_id);
         resolvedFormVersionId = requirement.form_version_id;
@@ -322,19 +333,26 @@ function MobileFormPage() {
       // 4. Check for an existing draft submission for this work item
       //    (v0.5.1 Spec §5.4: "Online form drafts SHOULD persist server-side").
       //    If one exists, surface a "Continue from draft?" prompt before
-      //    rendering the form. This is best-effort: a failure here never blocks
-      //    the form from rendering.
+      //    rendering the form. Never replace a known Visit draft with a blank form.
       setDraftPrompt(null);
       draftId.current = null;
       setInitialAnswers(undefined);
       try {
         let draft: Record<string, unknown> | undefined;
         if (resolvedFormVersionId && visitDraftId) {
-          const response = await apiFetch<{data: Record<string, unknown>}>(
+          const response = await apiFetch<{success: boolean; data: Record<string, unknown>}>(
             `/api/workspaces/${workspaceId}/forms/submissions/${encodeURIComponent(visitDraftId)}`, {cache: "no-store"},
           );
           if (!current()) return;
-          if (response.data.status === "draft") draft = response.data;
+          draft = response.data;
+          if (!response.success || draft?.status !== "draft" || draft.id !== visitDraftId
+            || draft.workspace_id !== access.id || draft.work_item_id !== item.id
+            || draft.subject_type !== item.subject_type || draft.subject_id !== item.subject_id
+            || draft.binding_id !== item.form_binding_id || draft.form_definition_id !== definition.id
+            || draft.form_version_id !== resolvedFormVersionId || typeof draft.answers_json !== "string"
+            || (returnedId && draft.supersedes_submission_id !== returnedId)) {
+            throw new Error("The stored Visit draft does not match this task.");
+          }
         } else if (!resolvedFormVersionId) {
           const response = await apiFetch<{data: Array<Record<string, unknown>>}>(
             `/api/workspaces/${workspaceId}/forms/submissions?workItemId=${encodeURIComponent(workItemId)}&status=draft`,
@@ -348,14 +366,11 @@ function MobileFormPage() {
           draftId.current = recoveredId;
           const raw = draft.answers_json as string | undefined;
           let parsed: Record<string, unknown> = {};
-          if (raw) {
-            try {
-              parsed = JSON.parse(raw) as Record<string, unknown>;
-            } catch {
-              parsed = {};
-            }
+          if (raw || visitDraftId) {
+            parsed = JSON.parse(raw ?? "") as Record<string, unknown>;
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid draft answers");
           }
-          if (Object.keys(parsed).length > 0) {
+          if (returnedId || Object.keys(parsed).length > 0) {
             setDraftPrompt({
               id: recoveredId,
               answers: parsed,
@@ -367,12 +382,12 @@ function MobileFormPage() {
           }
         }
       } catch {
-        // Draft recovery is best-effort; never block form rendering on it.
+        if (visitDraftId) throw new Error("Unable to load the saved Visit draft. Retry before continuing.");
       }
 
       if (!current()) return;
       if (lease && hasDeviceDraftIdentityChanged(lease)) throw new Error("Your sign-in changed. Reload before continuing.");
-      if (canRecoverDeviceDraft(access, item)) {
+      if (!returnedId && canRecoverDeviceDraft(access, item)) {
         if (!lease) setDeviceNotice("unavailable");
         else {
           const scope: DeviceDraftScope = {
@@ -696,6 +711,14 @@ function MobileFormPage() {
             formName={fieldRecordLabel(formName, locale)}
             context={visitContext}
           >
+            {correction && <aside className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+              <strong>{locale === "zh" ? "退回待修改" : "Correction needed"}</strong>
+              <p className="mt-1 whitespace-pre-wrap break-words">{correction.reason}</p>
+              <p className="mt-1">{locale === "zh" ? "请核对原有记录和照片，如需签名请重新签署。" : "Check the saved answers and photos. Collect any required signature again."}</p>
+              <Link className="inline-flex min-h-11 items-center font-semibold underline" href={visitHref + "/records/" + encodeURIComponent(correction.original)}>
+                {locale === "zh" ? "查看原件" : "View original"}
+              </Link>
+            </aside>}
             {contextLoading && <p role="status" className="mt-3 text-xs text-slate-500">{locale === "zh" ? "正在读取上门信息…" : "Loading visit context…"}</p>}
             {contextFailed && <div role="status" className="mt-3 text-sm text-slate-600">
               {locale === "zh" ? "暂时无法读取上门信息。" : "Visit context could not be loaded."}
@@ -855,12 +878,12 @@ function MobileFormPage() {
               >
                 {t("workspace.workflow.confirm")}
               </button>
-              <button
+              {!correction && <button
                 onClick={handleStartFresh}
                 className="flex min-h-[48px] w-full items-center justify-center rounded-xl border border-slate-200 px-6 text-sm font-semibold text-slate-700 active:bg-slate-100"
               >
                 {t("form.startFresh")}
-              </button>
+              </button>}
             </div>
           </div>
         )}

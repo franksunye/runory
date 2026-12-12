@@ -628,14 +628,29 @@ export async function submitFormHandler(
     ) {
       throw new InvalidInputError("Draft submission does not match this form and subject");
     }
+    // A supervisor may open a revision but cannot delegate it by changing
+    // the POST body. Recheck the stored task in the same transaction.
+    const correction = draft.supersedes_submission_id && draft.subject_type === "service_visit"
+      && draft.work_item_id && await queryOne(
+        `SELECT id FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ? AND instance_id = 'visit_execution:' || subject_id`,
+        [workspaceId, draft.work_item_id],
+      );
+    const taskSql = `SELECT id FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ?
+      AND instance_id = 'visit_execution:' || subject_id AND subject_id = ? AND form_binding_id = ?
+      AND assignee_type = 'user' AND assignee_id = ? AND status != 'cancelled'`;
+    const taskArgs = [workspaceId, draft.work_item_id, draft.subject_id, draft.binding_id, params.submittedBy];
+    if (correction && (!pinned || !await queryOne(taskSql, taskArgs))) {
+      throw new AuthorizationError("Only the assigned technician can submit this Visit correction.");
+    }
     return {
       statements: [
         {
           sql: `UPDATE ${TABLES.formSubmissions}
                 SET status = 'submitted', answers_json = ?, submitted_by = ?, form_version_id = ?,
                     submitted_at = ?, updated_at = ?
-                WHERE id = ? AND workspace_id = ? AND status = 'draft'`,
-          args: [JSON.stringify(params.answers), params.submittedBy, versionRow.id, ts, ts, draft.id, workspaceId],
+                WHERE id = ? AND workspace_id = ? AND status = 'draft'
+                  ${correction ? "AND EXISTS (" + taskSql + ")" : ""}`,
+          args: [JSON.stringify(params.answers), params.submittedBy, versionRow.id, ts, ts, draft.id, workspaceId, ...(correction ? taskArgs : [])],
           expectedRowsAffected: 1,
         },
       ],
@@ -667,9 +682,9 @@ export async function submitFormHandler(
   let revisionNumber = 1;
   if (params.supersedesSubmissionId) {
     const prior = await queryOne<
-      Pick<FormSubmissionRow, "revision_number">
+      FormSubmissionRow
     >(
-      `SELECT revision_number FROM ${TABLES.formSubmissions}
+      `SELECT * FROM ${TABLES.formSubmissions}
        WHERE workspace_id = ? AND id = ?`,
       [workspaceId, params.supersedesSubmissionId]
     );
@@ -678,6 +693,13 @@ export async function submitFormHandler(
         `Prior submission not found: ${params.supersedesSubmissionId}`
       );
     }
+    if (!["submitted", "accepted"].includes(prior.status)
+      || prior.form_definition_id !== params.formDefinitionId
+      || prior.subject_type !== (params.subjectType ?? null) || prior.subject_id !== (params.subjectId ?? null)
+      || prior.work_item_id !== (params.workItemId ?? null) || prior.binding_id !== (params.bindingId ?? null)) {
+      throw new InvalidInputError("A revision requires a matching submitted or accepted original.");
+    }
+    if (pinned) throw new InvalidInputError("Submit the dispatched revision using its draft.");
     await assertSubmissionIsLatest(workspaceId, params.supersedesSubmissionId);
     revisionNumber = prior.revision_number + 1;
   }
@@ -1009,6 +1031,44 @@ export interface ReviseFormSubmissionAggregate {
   reused: boolean;
 }
 
+async function revisionAnswers(workspaceId: string, submission: FormSubmissionRow) {
+  const submissionId = submission.id;
+  let copiedAnswers: Record<string, unknown> = {};
+  try {
+    copiedAnswers = JSON.parse(submission.answers_json) as Record<string, unknown>;
+  } catch {
+    throw new BusinessError(
+      ERROR_CODES.INTERNAL_ERROR,
+      `Cannot revise submission ${submissionId}: stored answers are invalid`,
+      500
+    );
+  }
+  // A signature attests to one immutable answer set. A new revision may carry
+  // forward ordinary answers and evidence, but it must be signed again.
+  const version = await queryOne<Pick<FormDefinitionVersionRow, "schema_json">>(
+    `SELECT schema_json FROM ${TABLES.formDefinitionVersions}
+     WHERE workspace_id = ? AND id = ?`,
+    [workspaceId, submission.form_version_id]
+  );
+  if (version) {
+    try {
+      const schema = JSON.parse(version.schema_json) as FormSchema;
+      for (const block of schema.blocks) {
+        if (block.block_type === "signature") delete copiedAnswers[block.id];
+      }
+    } catch {
+      throw new BusinessError(
+        ERROR_CODES.INTERNAL_ERROR,
+        `Cannot revise submission ${submissionId}: form schema is invalid`,
+        500
+      );
+    }
+  } else {
+    throw new NotFoundError(`Form definition version not found: ${submission.form_version_id}`);
+  }
+  return copiedAnswers;
+}
+
 /**
  * Start an auditable correction without overwriting the submitted record.
  * The previous answers and immutable form version are copied into a new draft
@@ -1084,39 +1144,7 @@ export async function reviseFormSubmissionHandler(
   const ts = now();
   const draftSubmissionId = genId("fsub");
   const revisionNumber = submission.revision_number + 1;
-  let copiedAnswers: Record<string, unknown> = {};
-  try {
-    copiedAnswers = JSON.parse(submission.answers_json) as Record<string, unknown>;
-  } catch {
-    throw new BusinessError(
-      ERROR_CODES.INTERNAL_ERROR,
-      `Cannot revise submission ${submissionId}: stored answers are invalid`,
-      500
-    );
-  }
-  // A signature attests to one immutable answer set. A new revision may carry
-  // forward ordinary answers and evidence, but it must be signed again.
-  const version = await queryOne<Pick<FormDefinitionVersionRow, "schema_json">>(
-    `SELECT schema_json FROM ${TABLES.formDefinitionVersions}
-     WHERE workspace_id = ? AND id = ?`,
-    [workspaceId, submission.form_version_id]
-  );
-  if (version) {
-    try {
-      const schema = JSON.parse(version.schema_json) as FormSchema;
-      for (const block of schema.blocks) {
-        if (block.block_type === "signature") delete copiedAnswers[block.id];
-      }
-    } catch {
-      throw new BusinessError(
-        ERROR_CODES.INTERNAL_ERROR,
-        `Cannot revise submission ${submissionId}: form schema is invalid`,
-        500
-      );
-    }
-  } else {
-    throw new NotFoundError(`Form definition version not found: ${submission.form_version_id}`);
-  }
+  const copiedAnswers = await revisionAnswers(workspaceId, submission);
   return {
     statements: [
       {
@@ -1235,6 +1263,10 @@ export async function returnFormSubmissionHandler(
   returnedBy: string,
   returnReason: string
 ): Promise<CommandHandlerResult<ReturnFormSubmissionAggregate>> {
+  if (typeof returnReason !== "string" || !returnReason.trim()) {
+    throw new InvalidInputError("A return reason is required.");
+  }
+  returnReason = returnReason.trim();
   const ts = now();
 
   const submission = await queryOne<FormSubmissionRow>(
@@ -1255,6 +1287,7 @@ export async function returnFormSubmissionHandler(
   }
   await assertSubmissionIsLatest(workspaceId, submissionId);
 
+  const copiedAnswers = await revisionAnswers(workspaceId, submission);
   const newSubmissionId = genId("fsub");
   const newRevisionNumber = submission.revision_number + 1;
 
@@ -1263,8 +1296,12 @@ export async function returnFormSubmissionHandler(
     {
       sql: `UPDATE ${TABLES.formSubmissions}
             SET status = 'returned', return_reason = ?, updated_at = ?
-            WHERE id = ? AND workspace_id = ? AND status = 'submitted'`,
-      args: [returnReason, ts, submissionId, workspaceId],
+            WHERE id = ? AND workspace_id = ? AND status = 'submitted'
+              AND NOT EXISTS (
+                SELECT 1 FROM ${TABLES.formSubmissions} child
+                WHERE child.workspace_id = ? AND child.supersedes_submission_id = ? AND child.status != 'void'
+              )`,
+      args: [returnReason, ts, submissionId, workspaceId, workspaceId, submissionId],
       expectedRowsAffected: 1,
     },
     // Create new draft submission carrying the prior answers, linked to the chain
@@ -1286,7 +1323,7 @@ export async function returnFormSubmissionHandler(
         submission.subject_id,
         submission.work_item_id,
         newRevisionNumber,
-        submission.answers_json,
+        JSON.stringify(copiedAnswers),
         submissionId,
         ts,
         ts,
@@ -1428,8 +1465,12 @@ export async function acceptFormSubmissionHandler(
     {
       sql: `UPDATE ${TABLES.formSubmissions}
             SET status = 'accepted', accepted_by = ?, accepted_at = ?, updated_at = ?
-            WHERE id = ? AND workspace_id = ? AND status = 'submitted'`,
-      args: [acceptedBy, ts, ts, submissionId, workspaceId],
+            WHERE id = ? AND workspace_id = ? AND status = 'submitted'
+              AND NOT EXISTS (
+                SELECT 1 FROM ${TABLES.formSubmissions} child
+                WHERE child.workspace_id = ? AND child.supersedes_submission_id = ? AND child.status != 'void'
+              )`,
+      args: [acceptedBy, ts, ts, submissionId, workspaceId, workspaceId, submissionId],
       expectedRowsAffected: 1,
     },
   ];

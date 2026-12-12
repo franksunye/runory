@@ -169,7 +169,7 @@ export async function GET(
     const total = result.reduce((count, visit) => count + visit.requirements.length, 0);
     const completed = result.reduce(
       (count, visit) => count + visit.requirements.filter(
-        (requirement) => requirement.workItemStatus === "completed"
+        (requirement) => requirement.workItemStatus === "completed" && ["submitted", "accepted"].includes(requirement.submissionStatus ?? "")
       ).length,
       0
     );

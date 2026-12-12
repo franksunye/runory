@@ -6,7 +6,10 @@ import { installPack, loadPackManifest } from "./installer";
 import { installPackFormContributions } from "./pack-form-contributions";
 import { createRecord, _clearSoftDeleteColumnCache } from "./metadata";
 import { arriveOnSite, cancelVisit, completeVisit, createVisit, startTravel, triageWorkOrder, type CommandActor } from "./fsm-commands";
-import { getFormSubmission, publishFormDefinition, saveFormDraft, submitForm, validateAnswers } from "./forms";
+import {
+  acceptFormSubmission, getFormSubmission, publishFormDefinition, returnFormSubmission,
+  saveFormDraft, submitForm, validateAnswers,
+} from "./forms";
 import { getUserPermissionGroups } from "./permission-groups";
 import { completeWorkItem, completeWorkItemHandler } from "./workflow";
 import { executeCommand, type CommandEnvelope } from "./command-runtime";
@@ -160,6 +163,115 @@ describe("assigned visit deliverable completion authorization", () => {
     dispatcher = { type: "user", id: dispatcherUser!.id };
   });
   afterAll(resetDatabase);
+
+  it("preserves the returned original while the assigned technician corrects a completed task", async () => {
+    const { id: reviewer } = (await queryOne<{ id: string }>(
+      `SELECT id FROM ${TABLES.users} WHERE external_id = 'persona:supervisor'`,
+    ))!;
+    const item = await createDeliverable();
+    const context = {
+      subjectType: "service_visit", subjectId: item.subject_id, workItemId: item.id,
+      bindingId: item.binding_id, formDefinitionId: item.form_definition_id,
+      formVersionId: item.form_version_id, submittedBy: technician.id,
+    };
+    const before = genId("att"), after = genId("att");
+    for (const id of [before, after]) {
+      await execute(
+        `INSERT INTO ${TABLES.attachments}
+           (id, workspace_id, owner_type, owner_id, storage_key, file_name, content_type, uploaded_by, created_at)
+         VALUES (?, ?, 'evidence_block', ?, ?, ?, 'image/jpeg', ?, ?)`,
+        [id, workspaceId, id, id, id + ".jpg", technician.id, now()],
+      );
+    }
+    const evidence = {
+      work_performed: "Inspected seal", system_status_after_service: "needs_followup",
+      "cl-pre-service": {
+        "cl-1": { result: "fail", notes: "Seal worn" }, "cl-2": "na", "cl-3": "pass", "cl-4": "pass",
+      },
+      "evi-photos": { attachments: [before] },
+    };
+    const answers = { ...evidence, "sig-customer": { acknowledged: true, signedBy: "First signer" } };
+    const { submissionId } = await submitForm(workspaceId, { ...context, answers });
+    const original = await getFormSubmission(workspaceId, submissionId);
+    await completeWorkItem(workspaceId, item.id, technician, 1);
+    const task = () => queryOne(
+      `SELECT id, status, version, completed_at FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ?`,
+      [workspaceId, item.id],
+    );
+    const completed = await task();
+    expect(completed).toMatchObject({ status: "completed", version: 2 });
+    const reason = "Add the pressure reading and a photo of the new seal.";
+    await expect(returnFormSubmission(workspaceId, submissionId, technician.id, reason)).rejects.toThrow(/permission/i);
+    const commandId = genId("cmd");
+    const decision = await returnFormSubmission(workspaceId, submissionId, reviewer, reason, commandId);
+    expect(await returnFormSubmission(workspaceId, submissionId, reviewer, reason, commandId)).toEqual(decision);
+    expect(await task()).toEqual(completed);
+    const draft = await getFormSubmission(workspaceId, decision.newSubmissionId);
+    const revision = {
+      revision_number: 2, supersedes_submission_id: submissionId, work_item_id: item.id,
+      binding_id: item.binding_id, form_definition_id: item.form_definition_id,
+      form_version_id: item.form_version_id, subject_type: "service_visit", subject_id: item.subject_id,
+    };
+    expect(draft).toMatchObject({ ...revision, status: "draft" });
+    expect(JSON.parse(draft.answers_json)).toEqual(evidence);
+    const corrected = {
+      ...evidence, work_performed: "Replaced seal. Pressure 2 bar.",
+      "evi-photos": { attachments: [before, after] },
+    };
+    const saved = await saveFormDraft(workspaceId, { ...context, answers: corrected });
+    expect(saved.submissionId).toBe(draft.id);
+    expect(JSON.parse((await getFormSubmission(workspaceId, draft.id)).answers_json)).toEqual(corrected);
+    const signed = { ...corrected, "sig-customer": { acknowledged: true, signedBy: "Second signer" } };
+    const other = await replacementTechnician();
+    for (const workItemId of [item.id, undefined]) {
+      await expect(submitForm(workspaceId, {
+        ...context, submittedBy:other.user_id, workItemId, answers:signed, draftSubmissionId:draft.id,
+      })).rejects.toThrow(/assigned technician|permission/i);
+    }
+    expect((await getFormSubmission(workspaceId, draft.id)).status).toBe("draft");
+    await expect(submitForm(workspaceId, {
+      ...context, answers: signed, supersedesSubmissionId: draft.id,
+    })).rejects.toThrow(/submitted or accepted/);
+    const promoted = await submitForm(workspaceId, { ...context, answers: signed, draftSubmissionId: draft.id });
+    expect(promoted).toEqual({ submissionId: draft.id, revisionNumber: 2 });
+    const submitted = await getFormSubmission(workspaceId, draft.id);
+    expect(submitted).toMatchObject({ ...revision, status: "submitted", submitted_by: technician.id });
+    expect(JSON.parse(submitted.answers_json)).toEqual(signed);
+    await acceptFormSubmission(workspaceId, draft.id, reviewer);
+    expect(await getFormSubmission(workspaceId, draft.id)).toMatchObject({ status: "accepted", accepted_by: reviewer });
+    expect(await getFormSubmission(workspaceId, submissionId)).toMatchObject({
+      status: "returned", return_reason: reason, revision_number: 1, answers_json: original.answers_json,
+      submitted_at: original.submitted_at, submitted_by: technician.id, form_version_id: item.form_version_id,
+    });
+    const audit = await queryOne<{ actor_id: string; after_json: string }>(
+      `SELECT actor_id, after_json FROM ${TABLES.auditLogs}
+       WHERE workspace_id = ? AND entity_id = ? AND action = 'form_submission.return'`,
+      [workspaceId, submissionId],
+    );
+    expect(audit?.actor_id).toBe(reviewer);
+    expect(JSON.parse(audit!.after_json)).toMatchObject({ return_reason: reason, new_submission_id: draft.id });
+    expect(await task()).toEqual(completed);
+    await expectCompletionFacts(item, 1);
+    expect(await queryOne(
+      `SELECT COUNT(*) AS count FROM ${TABLES.workItems} WHERE workspace_id = ? AND instance_id = ?`,
+      [workspaceId, "visit_execution:" + item.subject_id],
+    )).toEqual({ count: 1 });
+  });
+
+  it("rejects a blank supervisor return reason without changing the submission", async () => {
+    const { id: reviewer } = (await queryOne<{ id: string }>(
+      `SELECT id FROM ${TABLES.users} WHERE external_id = 'persona:supervisor'`,
+    ))!;
+    const item = await createDeliverable();
+    const { submissionId } = await submitDeliverable(item);
+    await completeWorkItem(workspaceId, item.id, technician, 1);
+    await expect(returnFormSubmission(workspaceId, submissionId, reviewer, "  \n ")).rejects.toThrow(/reason/i);
+    expect(await getFormSubmission(workspaceId, submissionId)).toMatchObject({ status: "submitted", return_reason: null });
+    expect(await queryOne(
+      `SELECT COUNT(*) AS count FROM ${TABLES.formSubmissions} WHERE workspace_id = ? AND supersedes_submission_id = ?`,
+      [workspaceId, submissionId],
+    )).toEqual({ count: 0 });
+  });
 
   it("lets the installed member technician submit and complete their own deliverable without generic workflow authority", async () => {
     const groups = await getUserPermissionGroups(workspaceId, technician.id);

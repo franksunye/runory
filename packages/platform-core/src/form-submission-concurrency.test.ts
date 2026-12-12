@@ -90,6 +90,29 @@ beforeEach(async () => {
 });
 
 describe("Form Submission optimistic concurrency", () => {
+  it.each(["return", "accept"])("rejects a stale %s when a new correction draft wins the race", async (action) => {
+    const form = await createDefinition();
+    const { submissionId } = await submitForm(workspaceId, {
+      formDefinitionId: form.definitionId,
+      formVersionId: form.versionId,
+      answers: { result: "original" },
+      submittedBy: "owner",
+    });
+    const review = action === "return"
+      ? await returnFormSubmissionHandler(workspaceId, submissionId, "reviewer", "Add reading")
+      : await acceptFormSubmissionHandler(workspaceId, submissionId, "reviewer");
+    const revision = await reviseFormSubmissionHandler(workspaceId, submissionId, "owner", "Correct reading");
+    await batch(revision.statements);
+    await expect(batch(review.statements)).rejects.toBeInstanceOf(BatchRowsAffectedError);
+    expect(await queryOne(
+      `SELECT status, return_reason FROM ${TABLES.formSubmissions} WHERE id = ?`, [submissionId],
+    )).toEqual({ status: "submitted", return_reason: null });
+    expect(await queryOne(
+      `SELECT COUNT(*) AS count FROM ${TABLES.formSubmissions} WHERE workspace_id = ? AND supersedes_submission_id = ?`,
+      [workspaceId, submissionId],
+    )).toEqual({ count: 1 });
+  });
+
   it("rolls back the whole atomic batch when a guarded write misses", async () => {
     await execute("CREATE TABLE form_concurrency_probe (id TEXT PRIMARY KEY)");
     await expect(batch([
