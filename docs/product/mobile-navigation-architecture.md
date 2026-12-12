@@ -86,7 +86,7 @@ These are queued complete-task increments, not claims of implemented behavior or
 | P1 values; reading flow after field tasks | Read a customer and review an accurate Quote | [#56](https://github.com/franksunye/runory/issues/56): actual currency/precision, useful authorized detail/output destinations, search/pagination and return position. |
 | P2 | Understand a generic work item and manage identity/workspace | Continue under #39: business-facing work-item titles, touch targets, language consistency, account/workspace switching and install guidance. Reuse #40 notification work. |
 
-The audit inspected current route source. Device keyboard/camera/weak-network behavior, session-return routing and permission-filtered scenarios still require their own evidence. Customer/Quote mobile detail routes do not yet exist and must not be presented as shipped features.
+The audit inspected current route source. Device keyboard/camera/weak-network behavior, session-return routing and permission-filtered scenarios still require their own evidence. Customer and Quote lists open their mobile detail routes. Only the explicit document action opens a printable output in a new tab. See the [mobile field-work specification](v0.5.1-mobile-field-work-spec.md) for navigation, paging and visibility.
 
 ## v0.6 evolution: role-aware mobile navigation
 

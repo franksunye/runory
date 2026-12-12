@@ -34,6 +34,7 @@ import { VisitFieldRecords } from "@/components/forms/VisitFieldRecords";
 import UserAvatar from "@/components/UserAvatar";
 import type { RecordCommandOption } from "@runory/platform-core";
 import styles from "./visit.module.css";
+import { dayKey } from "@/components/mobile/reading-data";
 
 export const dynamic = "force-dynamic";
 
@@ -317,7 +318,7 @@ function MobileVisitDetailPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lifecycleExecuting, setLifecycleExecuting] = useState<string | null>(null);
-  const [lifecycleToast, setLifecycleToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [lifecycleToast, setLifecycleToast] = useState<{ type: "success" | "error"; message: string; scheduleConflict?: boolean } | null>(null);
   const [actionSheet, setActionSheet] = useState<"more" | RecordCommandOption | null>(null);
   const [commandReason, setCommandReason] = useState("");
   const commandInFlight = useRef(false);
@@ -486,7 +487,8 @@ function MobileVisitDetailPage() {
           setError(e.message);
           void mutateCommands();
         }
-        setLifecycleToast({ type: "error", message: e instanceof Error ? e.message : t("mobile.actionFailed") });
+        setLifecycleToast({ type: "error", message: e instanceof Error ? e.message : t("mobile.actionFailed"),
+          scheduleConflict: e instanceof ApiFetchError && (e.code === "SCHEDULE_CONFLICT" || e.message.startsWith("SCHEDULE_CONFLICT:")) });
       } finally {
         commandInFlight.current = false;
         if (mounted.current) setLifecycleExecuting(null);
@@ -609,6 +611,8 @@ function MobileVisitDetailPage() {
   );
   const showStartWork = Boolean(workItem && !(workItem.instance_id.startsWith("visit_execution:") && workItem.form_binding_id));
   const hasMoreActions = showStartWork || moreCommands.length > 0;
+  const planningParams = new URLSearchParams();
+  if (scheduledStart && Number.isFinite(Date.parse(scheduledStart))) planningParams.set("date", dayKey(new Date(scheduledStart)));
   const showDock = Boolean(visit && !loading && !error && (commandsLoading || commandsError || primaryCommand || hasMoreActions));
   const pendingCommand = actionSheet && actionSheet !== "more"
     ? recordCommands.find((option) => option.key === actionSheet.key) ?? null
@@ -834,7 +838,14 @@ function MobileVisitDetailPage() {
 
       {lifecycleToast && !actionSheet && <div className={`${styles.feedback} ${lifecycleToast.type === "error" ? styles.feedbackError : ""}`} role={lifecycleToast.type === "error" ? "alert" : "status"}>
         {lifecycleToast.type === "success" ? <CheckCircle2 size={17} aria-hidden /> : <AlertTriangle size={17} aria-hidden />}
-        <p>{lifecycleToast.message}</p>
+        <div><p>{lifecycleToast.message}</p>
+          {lifecycleToast.scheduleConflict && <>
+            <p>{zh ? "请调度员确认或重新安排此次上门。" : "Ask dispatch to confirm or reschedule this visit."}</p>
+            <Link className="inline-flex min-h-11 items-center font-semibold underline" href={`/m/w/${encodeURIComponent(workspaceId)}/schedule?${planningParams}`}>
+              {zh ? "查看日程" : "View schedule"}
+            </Link>
+          </>}
+        </div>
         <button type="button" onClick={() => setLifecycleToast(null)} aria-label={t("workspace.dismiss")}><X size={17} aria-hidden /></button>
       </div>}
 

@@ -19,10 +19,12 @@ import {
   getWorkspace,
   queryAll,
   businessTable,
+  resolveRecordVisibility,
   type VisibilityScope,
 } from "@runory/platform-core";
+import { formatQuoteAmount as formatMoney, quoteCurrency } from "@/lib/money";
 import { requireWorkspaceContext } from "@/lib/auth";
-import { handleError, notFound, invalidInput, getOrCreateRequestId } from "@/lib/http";
+import { handleError, forbidden, notFound, invalidInput, getOrCreateRequestId } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -45,21 +47,6 @@ function escapeHtml(value: unknown): string {
 
 function escapeHtmlMultiline(value: unknown): string {
   return escapeHtml(value).replace(/\n/g, "<br>");
-}
-
-function formatMoney(amount: unknown, currency: string | undefined): string {
-  const value = Number(amount);
-  if (Number.isNaN(value)) return "&mdash;";
-  try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: currency || "CNY",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value);
-  } catch {
-    return `${value.toFixed(2)} ${currency || ""}`.trim();
-  }
 }
 
 function formatDate(dateStr: unknown): string {
@@ -94,11 +81,12 @@ function formatDateTime(dateStr: string): string {
 async function safeGetRecord(
   workspaceId: string,
   objectKey: string,
-  recordId: string | null | undefined
+  recordId: string | null | undefined,
+  visibilityScope: VisibilityScope | undefined,
 ): Promise<Record<string, unknown> | undefined> {
   if (!recordId) return undefined;
   try {
-    return await getRecord(workspaceId, objectKey, recordId);
+    return await getRecord(workspaceId, objectKey, recordId, { visibilityScope });
   } catch {
     return undefined;
   }
@@ -152,7 +140,7 @@ function generateQuoteHtml(data: QuoteDocumentData): string {
   const quoteNumber = escapeHtml(quote.quote_number);
   const title = escapeHtml(quote.title);
   const status = String(quote.status ?? "draft");
-  const currency = String(quote.currency ?? "CNY");
+  const currency = quoteCurrency(quote.currency) ?? "—";
   const validUntil = quote.valid_until;
   const terms = quote.terms;
   const notes = quote.notes;
@@ -189,14 +177,14 @@ function generateQuoteHtml(data: QuoteDocumentData): string {
         const tax = formatMoney(line.tax_amount, currency);
         const lineTotal = formatMoney(line.line_total, currency);
         return `<tr>
-          <td class="col-num">${i + 1}</td>
-          <td class="col-desc">${description}</td>
-          <td class="col-qty">${Number.isFinite(quantity) ? quantity : ""}</td>
-          <td class="col-unit">${unit}</td>
-          <td class="col-price">${unitPrice}</td>
-          <td class="col-disc">${discount}</td>
-          <td class="col-tax">${tax}</td>
-          <td class="col-total">${lineTotal}</td>
+          <td class="col-num" data-label="Item">${i + 1}</td>
+          <td class="col-desc" data-label="Description">${description}</td>
+          <td class="col-qty" data-label="Qty">${Number.isFinite(quantity) ? quantity : ""}</td>
+          <td class="col-unit" data-label="Unit">${unit}</td>
+          <td class="col-price" data-label="Unit price">${unitPrice}</td>
+          <td class="col-disc" data-label="Discount">${discount}</td>
+          <td class="col-tax" data-label="Tax">${tax}</td>
+          <td class="col-total" data-label="Line total">${lineTotal}</td>
         </tr>`;
       }).join("\n")
     : `<tr class="no-lines"><td colspan="8">No line items</td></tr>`;
@@ -461,6 +449,23 @@ function generateQuoteHtml(data: QuoteDocumentData): string {
     .footer-meta div { white-space: nowrap; }
 
     /* ── Print ── */
+    @media screen and (max-width: 740px) {
+      .document { margin: 0; padding: 18px; overflow-wrap: anywhere; }
+      .doc-header { flex-direction: column; gap: 16px; }
+      .quote-meta { text-align: left; }
+      .provider, .quote-meta, .totals { width: 100%; min-width: 0; }
+      .parties, .footer-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      .footer-meta div { white-space: normal; }
+      .watermark span { font-size: clamp(20px, 8vw, 48px); letter-spacing: .08em; }
+      .total-row { gap: 10px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+      .line-items table, .line-items tbody { display: block; }
+      .line-items thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .line-items tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px 0; border-bottom: 1px solid #ddd; }
+      .line-items tbody td { width: auto; min-width: 0; padding: 6px; text-align: left; border: 0; }
+      .line-items tbody .col-desc, .line-items tbody .col-num, .line-items tbody .no-lines td { grid-column: 1/-1; }
+      .line-items tbody td::before { display: block; content: attr(data-label); font-size: .8rem; color: #606579; }
+    }
+
     @media print {
       body { background: #fff; font-size: 12px; }
       .document {
@@ -614,14 +619,17 @@ export async function GET(
     }
 
     const quoteStatus = String(quote.status ?? "draft");
-    const revisionNumber = Number(quote.revision_number ?? 0);
+    const revisionNumber = Number(quote.revision_number);
+    if (!/^\d+$/.test(String(quote.revision_number)) || !Number.isSafeInteger(revisionNumber)) {
+      return invalidInput("Quote revision unavailable.", ctx.requestId);
+    }
 
     // ── Resolve one explicit revision ──
     // If a revision is requested, it must match the quote's revision_number.
     // The spec requires the document to resolve exactly one revision.
     if (requestedRevision !== null) {
       const requestedRev = Number(requestedRevision);
-      if (Number.isNaN(requestedRev) || requestedRev !== revisionNumber) {
+      if (!/^\d+$/.test(requestedRevision) || requestedRev !== revisionNumber) {
         return notFound(
           `Revision ${requestedRevision} not found for quote ${quoteId}. Current revision: ${revisionNumber}.`,
           ctx.requestId
@@ -634,6 +642,11 @@ export async function GET(
     const workspaceName = workspace?.name ?? "Unknown Workspace";
 
     // ── Load quote line items (related records, objectKey="quote_line") ──
+    const linesAccess = visibilityScope && await resolveRecordVisibility(workspaceId, "quote_line", visibilityScope);
+    // A partial set of rows cannot represent the official total.
+    if (!linesAccess?.canRead || linesAccess.rowFilterSql) {
+      return forbidden("Quote document unavailable.", ctx.requestId);
+    }
     const lines = await queryAll<Record<string, unknown>>(
       `SELECT * FROM ${businessTable("quote_line")} WHERE workspace_id = ? AND quote_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC, created_at ASC`,
       [workspaceId, quoteId]
@@ -641,9 +654,9 @@ export async function GET(
 
     // ── Load related customer/contact/service site ──
     const [company, contact, serviceSite] = await Promise.all([
-      safeGetRecord(workspaceId, "company", quote.company_id as string | null),
-      safeGetRecord(workspaceId, "contact", quote.contact_id as string | null),
-      safeGetRecord(workspaceId, "service_site", quote.service_site_id as string | null),
+      safeGetRecord(workspaceId, "company", quote.company_id as string | null, visibilityScope),
+      safeGetRecord(workspaceId, "contact", quote.contact_id as string | null, visibilityScope),
+      safeGetRecord(workspaceId, "service_site", quote.service_site_id as string | null, visibilityScope),
     ]);
 
     const generatedAt = now();
@@ -663,7 +676,7 @@ export async function GET(
     });
 
     // ── Record audit event ──
-    writeAuditEvent({
+    await writeAuditEvent({
       workspaceId,
       actorType: ctx.principal?.authMethod === "api_key" ? "api_key" : "user",
       actorId: ctx.principal?.userId ?? "unknown",
@@ -679,8 +692,6 @@ export async function GET(
         lineCount: lines.length,
       },
       requestId: ctx.requestId,
-    }).catch((err) => {
-      console.error("[audit] Failed to write audit event:", err);
     });
 
     // ── Return HTML response ──

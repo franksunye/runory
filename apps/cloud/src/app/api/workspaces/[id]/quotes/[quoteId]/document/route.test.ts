@@ -1,0 +1,61 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+import { resolveRecordVisibility } from "@runory/platform-core";
+import { GET } from "./route";
+import { formatQuoteAmount } from "@/lib/money";
+
+const {quote,fetchRecord,audit} = vi.hoisted(() => ({
+  quote: {id:"q",status:"sent",revision_number:2,company_id:"c",contact_id:"p",service_site_id:"s",currency:"USD",grand_total:1},
+  fetchRecord: vi.fn(), audit: vi.fn(),
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireWorkspaceContext: async () => ({workspaceId:"ws",ctx:{requestId:"request",workspaceRole:"viewer",principal:{userId:"reader"}}}),
+}));
+vi.mock("@runory/platform-core", async importOriginal => ({
+  ...await importOriginal<typeof import("@runory/platform-core")>(),
+  resolveRecordVisibility:vi.fn(async () => ({canRead:true, rowFilterSql:null, rowFilterArgs:[]})),
+  getRecord:fetchRecord, writeAuditEvent:audit, getWorkspace:vi.fn(async () => ({name:"Workshop"})),
+  queryAll:vi.fn(async () => []),
+}));
+
+const request = (rev = "2") => GET(new NextRequest("https://example.test/document?revision=" + rev), {
+  params:Promise.resolve({id:"ws",quoteId:"q"}),
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fetchRecord.mockImplementation(async (_ws: string, key: string,_id: string,options: {visibilityScope?:unknown}) =>
+    key === "quote" ? quote : options?.visibilityScope ? undefined : {name:"Private customer"});
+});
+
+describe("authorized mobile quote output", () => {
+  it.each([["USD",1249.5,"$1,249.50"],["CNY",29.05,"CN¥29.05"],["JPY",4200,"¥4,200"]] as const)(
+    "uses the stored %s major-unit amount on both surfaces", async (currency,amount,expected) => {
+      Object.assign(quote,{currency,grand_total:amount});
+      expect(formatQuoteAmount(amount,currency)).toBe(expected);
+      const result = await request();
+      expect(result.status).toBe(200);
+      const content = await result.text();
+      expect(content).toContain(">" + expected + "<");
+      expect(content).not.toContain("Private customer");
+      expect(fetchRecord).toHaveBeenCalledTimes(4);
+      expect(audit).toHaveBeenCalledWith(expect.objectContaining({
+        action:"quote.document_generated",actorId:"reader",entityId:"q",after:expect.objectContaining({revision:2}),
+      }));
+    });
+  it("does not generate a document when line access is missing",async () => {
+    vi.mocked(resolveRecordVisibility).mockResolvedValueOnce({canRead:false,rowFilterSql:null,rowFilterArgs:[]});
+    expect((await request()).status).toBe(403);
+    expect(audit).not.toHaveBeenCalled();
+  });
+  it("does not audit stale revisions as generated documents", async () => {
+    expect((await request("1")).status).toBe(404);
+    expect(audit).not.toHaveBeenCalled();
+  });
+  it("does not replace an unknown currency or a missing total", () => {
+    for (const amount of [null,undefined,"",false,NaN,Infinity,"0x10","bad"]) expect(formatQuoteAmount(amount,"USD")).toBe("—");
+    for (const currency of [null,undefined,"","not-a-code"]) expect(formatQuoteAmount(20,currency)).toBe("—");
+    expect(formatQuoteAmount("0","USD")).toBe("$0.00");
+  });
+});

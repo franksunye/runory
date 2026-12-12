@@ -43,7 +43,7 @@ describe("Planning site and subject disclosure", () => {
     startAt: "2026-12-12T01:00:00Z", endAt: "2026-12-12T02:00:00Z", timezone: "Asia/Shanghai", status: "confirmed",
     locationType: "service_site", locationId: "private-site", latitude: 37.77, longitude: -122.41,
     conflictState: "none", version: 1, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
-  const context = { subjectName: "Inspect drain line", businessStatus: null, customerName: null, locationName: null,
+  const context = { subjectName: "Inspect drain line", businessStatus: null, subjectStatus: "scheduled", customerName: null, locationName: null,
     workOrderNumber: "WO-ACME-101", address: null, locationVisible: false };
   async function response(schedule = entry, resourceAvatar: string | null = null) {
     vi.mocked(resolveUserResourceIds).mockResolvedValue(["mine-a"]);
