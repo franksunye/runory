@@ -76,15 +76,17 @@ export function useInstallations(workspaceId: string) {
 }
 
 export interface WorkspaceAccessData {
+  canWriteWorkspaceRecords?: boolean;
+  currentUser?: { userId: string } | null;
   workspaceRole?: string | null;
   accessSummary?: { permissions: string[]; paymentSourceReads?: { quote: boolean; invoice: boolean } } | null;
 }
 
 export function useWorkspaceAccess(workspaceId: string) {
-  const { data, error, isLoading } = useSWR<WorkspaceAccessData>(
-    `/api/workspaces/${workspaceId}`
+  const { data, error, isLoading, isValidating } = useSWR<WorkspaceAccessData>(
+    `/api/workspaces/${workspaceId}`, { revalidateOnFocus: true, focusThrottleInterval: 0 }
   );
-  return { data, error, isLoading };
+  return { data, error, isLoading, isValidating };
 }
 
 export function useObjects(workspaceId: string) {
@@ -259,7 +261,7 @@ export function useWorkspaceChangeEvent(workspaceId: string): void {
       void mutate(
         (key) =>
           typeof key === "string" &&
-          key.startsWith(`/api/workspaces/${workspaceId}/`)
+          (key === `/api/workspaces/${workspaceId}` || key.startsWith(`/api/workspaces/${workspaceId}/`))
       );
     };
 
