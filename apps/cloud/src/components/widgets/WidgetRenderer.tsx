@@ -2,15 +2,18 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
+import useSWR, { SWRConfig } from "swr";
 import {
   Activity, AlertCircle, BarChart3, CheckCircle2, Clock, LineChart, ListChecks,
   PieChart, RefreshCw, TrendingUp, Users,
 } from "lucide-react";
 import type { WidgetDeclaration } from "@runory/contracts";
+import type { FieldDefinition } from "@runory/platform-core";
 import { useI18n } from "@/i18n/locale-provider";
 import type { MessageKey } from "@/i18n/messages";
 import { formatRelativeTime } from "../SchemaTable";
 import { apiFetch } from "@/lib/api-fetch";
+import type { ObjectDetailResponse } from "@/lib/api-hooks";
 import { formatDateValue, formatNumberValue, humanizeSelectValue } from "@/components/fields/format";
 
 // ── Types ──
@@ -501,6 +504,9 @@ function BreakdownWidget({ widget, data }: { widget: WidgetDeclaration; data: Wi
 function formatCellValue(value: unknown, t: TFunc, locale: string): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "string") {
+    // A relation may still be loading or unavailable. Never turn its internal
+    // identifier into a plausible-looking business label.
+    if (/^(?:rec|usr)_[\w-]+$/.test(value) || /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)) return "—";
     if (/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value)) return formatDateValue(value, locale) ?? value;
     if (/[_-]/.test(value) && !value.includes(" ") && !value.startsWith("usr_")) return humanizeSelectValue(value);
     return value;
@@ -519,9 +525,55 @@ function ListWidget({
   data: WidgetDataResponse;
   workspaceId: string;
 }) {
+  // Keep record labels inside this widget's lifetime, rather than reusing the
+  // global detail cache after a user/role switches and the widget remounts.
+  return (
+    <SWRConfig key={workspaceId} value={{ provider: () => new Map(), shouldRetryOnError: false }}>
+      <ListWidgetTable widget={widget} data={data} workspaceId={workspaceId} />
+    </SWRConfig>
+  );
+}
+
+function WidgetRelationValue({ workspaceId, field, value }: {
+  workspaceId: string;
+  field: FieldDefinition;
+  value: unknown;
+}) {
+  const target = field.validation?.targetObject;
+  const path = typeof target === "string" && typeof value === "string" && value
+    ? `/api/workspaces/${encodeURIComponent(workspaceId)}/objects/${encodeURIComponent(target)}/records/${encodeURIComponent(value)}`
+    : null;
+  // This is the ordinary detail endpoint: target-object permission, assignment
+  // visibility, workspace isolation and soft deletion all remain enforced.
+  const { data: record, error } = useSWR<Record<string, unknown>>(path);
+  const label = !error && record
+    ? ["name", "title", "subject", "summary", "number", "code", "email", "label", "work_order_number"]
+      .map(key => record[key]).find((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    : undefined;
+  if (!label) return <span className="text-slate-400">—</span>;
+  const number = typeof record?.work_order_number === "string" ? record.work_order_number : null;
+  return (
+    <span className="block min-w-32">
+      <span className="block font-medium text-slate-800">{label}</span>
+      {number && number !== label && <span className="mt-0.5 block text-xs text-slate-400">{number}</span>}
+    </span>
+  );
+}
+
+function ListWidgetTable({ widget, data, workspaceId }: {
+  widget: WidgetDeclaration;
+  data: WidgetDataResponse;
+  workspaceId: string;
+}) {
   const { t, locale } = useI18n();
   const records = data.data.records ?? [];
   const columns = widget.data.columns ?? [];
+  // Runtime schedule widgets have no business-object metadata endpoint.
+  const runtimeObject = ["schedule_entries", "resources", "assignments"].includes(widget.data.object);
+  const { data: metadata } = useSWR<ObjectDetailResponse>(!runtimeObject && records.length > 0
+    ? `/api/workspaces/${encodeURIComponent(workspaceId)}/objects/${encodeURIComponent(widget.data.object)}`
+    : null);
+  const fields = new Map(metadata?.fields.map(field => [field.fieldKey, field]));
 
   if (records.length === 0) {
     return (
@@ -546,7 +598,7 @@ function ListWidget({
             <tr className="border-b border-slate-100 bg-slate-50/50">
               {columns.map((col) => (
                 <th key={col} className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                  {humanizeSelectValue(col)}
+                  {fields.get(col)?.label ?? humanizeSelectValue(col.replace(/_id$/, ""))}
                 </th>
               ))}
             </tr>
@@ -554,11 +606,18 @@ function ListWidget({
           <tbody>
             {records.map((record, i) => (
               <tr key={(record.id as string) ?? i} className="border-b border-slate-50 last:border-0">
-                {columns.map((col) => (
-                  <td key={col} className="px-4 py-2.5 text-slate-700">
-                    {formatCellValue(record[col], t, locale)}
-                  </td>
-                ))}
+                {columns.map((col) => {
+                  const field = fields.get(col);
+                  return (
+                    <td key={col} className="px-4 py-2.5 text-slate-700">
+                      {field?.type === "lookup"
+                        ? <WidgetRelationValue workspaceId={workspaceId} field={field} value={record[col]} />
+                        : !field && col.endsWith("_id")
+                          ? <span className="text-slate-400">—</span>
+                          : formatCellValue(record[col], t, locale)}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
