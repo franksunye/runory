@@ -130,12 +130,14 @@ async function fixture(page: Page) {
       return state.executionError ? json(null, 503, "Field forms temporarily unavailable") : json({ requirements: state.requirements });
     }
     if (path === `${api}/forms/submissions/fixture-submission`) return json({
-      id: "fixture-submission", subject_type: "service_visit", subject_id: visitId,
+      id: "fixture-submission", workspace_id: workspaceId, work_item_id: "fixture-delivery",
+      binding_id: "fixture-binding", form_definition_id: "fixture-form", revision_number: 1,
+      submitted_at: "2026-12-12T10:30:00Z", subject_type: "service_visit", subject_id: visitId,
       form_version_id: "fixture-form-v1", status: "submitted",
       answers_json: JSON.stringify({ work_performed: "Replaced pump and verified pressure.", evidence: { attachments: ["fixture-photo"] } }),
     });
     if (path === `${api}/forms/definitions/fixture-report`) return json({
-      definition: { id: "fixture-form", name: "Service record" },
+      definition: { id: "fixture-form", form_key: "fixture-report", name: "Service record" },
       schema: { blocks: [
         { id: "work", block_type: "field", field_key: "work_performed", field_type: "text", label: "Work performed", required: true },
         { id: "evidence", block_type: "evidence", label: "Evidence", required: true, required_count: 1 },
@@ -297,13 +299,15 @@ test("Field records keep load failure distinct from no forms and show the submit
 
   state.executionError = false;
   state.requirements = [{
-    id: "fixture-requirement", label: "Service record", form_key: "fixture-report", form_version_id: "fixture-form-v1",
+    id: "fixture-requirement", binding_id: "fixture-binding", form_definition_id: "fixture-form", label: "Service record", form_key: "fixture-report", form_version_id: "fixture-form-v1",
     work_item_id: "fixture-delivery", work_item_status: "completed", submission_id: "fixture-submission",
     submission_status: "submitted", submission_revision: 1, submitted_at: "2026-12-12T10:30:00Z",
   }];
   await fieldRecords.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(fieldRecords.getByText("Replaced pump and verified pressure.", { exact: true })).toBeVisible();
-  await expect(fieldRecords.getByRole("link", { name: "Attachment 1", exact: true }))
+  await fieldRecords.getByRole("link", { name: "View record", exact: true }).click();
+  await expect(page).toHaveURL(`${visitPath}/records/fixture-submission`);
+  await expect(page.getByText("Replaced pump and verified pressure.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Attachment 1", exact: true }))
     .toHaveAttribute("href", `${api}/uploads/fixture-photo`);
   await expect(page.getByText(/No (field )?form.*assigned/i)).toHaveCount(0);
   expect(state.calls).toHaveLength(0);
