@@ -26,19 +26,56 @@ it("creates a real replayable four-role Demo with dispatched work and submitted 
     RUNORY_DEMO_PROJECT_ID: DEMO_PROJECT_ID, VERCEL_PROJECT_ID: DEMO_PROJECT_ID, RUNORY_DEMO_INSTANCE_ID: "integration_demo_fixture",
     LIBSQL_URL: `file:${join(directory, "demo.db")}` })) vi.stubEnv(key, value);
   const { seedDemoFixture } = await import("./demo-fixture");
+  const { db, ensureSchema, execute, queryAll, queryOne, runWithDatabaseTransaction } = await import("./db");
+  const { TABLES, businessTable } = await import("./contracts");
+  const { assertDemoCompletionConfiguration, getDemoVisitDeliverable } = await import("./demo-form-configuration");
+  // Fail during real Pack tracking after the explicitly declared Demo form
+  // exists. A retry must preserve it rather than publish a second version or
+  // allow a maintained default to add another required deliverable.
+  let fixtureWorkspace = "";
+  await expect(provisionDemoDatabase(async identity => {
+    fixtureWorkspace = identity.workspaceId;
+    await ensureSchema();
+    await db.executeMultiple(`CREATE TRIGGER reject_demo_pack BEFORE INSERT ON ${TABLES.packInstallations}
+      WHEN NEW.pack_id='fsm-pack' BEGIN SELECT RAISE(ABORT,'synthetic Pack interruption'); END;`);
+    await seedDemoFixture(identity);
+  })).rejects.toMatchObject({ code: "FAILED" });
+  const definitionBeforeRetry = await queryAll(`SELECT * FROM ${TABLES.formDefinitions} WHERE workspace_id=? ORDER BY id`, [fixtureWorkspace]);
+  const versionsBeforeRetry = await queryAll(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE workspace_id=? ORDER BY id`, [fixtureWorkspace]);
+  const bindingBeforeRetry = await assertDemoCompletionConfiguration(fixtureWorkspace);
+  expect(definitionBeforeRetry).toHaveLength(1);
+  expect(versionsBeforeRetry).toHaveLength(1);
+  expect(definitionBeforeRetry[0].form_key).toBe("demo-service-deliverable");
+  const identitiesBeforeRetry = await queryAll(`SELECT * FROM ${TABLES.users} ORDER BY id`);
+  await db.executeMultiple("DROP TRIGGER reject_demo_pack;");
   // Model a build interruption after business commands committed but before
   // the marker became ready. Retrying must reuse every identity and command.
   await expect(provisionDemoDatabase(async identity => {
     await seedDemoFixture(identity);
     throw new Error("Synthetic interruption after fixture writes");
   })).rejects.toMatchObject({ code: "FAILED" });
+  const requirementsBeforeRetry = await queryAll(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id=? ORDER BY id`, [fixtureWorkspace]);
+  expect(requirementsBeforeRetry).toHaveLength(2);
+  expect(new Set(requirementsBeforeRetry.map(row => row.visit_id)).size).toBe(2);
+  expect(requirementsBeforeRetry.every(row => row.form_definition_id === bindingBeforeRetry.form_definition_id
+    && row.binding_id === bindingBeforeRetry.binding_id && row.form_version_id === versionsBeforeRetry[0].id)).toBe(true);
   await expect(provisionDemoDatabase(seedDemoFixture)).resolves.toEqual({ status: "READY" });
   const metadata = await getDemoSessionMetadata();
   expect(metadata.workspaceName).toBe("Acme Service Co.");
   expect(metadata.roles.map(role => role.role)).toEqual(["owner", "dispatcher", "technician", "viewer"]);
-  const { queryAll, queryOne } = await import("./db");
-  const { TABLES, businessTable } = await import("./contracts");
   const ws = metadata.workspaceId;
+  expect(await assertDemoCompletionConfiguration(ws)).toEqual(bindingBeforeRetry);
+  expect(await queryAll(`SELECT * FROM ${TABLES.formDefinitions} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(definitionBeforeRetry);
+  expect(await queryAll(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(versionsBeforeRetry);
+  expect(await queryAll(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(requirementsBeforeRetry);
+  expect(await queryAll(`SELECT * FROM ${TABLES.users} ORDER BY id`)).toEqual(identitiesBeforeRetry);
+  expect(await queryAll(`SELECT * FROM ${TABLES.packFormContributions} WHERE workspace_id=?`, [ws])).toHaveLength(0);
+  for (const requirement of requirementsBeforeRetry) {
+    expect(await getDemoVisitDeliverable(ws, String(requirement.visit_id))).toMatchObject({
+      binding_id: bindingBeforeRetry.binding_id, form_definition_id: bindingBeforeRetry.form_definition_id,
+      form_version_id: versionsBeforeRetry[0].id,
+    });
+  }
   const users = await queryAll<{ id: string; external_id: string; email: string; display_name: string; avatar_url: string; updated_at: string }>(
     `SELECT id,external_id,email,display_name,avatar_url,updated_at FROM ${TABLES.users} ORDER BY id`);
   expect(users).toHaveLength(4);
@@ -84,4 +121,25 @@ it("creates a real replayable four-role Demo with dispatched work and submitted 
   expect(populate).not.toHaveBeenCalled();
   expect(await queryAll(`SELECT id,title,status FROM ${businessTable("work_order")} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(before);
   expect(await queryAll(`SELECT id,external_id,email,display_name,avatar_url,updated_at FROM ${TABLES.users} ORDER BY id`)).toEqual(users);
+  // A second snapshot without a Work Item must still be counted. Fault-inject
+  // inside a rolled-back transaction so the original Visit remains immutable.
+  await expect(runWithDatabaseTransaction(async () => {
+    await execute(`INSERT INTO ${TABLES.visitExecutionRequirements}
+      (id,workspace_id,visit_id,binding_id,form_definition_id,form_version_id,label,requirement_policy,created_at)
+      SELECT 'synthetic-extra-requirement',workspace_id,visit_id,'synthetic-extra-binding',form_definition_id,form_version_id,label,requirement_policy,created_at
+      FROM ${TABLES.visitExecutionRequirements} WHERE id=?`, [requirementsBeforeRetry[0].id]);
+    await expect(getDemoVisitDeliverable(ws, String(requirementsBeforeRetry[0].visit_id))).rejects.toThrow(/Demo Visit requirements/);
+    throw new Error("Rollback synthetic extra requirement");
+  })).rejects.toThrow("Rollback synthetic extra requirement");
+  expect(await queryAll(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(requirementsBeforeRetry);
+  // An unexpected competing requirement is an explicit fixture error. The
+  // resolver must not filter it away, deactivate it, or change old snapshots.
+  const { createFormBinding, publishFormDefinition } = await import("./forms");
+  const unexpected = await publishFormDefinition(ws, { formKey: "unexpected-completion", name: "Unexpected completion", schema: { blocks: [] } }, users[0].id);
+  const unexpectedBinding = await createFormBinding(ws, unexpected.definitionId, {
+    usageType: "service_deliverable", usageKey: "service_visit_completion", requirementPolicy: "required",
+  });
+  await expect(getDemoVisitDeliverable(ws, String(requirementsBeforeRetry[0].visit_id))).rejects.toThrow(/Demo completion configuration/);
+  expect(await queryOne(`SELECT active FROM ${TABLES.formBindings} WHERE id=?`, [unexpectedBinding.bindingId])).toEqual({ active: 1 });
+  expect(await queryAll(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id=? ORDER BY id`, [ws])).toEqual(requirementsBeforeRetry);
 }, 120_000);

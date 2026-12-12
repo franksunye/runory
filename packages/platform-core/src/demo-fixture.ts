@@ -10,7 +10,8 @@ import { createRecord, getRecord, getRecords, updateRecord } from "./metadata";
 import { assignBusinessRole, assignPackPermissionGroup, getPackPermissionGroups } from "./permission-groups";
 import { getEntitlement, provisionEntitlement } from "./entitlements";
 import { repairWorkspaceCommandContracts } from "./command-contract-repair";
-import { createFormBinding, publishFormDefinition, submitForm } from "./forms";
+import { submitForm } from "./forms";
+import { assertDemoCompletionConfiguration, ensureDemoCompletionForm, getDemoVisitDeliverable } from "./demo-form-configuration";
 import { arriveOnSite, completeVisit, createVisit, startTravel, triageWorkOrder } from "./fsm-commands";
 import { completeWorkItem } from "./workflow";
 import { actOnFieldHandoff, getFieldHandoff } from "./field-handoff";
@@ -76,7 +77,11 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
   await ensureSchema();
   await identities(identity);
   const { workspaceId, roleUsers, organizationId } = identity;
+  // Declare the Demo's explicit policy before Pack defaults. The ordinary
+  // alternate-required-form guard preserves it without changing real defaults.
+  await ensureDemoCompletionForm(workspaceId, roleUsers.owner);
   for (const pack of PACKS) await installPack(workspaceId, pack, { includeDemoData: false });
+  await assertDemoCompletionConfiguration(workspaceId);
   await repairWorkspaceCommandContracts(workspaceId);
   await assignBusinessRole(workspaceId, "dispatcher", roleUsers.dispatcher, roleUsers.owner);
   await assignBusinessRole(workspaceId, "field_technician", roleUsers.technician, roleUsers.owner);
@@ -117,26 +122,6 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
     availability_status: "available", user_id: roleUsers.technician, resource_id: resourceId,
   });
   check(technician.user_id === roleUsers.technician && technician.resource_id === resourceId);
-
-  let form = await queryOne<{ id: string; active_version_id: string | null }>(
-    `SELECT id,active_version_id FROM ${TABLES.formDefinitions} WHERE workspace_id=? AND form_key='demo-service-deliverable'`, [workspaceId]);
-  if (!form?.active_version_id) {
-    const published = await publishFormDefinition(workspaceId, {
-      formKey: "demo-service-deliverable", name: "Service completion record", schema: { blocks: [
-        { block_type: "field", id: "work", field_key: "work_performed", field_type: "text", label: "Work performed", required: true },
-        { block_type: "field", id: "result", field_key: "test_result", field_type: "text", label: "Test result", required: true },
-        { block_type: "field", id: "parts", field_key: "parts_used", field_type: "text", label: "Parts used" },
-        // An actual upload can be added in the Demo. Never invent attachment
-        // IDs, image bytes, signatures or a customer's acknowledgment.
-        { block_type: "evidence", id: "photos", label: "Service photos", required: false, accepted_types: ["image/jpeg", "image/png"] },
-      ] },
-    }, roleUsers.owner);
-    form = { id: published.definitionId, active_version_id: published.versionId };
-  }
-  await createFormBinding(workspaceId, form.id, {
-    usageType: "service_deliverable", usageKey: "service_visit_completion", requirementPolicy: "required",
-    timing: { postSubmissionPolicy: "reason_required" },
-  });
 
   const dispatcher = { type: "user" as const, id: roleUsers.dispatcher };
   const fieldActor = { type: "user" as const, id: roleUsers.technician };
@@ -200,12 +185,7 @@ export async function seedDemoFixture(identity: DemoFixtureIdentity): Promise<vo
       await arriveOnSite(workspaceId, visitId, fieldActor, Number(visit.aggregate_version), `demo:${identity.instanceId}:arrive`);
       visit = (await getRecord(workspaceId, "service_visit", visitId))!;
     }
-    const item = await queryOne<{ id: string; status: string; version: number; binding_id: string; form_definition_id: string; form_version_id: string }>(
-      `SELECT item.id,item.status,item.version,requirement.binding_id,requirement.form_definition_id,requirement.form_version_id
-        FROM ${TABLES.workItems} item JOIN ${TABLES.visitExecutionRequirements} requirement
-          ON requirement.workspace_id=item.workspace_id AND requirement.id=item.step_id
-        WHERE item.workspace_id=? AND item.subject_id=? AND item.subject_type='service_visit'`, [workspaceId, visitId]);
-    check(item);
+    const item = await getDemoVisitDeliverable(workspaceId, visitId);
     const submitted = await submitForm(workspaceId, {
       formDefinitionId: item.form_definition_id, formVersionId: item.form_version_id, bindingId: item.binding_id,
       workItemId: item.id, subjectType: "service_visit", subjectId: visitId, submittedBy: roleUsers.technician,
