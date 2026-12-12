@@ -344,14 +344,14 @@ For an optional field, inspect the Work Order extension points and existing fiel
     "label": "Access notes",
     "type": "text",
     "ownership": "workspace_extension",
-    "ui": { "listColumn": true }
+    "ui": { "slot": "work_order.form.basic_fields.after" }
   }]
 }
 ```
 
 ### Verify one appointment
 
-With authorized record access, create or reuse a synthetic customer (`company`), contact and service site. Link their identifiers to a Work Order for a kitchen sink leak. For the dispatcher brief, include a harmless note such as “Use side entrance”. Keep sensitive access codes out of a list column.
+With authorized record access, create or reuse a synthetic customer (`company`), contact and service site. Link their identifiers to a Work Order for a kitchen sink leak. For the dispatcher brief, include a harmless note such as “Use side entrance”. Use the form slot to show the notes in desktop and mobile Work Order details. Keep sensitive access codes out of these notes.
 
 Read the Work Order version and available actions. For the owner brief use `work_order.triage`, then `work_order.create_visit` with the new version, technician ID and agreed start and end with time zone. For the team brief hand both actions to the dispatcher. After a lost command response, retry only with identical inputs and the same key. After a version conflict, inspect current state before making a new decision.
 

@@ -285,13 +285,14 @@ it("assembles a dispatcher handoff with a workspace field and separate field acc
   const fieldPlan = (fieldKey: string) => JSON.stringify({
     name: "Dispatcher access notes", targetModules: ["runory.work-order"], riskLevel: "low",
     customFields: [{ targetObject: "work_order", fieldKey, label: "Access notes", type: "text",
-      ownership: "workspace_extension", ui: { listColumn: true } }],
+      ownership: "workspace_extension", ui: { slot: "work_order.form.basic_fields.after" } }],
   });
   const invalid = await call(admin, "extension.plan", { plan: fieldPlan("status") });
   expect(invalid.data).toMatchObject({ valid: false, errors: expect.arrayContaining([expect.stringMatching(/reserved/)]) });
   const plan = fieldPlan("access_notes");
   expect((await call(admin, "extension.plan", { plan })).data).toMatchObject({ valid: true });
   const change = await call(admin, "extension.preview", { plan });
+  expect(change.data.affectedViews).toContain("work_order_form");
   expect(change.data.addedFields).toMatchObject([{ object: "work_order", fieldKey: "access_notes" }]);
   const applied = await call(admin, "extension.apply", { plan, createdBy: "synthetic-owner" });
   expect(applied.data.extensionId).toEqual(expect.any(String));

@@ -180,10 +180,27 @@ it("imports connected 90-day history without rewriting v1, and refreshes one bou
   expect(refreshed).toMatchObject({ status: "REFRESHED", operatingDate: refreshDay });
   expect(refreshed.addedVisits).toBeLessThanOrEqual(5);
   expect(refreshed.addedVisits).toBeGreaterThanOrEqual(2);
-  const newCompleted = await queryAll<{ status: string }>(`SELECT w.status FROM ${businessTable("work_order")} w
-    JOIN runory_demo_showcase_records b ON b.workspace_id=w.workspace_id AND b.record_id=w.id
-    WHERE b.version=? AND b.fixture_key IN (?,?)`, [DEMO_OPERATIONS_VERSION, `service:${refreshDay}:0`, `service:${refreshDay}:1`]);
-  expect(newCompleted.map(row => row.status)).toEqual(["completed", "completed"]);
+  // Preloaded appointments can move a morning slot past noon. Check
+  // both linked records against the operating clock, including that an
+  // upcoming Visit has not been marked complete in advance.
+  async function readRefreshPair(day: string) {
+    const rows = await queryAll<{ key: string; status: string; visit_status: string; scheduled_end: string }>(
+      `SELECT b.fixture_key AS key, w.status, v.status AS visit_status, v.scheduled_end
+       FROM ${businessTable("work_order")} w
+       JOIN runory_demo_showcase_records b ON b.workspace_id=w.workspace_id AND b.record_id=w.id
+       JOIN ${businessTable("service_visit")} v ON v.workspace_id=w.workspace_id AND v.work_order_id=w.id
+       WHERE b.version=? AND b.fixture_key IN (?,?) ORDER BY b.fixture_key`,
+      [DEMO_OPERATIONS_VERSION, `service:${day}:0`, `service:${day}:1`]);
+    expect(rows.map(row => row.key)).toEqual([`service:${day}:0`, `service:${day}:1`]);
+    for (const row of rows) {
+      const end = Date.parse(row.scheduled_end);
+      expect(Number.isFinite(end)).toBe(true);
+      expect([row.status, row.visit_status]).toEqual(end <= Date.now()
+        ? ["completed", "completed"] : ["planned", "scheduled"]);
+    }
+    return rows.map(row => row.status);
+  }
+  await readRefreshPair(refreshDay);
   appendSpy.mockRestore();
   const afterDay = await allSnapshot();
   expect(await refreshDemoOperatingWindow()).toEqual({ status: "CURRENT", operatingDate: refreshDay });
@@ -197,6 +214,8 @@ it("imports connected 90-day history without rewriting v1, and refreshes one bou
   const priorVisits = (await getRecords(ws, "service_visit", { limit: 1000 })).length;
   expect(await refreshDemoOperatingWindow()).toEqual({ status: "REFRESHED", operatingDate: gapDay, addedVisits: 5 });
   expect((await getRecords(ws, "service_visit", { limit: 1000 })).length).toBe(priorVisits + 5);
+  // No preloaded bookings occupy the two morning slots this far out.
+  expect(await readRefreshPair(gapDay)).toEqual(["completed", "completed"]);
   const afterGap = await allSnapshot();
   const rowGrowth = Object.keys(beforeGap).reduce((sum, object) => sum + afterGap[object].length - beforeGap[object].length, 0);
   expect(rowGrowth).toBeLessThanOrEqual(22);
