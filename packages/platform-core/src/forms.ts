@@ -517,6 +517,27 @@ export interface SubmitFormAggregate {
 // Check the current Visit allocation both on read and within the command batch.
 async function visitWriteGuards(workspaceId: string, params: SaveFormDraftParams, pinned: string | null): Promise<BatchStatement[]> {
   if (!pinned) return [];
+  // This policy is specific to revisions. Initial records also support supervised
+  // entry. Older handoff tasks can have a pinned requirement but no dispatch row.
+  const revision = await queryOne<{ dispatched: number; returned: number }>(
+    `SELECT EXISTS (SELECT 1 FROM ${TABLES.visitExecutionItems} v
+         WHERE v.workspace_id = f.workspace_id AND v.visit_id = f.subject_id) AS dispatched,
+       (prior.status = 'returned') AS returned
+     FROM ${TABLES.formSubmissions} f JOIN ${TABLES.formSubmissions} prior
+       ON prior.workspace_id = f.workspace_id AND prior.id = f.supersedes_submission_id
+     WHERE f.workspace_id = ? AND f.work_item_id = ? AND f.subject_id = ?
+       AND f.binding_id = ? AND f.status = 'draft' ORDER BY f.revision_number DESC LIMIT 1`,
+    [workspaceId, params.workItemId, params.subjectId, params.bindingId],
+  );
+  if (!revision) return [];
+  if (!revision.dispatched && !revision.returned) {
+    const legacy = `SELECT id FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ?
+      AND instance_id = 'visit_execution:' || subject_id AND subject_id = ? AND form_binding_id = ?
+      AND assignee_type = 'user' AND assignee_id = ? AND status != 'cancelled'`;
+    const args = [workspaceId, params.workItemId, params.subjectId, params.bindingId, params.submittedBy];
+    if (!await queryOne(legacy, args)) throw new AuthorizationError("Only the assigned technician can write this Visit record.");
+    return [{ sql: `UPDATE ${TABLES.workItems} SET id = id WHERE id IN (${legacy})`, args, expectedRowsAffected: 1 }];
+  }
   const sql = `SELECT i.id FROM ${TABLES.workItems} i
     JOIN ${TABLES.visitExecutionItems} v ON v.workspace_id = i.workspace_id AND v.visit_id = i.subject_id
     JOIN ${TABLES.visitExecutionRequirements} req ON req.workspace_id = i.workspace_id
@@ -595,7 +616,6 @@ export async function submitFormHandler(
   }
 
   const pinned = await dispatchedFormVersion(workspaceId, params);
-  const guards = await visitWriteGuards(workspaceId, params, pinned);
   if (pinned && params.formVersionId && pinned !== params.formVersionId) {
     throw new InvalidInputError("The submitted version must match the dispatched visit requirement.");
   }
@@ -659,7 +679,8 @@ export async function submitFormHandler(
         `SELECT id FROM ${TABLES.workItems} WHERE workspace_id = ? AND id = ? AND instance_id = 'visit_execution:' || subject_id`,
         [workspaceId, draft.work_item_id],
       );
-    if (correction && !pinned) {
+    const guards = await visitWriteGuards(workspaceId, params, pinned);
+    if (correction && (!pinned || !guards.length)) {
       throw new AuthorizationError("Only the assigned technician can submit this Visit correction.");
     }
     return {
@@ -724,8 +745,10 @@ export async function submitFormHandler(
     revisionNumber = prior.revision_number + 1;
   }
 
+  if ((await visitWriteGuards(workspaceId, params, pinned)).length) {
+    throw new InvalidInputError("Submit the dispatched revision using its draft.");
+  }
   const statements: BatchStatement[] = [
-    ...guards,
     {
       sql: params.supersedesSubmissionId
         ? `INSERT INTO ${TABLES.formSubmissions}
@@ -874,7 +897,6 @@ export async function saveFormDraftHandler(
   const ts = now();
 
   const pinned = await dispatchedFormVersion(workspaceId, params);
-  const guards = await visitWriteGuards(workspaceId, params, pinned);
   // Visit corrections can be opened by a supervisor and completed by the
   // assigned technician. A correction takes precedence over any old initial draft.
   const existing = await queryOne<Pick<FormSubmissionRow, "id" | "answers_json">>(
@@ -890,6 +912,7 @@ export async function saveFormDraftHandler(
       params.subjectId ?? null, pinned, params.workItemId ?? null, params.bindingId ?? null],
   );
 
+  const guards = await visitWriteGuards(workspaceId, params, pinned);
   if (existing) {
     // Update the existing draft's answers in place
     return {
