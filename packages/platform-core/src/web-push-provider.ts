@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * v0.9.2 PWA Notification — Web Push provider adapter.
  *
@@ -75,10 +76,23 @@ export function buildPushPayload(input: {
   };
 }
 
+export function supportedPushEndpoint(endpoint: string): boolean {
+  try {
+    const url = new URL(endpoint);
+    const host = url.hostname;
+    return url.protocol === "https:" && !url.port && !url.password && !url.username && !url.hash
+      && (host === "fcm.googleapis.com" || host === "updates.push.services.mozilla.com"
+        || host.endsWith(".push.apple.com") || host.endsWith(".notify.windows.com"));
+  } catch { return false; }
+}
+
 export async function sendPushNotification(
   subscription: PushSubscriptionRecord,
   payload: PushPayload,
 ): Promise<SendPushResult> {
+  if (!supportedPushEndpoint(subscription.endpoint)) {
+    return { accepted: false, expired: false, statusCode: 400, errorCode: "unsupported_push_service" };
+  }
   ensureInitialized();
 
   const wpSubscription = toWebPushSubscription(subscription);
@@ -88,7 +102,8 @@ export async function sendPushNotification(
     const response = await webpush.sendNotification(wpSubscription, body, {
       TTL: 86400, // 24 hours
       urgency: "normal",
-      topic: payload.tag,
+      topic: payload.tag ? createHash("sha256").update(payload.tag).digest("base64url").slice(0, 32) : undefined,
+      timeout: 8_000,
     });
 
     return {

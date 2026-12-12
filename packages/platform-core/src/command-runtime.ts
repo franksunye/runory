@@ -1,3 +1,4 @@
+import { commitWithPush, transactionalPushCommands } from "./push-transaction";
 // ── Command Runtime (v0.5 Slice 0) ──
 //
 // Per v0.5 Commercial FSM Technical Specification §5.3:
@@ -422,7 +423,16 @@ export async function executeCommand<TAggregate = Record<string, unknown>>(
 
   // ── Execute atomically ──
   try {
-    await runBatch(allStatements);
+    if (transactionalPushCommands.has(envelope.commandType)) {
+      const visit = handlerResult.events?.find(event => event.eventType === "work_order.visit_created");
+      await commitWithPush(allStatements, {
+        workspaceId: envelope.workspaceId, commandType: envelope.commandType, aggregateId: envelope.aggregateId,
+        input: envelope.input as Record<string, unknown>,
+        result: { assignmentId: visit?.payload.assignmentId, workItemIds: result.workItemIds },
+      });
+    } else {
+      await runBatch(allStatements);
+    }
   } catch (error) {
     if (error instanceof BatchRowsAffectedError) {
       throw new BusinessError(

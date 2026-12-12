@@ -18,10 +18,11 @@ export async function GET(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const config = getPushConfig();
+    const enabled = process.env.RUNORY_WEB_PUSH_ENABLED === "1" && config.configured;
     return successResponse(
       {
-        configured: config.configured,
-        publicKey: config.publicKey,
+        configured: enabled,
+        publicKey: enabled ? config.publicKey : null,
       },
       200,
       requestId,

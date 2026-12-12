@@ -1,3 +1,4 @@
+import { subscribedReviewers } from "./push-review";
 /**
  * v0.9.2 PWA Notification — Command push hooks (Slice B + C).
  *
@@ -5,8 +6,8 @@
  *   §4 (One notification model), §8 (Privacy and content rules)
  *
  * Maps governed business commands to push notification dispatch calls.
- * Called AFTER the command succeeds — push dispatch is a side effect that
- * must never block or fail the business mutation.
+ * Core state transitions enqueue inside their database transaction.
+ * No network provider is called here.
  *
  * Slice B (system users): work_assignment, schedule_change, work_returned,
  *   approval_ready
@@ -101,22 +102,15 @@ async function resolveResourceFromSchedule(
 /**
  * Resolve the assignee from a work item.
  */
-async function resolveAssigneeFromWorkItem(
-  workspaceId: string,
-  workItemId: string,
-): Promise<{ resourceId: string; subjectType: string; subjectId: string } | null> {
-  const row = await queryOne<{ resource_id: string; subject_type: string; subject_id: string }>(
-    `SELECT resource_id, subject_type, subject_id
-     FROM ${TABLES.workItems}
-     WHERE workspace_id = ? AND id = ?`,
+async function resolveAssigneeFromWorkItem(workspaceId: string, workItemId: string) {
+  return queryOne<{ membership_id: string; subject_type: string; subject_id: string }>(
+    `SELECT m.id AS membership_id, i.subject_type, i.subject_id
+       FROM ${TABLES.workItems} i
+       JOIN ${TABLES.workspaceMemberships} m ON m.workspace_id = i.workspace_id
+        AND m.user_id = i.assignee_id AND i.assignee_type = 'user' AND m.status = 'active'
+      WHERE i.workspace_id = ? AND i.id = ? AND i.status NOT IN ('cancelled', 'returned')`,
     [workspaceId, workItemId],
   );
-  if (!row) return null;
-  return {
-    resourceId: row.resource_id,
-    subjectType: row.subject_type,
-    subjectId: row.subject_id,
-  };
 }
 
 // ── Privacy-safe message builders (system users) ──
@@ -312,8 +306,7 @@ async function dispatchToGrants(
 /**
  * Trigger push notifications for a completed command.
  *
- * This function is fire-and-forget: all errors are caught and returned
- * as a summary. The caller should NOT await it in the critical path.
+ * Await local enqueue within the calling transaction. Delivery is asynchronous.
  */
 export async function triggerPushForCommand(
   ctx: PushHookContext,
@@ -324,7 +317,13 @@ export async function triggerPushForCommand(
   try {
     switch (ctx.commandType) {
       // ── work_assignment: assignment.assign ──
+      case "work_order.create_visit":
       case "assignment.assign": {
+        if (ctx.commandType === "work_order.create_visit") {
+          const id = ctx.result?.assignmentId;
+          if (typeof id !== "string") break;
+          ctx = { ...ctx, aggregateId: id };
+        }
         if (!ctx.aggregateId) break;
         const assignment = await resolveResourceFromAssignment(ctx.workspaceId, ctx.aggregateId);
         if (!assignment) break;
@@ -423,7 +422,8 @@ export async function triggerPushForCommand(
         if (!membershipId) break;
 
         const { title, body } = buildScheduleCancelledMessage();
-        const route = scheduleRoute(ctx.workspaceId);
+        const route = schedule.subjectType === "service_visit"
+          ? visitRoute(ctx.workspaceId, schedule.subjectId) : scheduleRoute(ctx.workspaceId);
 
         const result = await dispatchPushNotification({
           workspaceId: ctx.workspaceId,
@@ -434,97 +434,48 @@ export async function triggerPushForCommand(
           body,
           route,
           tag: `schedule:${ctx.aggregateId}`,
-          sourceType: "schedule_entry",
+          sourceType: "schedule_cancelled",
           sourceId: ctx.aggregateId,
         });
         dispatched += result.dispatched;
         break;
       }
 
-      // ── work_returned: work_item.return ──
-      case "work_item.return": {
+      case "approval.ready": {
         if (!ctx.aggregateId) break;
-        const workItem = await resolveAssigneeFromWorkItem(ctx.workspaceId, ctx.aggregateId);
-        if (!workItem?.resourceId) break;
-        const membershipId = await resolveMembershipFromResource(ctx.workspaceId, workItem.resourceId);
-        if (!membershipId) break;
-
-        const { title, body } = buildWorkReturnedMessage();
-        const route = workItemRoute(ctx.workspaceId, ctx.aggregateId);
-
-        const result = await dispatchPushNotification({
-          workspaceId: ctx.workspaceId,
-          category: "work_returned" as PushCategory,
-          principalType: "workspace_membership",
-          principalId: membershipId,
-          title,
-          body,
-          route,
-          tag: `work-item:${ctx.aggregateId}`,
-          sourceType: "work_item",
-          sourceId: ctx.aggregateId,
-        });
-        dispatched += result.dispatched;
+        for (const principalId of await subscribedReviewers(ctx.workspaceId, ctx.aggregateId)) {
+          const result = await dispatchPushNotification({
+            workspaceId: ctx.workspaceId, principalType: "workspace_membership", principalId,
+            category: "approval_ready", ...buildApprovalReadyMessage(),
+            route: workItemRoute(ctx.workspaceId, ctx.aggregateId), tag: `work-item:${ctx.aggregateId}`,
+            sourceType: "review", sourceId: ctx.aggregateId,
+          });
+          dispatched += result.dispatched;
+        }
         break;
       }
-
-      // ── approval_ready: approval.decide with outcome "returned" ──
-      // When an approval is returned, the original submitter's work item
-      // becomes actionable again.
+      case "form_submission.return":
+      case "work_item.return":
       case "approval.decide": {
-        if (!ctx.aggregateId) break;
-        const outcome = ctx.input?.outcome as string | undefined;
-        if (outcome !== "returned") break;
-
-        // The aggregateId for approval.decide is the work item being decided
-        const workItem = await resolveAssigneeFromWorkItem(ctx.workspaceId, ctx.aggregateId);
-        if (!workItem?.resourceId) break;
-        const membershipId = await resolveMembershipFromResource(ctx.workspaceId, workItem.resourceId);
-        if (!membershipId) break;
-
-        const { title, body } = buildWorkReturnedMessage();
-        const route = workItemRoute(ctx.workspaceId, ctx.aggregateId);
-
-        const result = await dispatchPushNotification({
-          workspaceId: ctx.workspaceId,
-          category: "work_returned" as PushCategory,
-          principalType: "workspace_membership",
-          principalId: membershipId,
-          title,
-          body,
-          route,
-          tag: `work-item:${ctx.aggregateId}`,
-          sourceType: "approval",
-          sourceId: ctx.aggregateId,
-        });
-        dispatched += result.dispatched;
-        break;
-      }
-
-      // ── approval_ready: work_item.claim (work becomes actionable for the claimer) ──
-      case "work_item.claim": {
-        if (!ctx.aggregateId) break;
-        const workItem = await resolveAssigneeFromWorkItem(ctx.workspaceId, ctx.aggregateId);
-        if (!workItem?.resourceId) break;
-        const membershipId = await resolveMembershipFromResource(ctx.workspaceId, workItem.resourceId);
-        if (!membershipId) break;
-
-        const { title, body } = buildApprovalReadyMessage();
-        const route = workItemRoute(ctx.workspaceId, ctx.aggregateId);
-
-        const result = await dispatchPushNotification({
-          workspaceId: ctx.workspaceId,
-          category: "approval_ready" as PushCategory,
-          principalType: "workspace_membership",
-          principalId: membershipId,
-          title,
-          body,
-          route,
-          tag: `work-item:${ctx.aggregateId}`,
-          sourceType: "work_item",
-          sourceId: ctx.aggregateId,
-        });
-        dispatched += result.dispatched;
+        if (!ctx.aggregateId || (ctx.commandType === "approval.decide" && ctx.input?.outcome !== "returned")) break;
+        const correction = ctx.commandType === "form_submission.return";
+        const replacements = ctx.result?.workItemIds;
+        const targets = Array.isArray(replacements) ? replacements : [ctx.aggregateId];
+        for (const id of new Set(targets)) {
+          if (typeof id !== "string") continue;
+          const task = await resolveAssigneeFromWorkItem(ctx.workspaceId, id);
+          if (!task?.membership_id) continue;
+          const route = correction && task.subject_type === "service_visit"
+            ? visitRoute(ctx.workspaceId, task.subject_id) : workItemRoute(ctx.workspaceId, id);
+          const result = await dispatchPushNotification({
+            workspaceId: ctx.workspaceId, category: "work_returned",
+            principalType: "workspace_membership", principalId: task.membership_id,
+            ...buildWorkReturnedMessage(),
+            route, tag: `work-item:${id}`,
+            sourceType: ctx.commandType === "approval.decide" ? "approval" : "work_item", sourceId: id,
+          });
+          dispatched += result.dispatched;
+        }
         break;
       }
 
@@ -598,6 +549,20 @@ export async function triggerPushForCommand(
         if (!ctx.aggregateId) break;
         const workOrderId = await resolveWorkOrderFromVisit(ctx.workspaceId, ctx.aggregateId);
         if (!workOrderId) break;
+        const visit = await queryOne<{ resource_id: string }>(
+          `SELECT resource_id FROM ${TABLES.visitExecutionItems}
+            WHERE workspace_id = ? AND visit_id = ? AND status = 'cancelled'`,
+          [ctx.workspaceId, ctx.aggregateId],
+        );
+        const principalId = visit && await resolveMembershipFromResource(ctx.workspaceId, visit.resource_id);
+        if (principalId) {
+          const result = await dispatchPushNotification({
+            workspaceId: ctx.workspaceId, category: "schedule_change", principalType: "workspace_membership",
+            principalId, ...buildScheduleCancelledMessage(), route: visitRoute(ctx.workspaceId, ctx.aggregateId),
+            tag: `cancelled:${ctx.aggregateId}`, sourceType: "cancelled_visit", sourceId: ctx.aggregateId,
+          });
+          dispatched += result.dispatched;
+        }
         const msg = buildVisitCancelledExternalMessage();
         dispatched += await dispatchToGrants(
           ctx.workspaceId, "work_order", workOrderId,

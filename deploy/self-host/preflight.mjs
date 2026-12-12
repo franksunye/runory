@@ -33,6 +33,10 @@ export function validateProfile(env) {
       issues.push("owner_controlled_mail_endpoint_required");
     }
   } else issues.push("invalid_mail_delivery_mode");
+  const pushWorker = env.RUNORY_WEB_PUSH_ENABLED ?? "0";
+  if (!["0", "1"].includes(pushWorker)) issues.push("invalid_push_worker_mode");
+  if (pushWorker === "1" && (!env.VAPID_PRIVATE_KEY?.trim() || !env.VAPID_PUBLIC_KEY?.trim() || !env.VAPID_SUBJECT?.trim()))
+    issues.push("push_worker_requires_provider_configuration");
   const emailWorker = env.RUNORY_SELF_HOST_EMAIL_OUTBOX_ENABLED ?? "0";
   if (!["0", "1"].includes(emailWorker)) issues.push("invalid_email_worker_mode");
   if (emailWorker === "1" && (!env.RESEND_API_KEY?.trim() || !env.RUNORY_EMAIL_FROM?.trim()))

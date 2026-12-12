@@ -21,7 +21,8 @@ import {
   dispatchPushNotification,
   getActiveSubscriptionsForPrincipal,
 } from "@runory/platform-core";
-import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
+import { webPushEnabled } from "@runory/platform-core";
+import { forbidden, successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 import { resolvePushPrincipal } from "../_principal";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,7 @@ export async function POST(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const principal = await resolvePushPrincipal(request);
+    if (principal.principalType !== "workspace_membership" || !webPushEnabled()) return forbidden("Push notifications are disabled.", principal.requestId);
 
     // Check for at least one active subscription before dispatching.
     const subscriptions = await getActiveSubscriptionsForPrincipal(

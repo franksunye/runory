@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { runWorkflowTimerCron, isDevBootstrapEnabled } from "@runory/platform-core";
+import { runWorkflowTimerCron, isDevBootstrapEnabled, runWebPushTick, getPushConfig } from "@runory/platform-core";
 import { successResponse, handleError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +44,12 @@ async function handleCronRequest(request: NextRequest) {
     // ── Run the cron coordinator ──
     const result = await runWorkflowTimerCron();
 
+    // Development bootstrap alone never authorizes an external delivery.
+    if ((platformCronSecret || vercelCronSecret) && process.env.RUNORY_WEB_PUSH_ENABLED === "1"
+        && getPushConfig().configured) {
+      const push = await runWebPushTick();
+      return successResponse({ ...result, push });
+    }
     return successResponse(result);
   } catch (e) {
     return handleError(e);

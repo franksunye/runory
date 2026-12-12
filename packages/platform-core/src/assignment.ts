@@ -1,3 +1,4 @@
+import { commitWithPush } from "./push-transaction";
 // ── Assignment Runtime (v0.5 Slice 4) ──
 //
 // Per v0.5 Technical Spec §7: Assignment is a governed aggregate with lifecycle.
@@ -11,7 +12,7 @@
 //   assigned → released
 //   proposed → released
 
-import { genId, now, queryOne, queryAll, execute, batch as runBatch } from "./db";
+import { genId, now, queryOne, queryAll, execute } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { BusinessError, NotFoundError } from "./context";
 import { ERROR_CODES } from "./errors";
@@ -145,12 +146,12 @@ export async function assignAssignment(
   const ts = now();
   const newVersion = assignment.version + 1;
 
-  await execute(
-    `UPDATE ${TABLES.assignments}
+  await commitWithPush([{
+    sql: `UPDATE ${TABLES.assignments}
      SET status = 'assigned', version = ?, updated_at = ?
      WHERE workspace_id = ? AND id = ? AND version = ?`,
-    [newVersion, ts, workspaceId, assignmentId, assignment.version]
-  );
+    args: [newVersion, ts, workspaceId, assignmentId, assignment.version], expectedRowsAffected: 1,
+  }], { workspaceId, commandType: "assignment.assign", aggregateId: assignmentId });
 }
 
 /**
@@ -280,7 +281,7 @@ export async function reassignAssignment(
   const ts = now();
   const oldVersion = assignment.version + 1;
 
-  await runBatch([
+  await commitWithPush([
     // Release old assignment
     {
       sql: `UPDATE ${TABLES.assignments}
@@ -349,7 +350,7 @@ export async function reassignAssignment(
           workspaceId, assignment.subjectId, `visit_execution:${assignment.subjectId}`],
       },
     ] : []),
-  ]);
+  ], { workspaceId, commandType: "assignment.reassign", aggregateId: assignmentId, result: { newAssignmentId } });
 
   return { newAssignmentId };
 }

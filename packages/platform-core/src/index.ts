@@ -74,6 +74,7 @@ export * from "./web-push-provider";
 export * from "./push-delivery";
 export * from "./push-dispatch";
 export * from "./push-hooks";
+export { transactionalPushCommands } from "./push-transaction";
 export * from "./workspace-config-diff";
 export * from "./extension-templates";
 export * from "./upgrade-executor";

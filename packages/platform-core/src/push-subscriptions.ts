@@ -38,6 +38,7 @@ export interface PushSubscriptionRecord {
 }
 
 export interface PushSubscriptionInput {
+  sessionId?: string;
   workspaceId: string;
   principalType: PushPrincipalType;
   principalId: string;
@@ -112,10 +113,10 @@ export async function createPushSubscription(
   if (existing) {
     await execute(
       `UPDATE ${TABLES.pushSubscriptions}
-       SET endpoint = ?, p256dh = ?, auth = ?, user_agent_summary = ?,
+       SET endpoint = ?, p256dh = ?, auth = ?, user_agent_summary = ?, session_id = ?,
            status = 'active', last_verified_at = ?, last_error_code = NULL
        WHERE id = ?`,
-      [input.endpoint, input.p256dh, input.auth, input.userAgentSummary || null, ts, existing.id],
+      [input.endpoint, input.p256dh, input.auth, input.userAgentSummary || null, input.sessionId ?? null, ts, existing.id],
     );
     const updated = await getPushSubscriptionById(existing.id);
     if (!updated) throw new Error("PUSH_SUBSCRIPTION_UPDATE_FAILED");
@@ -125,10 +126,10 @@ export async function createPushSubscription(
   await execute(
     `INSERT INTO ${TABLES.pushSubscriptions}
        (id, workspace_id, principal_type, principal_id, endpoint_hash,
-        endpoint, p256dh, auth, user_agent_summary, status, created_at, last_verified_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+        endpoint, p256dh, auth, user_agent_summary, session_id, status, created_at, last_verified_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
     [id, input.workspaceId, input.principalType, input.principalId, endpointHash,
-     input.endpoint, input.p256dh, input.auth, input.userAgentSummary || null, ts, ts],
+     input.endpoint, input.p256dh, input.auth, input.userAgentSummary || null, input.sessionId ?? null, ts, ts],
   );
 
   const created = await getPushSubscriptionById(id);
@@ -262,4 +263,19 @@ export async function getPushSubscriptionStats(
 
 export function toSafeSubscription(sub: PushSubscriptionRecord): PushSubscriptionSafe {
   return toSafe(sub);
+}
+
+
+/** Include this in the same commit as membership or session revocation. */
+export function revokeMemberPushStatement(userId: string, workspaceId?: string, onlyWithoutSessions = false) {
+  return {
+    sql: `UPDATE ${TABLES.pushSubscriptions} SET status = 'revoked'
+      WHERE principal_type = 'workspace_membership' AND status = 'active'
+      AND EXISTS (SELECT 1 FROM ${TABLES.workspaceMemberships} m
+        WHERE m.id = ${TABLES.pushSubscriptions}.principal_id AND m.workspace_id = ${TABLES.pushSubscriptions}.workspace_id
+        AND m.user_id = ? AND (? IS NULL OR m.workspace_id = ?))
+      AND (? = 0 OR NOT EXISTS (
+        SELECT 1 FROM ${TABLES.sessions} s WHERE s.user_id = ? AND s.status = 'active' AND s.expires_at > ?))`,
+    args: [userId, workspaceId ?? null, workspaceId ?? null, Number(onlyWithoutSessions), userId, now()],
+  };
 }

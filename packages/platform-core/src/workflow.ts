@@ -1,3 +1,4 @@
+import { commitNewReview } from "./push-transaction";
 // ── Workflow V2 Runtime (v0.5 Slice 1) ──
 //
 // Per v0.5 Commercial FSM Technical Specification §5.4-5.5:
@@ -398,11 +399,13 @@ export async function startWorkflow(
     }),
   ];
 
+  let reviewId: string | undefined;
   // If the next step is an approval or human_task, create a work item
   if (nextStepId) {
     const nextStep = wfDef.steps.find(s => s.id === nextStepId);
     if (nextStep && (nextStep.kind === "approval" || nextStep.kind === "human_task")) {
       const workItemId = genId("wi");
+      if (nextStep.kind === "approval") reviewId = workItemId;
       const assigneeRule = nextStep.assigneeRule;
       const stepDueAt = resolveStepDueAt(nextStep, ts);
       statements.push({
@@ -435,7 +438,8 @@ export async function startWorkflow(
     }
   }
 
-  await batch(statements);
+  if (reviewId) await commitNewReview(statements, workspaceId, reviewId);
+  else await batch(statements);
 
   // If the next step is a system_command, execute it automatically.
   // This mirrors the post-commit advancement in approvalDecide() and
@@ -872,6 +876,7 @@ async function advanceSystemCommandStep(
     const afterStepId = step.next ?? null;
     const afterStep = afterStepId ? wfDef.steps.find(s => s.id === afterStepId) : null;
 
+    let nextReviewId: string | undefined;
     const statements: BatchStatement[] = [
       // Write workflow event for system_command execution — sequence from counter
       ...makeWorkflowEventStatements(workspaceId, instanceId, {
@@ -905,6 +910,7 @@ async function advanceSystemCommandStep(
       } else if (afterStep.kind === "approval" || afterStep.kind === "human_task") {
         // Create work item for the next step
         const newWorkItemId = genId("wi");
+        if (afterStep.kind === "approval") nextReviewId = newWorkItemId;
         const assigneeRule = afterStep.assigneeRule;
         const stepDueAt = resolveStepDueAt(afterStep, ts);
         statements.push({
@@ -943,7 +949,8 @@ async function advanceSystemCommandStep(
       });
     }
 
-    await batch(statements);
+    if (nextReviewId) await commitNewReview(statements, workspaceId, nextReviewId);
+    else await batch(statements);
 
     // Continue if the next step is also a system_command
     currentStepId = afterStep?.kind === "system_command" ? afterStepId : null;

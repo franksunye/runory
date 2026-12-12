@@ -15,9 +15,10 @@
  * amount, or sensitive business content.
  */
 
+import { webPushEnabled } from "./push-config";
 import { TABLES } from "./contracts";
-import { genId, now, execute, queryAll, queryOne } from "./db";
-import { enqueueOutboxMessage } from "./outbox";
+import { genId, now, batch } from "./db";
+import { enqueueOutboxStatement } from "./outbox";
 import {
   getActiveSubscriptionsForPrincipal,
   type PushPrincipalType,
@@ -57,6 +58,7 @@ export async function dispatchPushNotification(
   input: PushDispatchInput,
 ): Promise<PushDispatchResult> {
   const notificationId = genId("ntf");
+  if (input.principalType !== "workspace_membership" || !webPushEnabled()) return { dispatched: 0, skipped: 1, notificationId };
   const messageId = genId("msg");
   const ts = now();
 
@@ -77,67 +79,37 @@ export async function dispatchPushNotification(
     return { dispatched: 0, skipped: 1, notificationId };
   }
 
-  // 3. Create Notification record
-  await execute(
-    `INSERT INTO ${TABLES.notifications}
-       (id, workspace_id, notification_type, status, source_type, source_id,
-        payload_json, created_at, updated_at)
-     VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
-    [
-      notificationId,
-      input.workspaceId,
-      input.category,
-      input.sourceType || null,
-      input.sourceId || null,
-      JSON.stringify({ title: input.title, body: input.body, route: input.route }),
-      ts,
-      ts,
-    ],
-  );
-
-  // 4. Create Message record
-  await execute(
-    `INSERT INTO ${TABLES.messages}
-       (id, workspace_id, direction, channel, author_type, notification_id,
-        body_text, created_at)
-     VALUES (?, ?, 'outbound', 'web', 'system', ?, ?, ?)`,
-    [messageId, input.workspaceId, notificationId, input.body, ts],
-  );
-
-  // 5. Create one MessageDelivery + Outbox message per subscription
-  let dispatched = 0;
+  // A notification and all its per-device jobs form one atomic write.
+  const conversationId = genId("conv");
+  const statements = [
+    { sql: `INSERT INTO ${TABLES.conversations} (id, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+      args: [conversationId, input.workspaceId, ts, ts] },
+    { sql: `INSERT INTO ${TABLES.notifications}
+        (id, workspace_id, conversation_id, notification_type, status, source_type, source_id, payload_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+      args: [notificationId, input.workspaceId, conversationId, input.category, input.sourceType ?? null,
+        input.sourceId ?? null, JSON.stringify({ title: input.title, body: input.body, route: input.route }), ts, ts] },
+    { sql: `INSERT INTO ${TABLES.messages}
+        (id, workspace_id, conversation_id, direction, channel, author_type, notification_id, body_text, provider, created_at)
+        VALUES (?, ?, ?, 'outbound', 'web', 'system', ?, ?, 'web-push', ?)`,
+      args: [messageId, input.workspaceId, conversationId, notificationId, input.body, ts] },
+  ] as Array<{ sql: string; args: unknown[] }>;
   for (const sub of subscriptions) {
     const deliveryId = genId("dlv");
-
-    await execute(
-      `INSERT INTO ${TABLES.messageDeliveries}
-         (id, message_id, channel, provider, recipient_address, status, attempts, created_at)
-       VALUES (?, ?, 'web', 'web-push', ?, 'pending', 0, ?)`,
-      [deliveryId, messageId, sub.id, ts],
-    );
-
-    const outboxPayload: WebPushOutboxPayload = {
-      subscriptionId: sub.id,
-      notificationId,
-      messageId,
-      deliveryId,
-      title: input.title,
-      body: input.body,
-      route: input.route,
-      tag: input.tag,
+    const payload: WebPushOutboxPayload = {
+      subscriptionId: sub.id, notificationId, messageId, deliveryId,
+      principalId: input.principalId, principalType: input.principalType, category: input.category,
+      title: input.title, body: input.body, route: input.route, tag: input.tag,
     };
-
-    await enqueueOutboxMessage(
-      input.workspaceId,
-      "message_delivery.web_push",
-      outboxPayload as unknown as Record<string, unknown>,
-      { correlationId: notificationId },
-    );
-
-    dispatched++;
+    statements.push({
+      sql: `INSERT INTO ${TABLES.messageDeliveries}
+          (id, workspace_id, message_id, channel, provider, recipient_address, status, attempts, created_at, updated_at)
+          VALUES (?, ?, ?, 'web', 'web-push', ?, 'pending', 0, ?, ?)`,
+      args: [deliveryId, input.workspaceId, messageId, sub.id, ts, ts],
+    }, enqueueOutboxStatement(input.workspaceId, "message_delivery.web_push", { ...payload }, { correlationId: notificationId }));
   }
-
-  return { dispatched, skipped: 0, notificationId };
+  await batch(statements);
+  return { dispatched: subscriptions.length, skipped: 0, notificationId };
 }
 
 /**

@@ -1,3 +1,4 @@
+import { commitWithPush } from "./push-transaction";
 // ── Schedule Runtime (v0.5 Slice 4) ──
 //
 // Per v0.5 Technical Spec §7: Schedule entries with conflict detection.
@@ -9,7 +10,7 @@
 //                       ↘ cancelled
 //   Confirmed entries are checked for overlaps (conflict detection).
 
-import { genId, now, queryOne, queryAll, execute, batch as runBatch } from "./db";
+import { genId, now, queryOne, queryAll, execute } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { BusinessError, NotFoundError } from "./context";
 import { ERROR_CODES } from "./errors";
@@ -290,7 +291,7 @@ export async function rescheduleSchedule(
   const ts = now();
   const newVersion = entry.version + 1;
 
-  await runBatch([
+  await commitWithPush([
     {
       sql: `UPDATE ${TABLES.scheduleEntries}
             SET start_at = ?, end_at = ?, status = ?, conflict_state = ?, version = ?, updated_at = ?
@@ -299,7 +300,7 @@ export async function rescheduleSchedule(
         newStartAt, newEndAt,
         conflicts.length > 0 ? "tentative" : "confirmed",
         conflictState, newVersion, ts, workspaceId, scheduleEntryId, entry.version,
-      ],
+      ], expectedRowsAffected: 1,
     },
     ...(entry.subjectType === "service_visit" ? [
       {
@@ -315,7 +316,7 @@ export async function rescheduleSchedule(
         args: [newEndAt, ts, workspaceId, entry.subjectId],
       },
     ] : []),
-  ]);
+  ], { workspaceId, commandType: "schedule.reschedule", aggregateId: scheduleEntryId });
 }
 
 /**
@@ -344,12 +345,12 @@ export async function cancelSchedule(
   const ts = now();
   const newVersion = entry.version + 1;
 
-  await execute(
-    `UPDATE ${TABLES.scheduleEntries}
+  await commitWithPush([{
+    sql: `UPDATE ${TABLES.scheduleEntries}
      SET status = 'cancelled', version = ?, updated_at = ?
      WHERE workspace_id = ? AND id = ? AND version = ?`,
-    [newVersion, ts, workspaceId, scheduleEntryId, entry.version]
-  );
+    args: [newVersion, ts, workspaceId, scheduleEntryId, entry.version], expectedRowsAffected: 1,
+  }], { workspaceId, commandType: "schedule.cancel", aggregateId: scheduleEntryId });
 }
 
 // ── Queries ──

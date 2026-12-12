@@ -1,3 +1,4 @@
+import { revokeMemberPushStatement } from "./push-subscriptions";
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { batch, execute, genId, now, queryAll, queryOne } from "./db";
 import { TABLES } from "./contracts";
@@ -87,7 +88,8 @@ async function checkRateLimit(
   bucketKey: string,
   config: RateLimitConfig
 ): Promise<void> {
-  const windowStart = new Date(Date.now() - (Date.now() % (config.windowMinutes * 60 * 1000)));
+  const timestamp = Date.now();
+  const windowStart = new Date(timestamp - (timestamp % (config.windowMinutes * 60 * 1000)));
   const windowEnd = new Date(windowStart.getTime() + config.windowMinutes * 60 * 1000);
   const windowStartStr = windowStart.toISOString();
   const windowEndStr = windowEnd.toISOString();
@@ -578,12 +580,29 @@ export async function resolveSession(token: string): Promise<Principal | null> {
 
 // ── Session Revocation ──
 
+export async function pushEnrollmentSessionId(token: string, workspaceId: string, membershipId: string) {
+  const session = await queryOne<{ id: string }>(
+    `SELECT s.id FROM ${TABLES.sessions} s
+       JOIN ${TABLES.workspaceMemberships} m ON m.user_id = s.user_id
+       WHERE m.workspace_id = ? AND m.id = ? AND m.status = 'active'
+         AND s.token_hash = ? AND s.status = 'active' AND s.expires_at > ?`,
+    [workspaceId, membershipId, hashToken(token), now()],
+  );
+  return session?.id;
+}
+
 export async function revokeSession(token: string): Promise<void> {
   const tokenHash = hashToken(token);
-  await execute(
-    `UPDATE ${TABLES.sessions} SET status = 'revoked', revoked_at = ? WHERE token_hash = ? AND status = 'active'`,
-    [now(), tokenHash]
-  );
+  const current = await queryOne<{ id: string; user_id: string }>(
+    `SELECT id, user_id FROM ${TABLES.sessions} WHERE token_hash = ? AND status = 'active'`, [tokenHash]);
+  if (current) await batch([{
+    sql: `UPDATE ${TABLES.sessions} SET status = 'revoked', revoked_at = ? WHERE token_hash = ? AND status = 'active'`,
+    args: [now(), tokenHash],
+  }, {
+    sql: `UPDATE ${TABLES.pushSubscriptions} SET status = 'revoked'
+          WHERE session_id = ? AND principal_type = 'workspace_membership' AND status = 'active'`,
+    args: [current.id],
+  }, revokeMemberPushStatement(current.user_id, undefined, true)]);
   sessionCache.delete(tokenHash);
 }
 
@@ -592,12 +611,10 @@ export async function revokeAllSessions(userId: string): Promise<number> {
     `SELECT id FROM ${TABLES.sessions} WHERE user_id = ? AND status = 'active'`,
     [userId]
   );
-  if (result.length === 0) return 0;
-
-  await execute(
-    `UPDATE ${TABLES.sessions} SET status = 'revoked', revoked_at = ? WHERE user_id = ? AND status = 'active'`,
-    [now(), userId]
-  );
+  await batch([{
+    sql: `UPDATE ${TABLES.sessions} SET status = 'revoked', revoked_at = ? WHERE user_id = ? AND status = 'active'`,
+    args: [now(), userId],
+  }, revokeMemberPushStatement(userId)]);
 
   // Invalidate all cached sessions (can't selectively clear by userId without
   // tracking token hashes per user — a full clear is safe and rare)
