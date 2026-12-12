@@ -123,19 +123,32 @@ test.describe("G2-S2 call follow-up and dispatch continuity", () => {
     });
 
     let visitId = "";
+    let scheduleEntryId = "";
     await test.step("Triage and dispatch through governed browser actions", async () => {
       await clickAndAwaitPost(page, /^(Accept for planning|受理并进入计划)$/, "/commands/work_order.triage");
       await expectRecordStatus(page, workspace.workspaceId, "work_order", fixture.workOrderId, "triaged");
       const form = page.locator('section[aria-labelledby="plan-dispatch-title"]');
       await expect(form.getByLabel(/^(Technician|技师)/)).toHaveValue(fixture.technicianId);
       await expect(form.getByRole("button", { name: /^(Dispatch visit|确认派工)$/ })).toBeEnabled();
-      await clickAndAwaitPost(page, /^(Dispatch visit|确认派工)$/, "/commands/work_order.create_visit");
+      // The command only acknowledges creation. The UI verifies the Visit's
+      // exact slot separately before presenting a confirmed dispatch.
+      const [schedule] = await Promise.all([
+        page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && url.pathname.endsWith("/planning/entries")
+            && url.searchParams.get("subjectType") === "service_visit"
+            && url.searchParams.get("from") === fixture.startsAt && url.searchParams.get("to") === fixture.endsAt;
+        }, { timeout: 30_000 }),
+        clickAndAwaitPost(page, /^(Dispatch visit|确认派工)$/, "/commands/work_order.create_visit"),
+      ]);
+      expect(schedule.ok(), "the proposed slot was verified by the planning API").toBeTruthy();
       await expect(page.getByText(/^(Visit created and schedule confirmed\.|上门记录已创建，排期已确认。)$/)).toBeVisible();
       await expectRecordStatus(page, workspace.workspaceId, "work_order", fixture.workOrderId, "planned");
       visitId = await findVisitForWorkOrder(page, workspace.workspaceId, fixture.workOrderId);
       const visit = await getRecord(page, workspace.workspaceId, "service_visit", visitId);
       expect(visit).toMatchObject({ technician_id: fixture.technicianId, scheduled_start: fixture.startsAt, scheduled_end: fixture.endsAt, work_order_id: fixture.workOrderId });
       expect(visit.schedule_entry_id).toBeTruthy();
+      scheduleEntryId = String(visit.schedule_entry_id);
       // Normal work-order dispatch deliberately leaves the old direct call
       // pointer empty. The UI must follow the real work-order association.
       expect((await getRecord(page, workspace.workspaceId, "voice_call", fixture.callId)).service_visit_id ?? null).toBeNull();
@@ -147,7 +160,13 @@ test.describe("G2-S2 call follow-up and dispatch continuity", () => {
       await expect(page.getByRole("link", { name: /^(Visit record|查看上门记录)$/ })).toHaveAttribute("href", new RegExp(`/service-visits/${visitId}$`));
       await expect(page.getByText(/^(Schedule confirmed|排期已确认)$/)).toBeVisible();
       await expect(page.getByRole("heading", { name: /^(Compare time slots|比较上门时段)$/ })).toHaveCount(0);
-      await page.getByRole("link", { name: /^(Open dispatch calendar|查看调度日历)$/ }).click();
+      await Promise.all([
+        page.waitForURL(url => url.pathname.endsWith("/planning")
+          && url.searchParams.get("entry") === scheduleEntryId
+          && url.searchParams.get("at") === fixture.startsAt, { waitUntil: "domcontentloaded", timeout: 30_000 }),
+        page.getByRole("link", { name: /^(Open dispatch calendar|查看调度日历)$/ }).click(),
+      ]);
+      await expect(page.getByRole("dialog")).toBeVisible();
       await expect(page.locator(`dialog a[href$="/calls/${fixture.callId}"]`)).toBeVisible();
     });
   });
