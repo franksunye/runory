@@ -38,6 +38,14 @@ function worker(windows: ReturnType<typeof client>[] = []) {
 describe("notification clicks reach the requested authenticated route", () => {
   const target = "/m/w/acme/visits/visit-1?work=review#evidence";
 
+  it("keeps an open field form intact when receiving another job", async () => {
+    const editing = client("/m/w/acme/work/abc/form?draft=2");
+    const sw = worker([editing]);
+    await sw.click(target);
+    expect(editing.navigate).not.toHaveBeenCalled();
+    expect(sw.clients.openWindow).toHaveBeenCalledWith(origin + target);
+  });
+
   it("opens the full task URL when the PWA is closed", async () => {
     const sw = worker();
     await sw.click(target);

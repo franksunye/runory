@@ -8,6 +8,10 @@ import { useI18n } from "@/i18n/locale-provider";
 import { apiFetch } from "@/lib/api-fetch";
 import { confirmDeviceDraftSignIn } from "@/lib/mobile-device-draft";
 
+function fieldStart() {
+  return new URLSearchParams(window.location.search).get("surface") === "field";
+}
+
 function repairStart() {
   return new URLSearchParams(window.location.search).get("starter") === "repair";
 }
@@ -31,7 +35,7 @@ export default function LoginPage() {
     apiFetch<{ success: boolean; data?: { authenticated: boolean } }>("/api/auth/me", { cache: "no-store" })
       .then((j) => {
         if (j.success && j.data?.authenticated === true) {
-          router.replace(repairStart() ? "/dashboard?starter=repair" : `/${locale}`);
+          router.replace(fieldStart() ? "/m" : repairStart() ? "/dashboard?starter=repair" : `/${locale}`);
         }
       })
       .catch(() => {});
@@ -80,7 +84,7 @@ export default function LoginPage() {
       if (json.success) {
         // Redirect to dashboard or onboarding
         confirmDeviceDraftSignIn(json.data.principal.userId);
-        router.push(repairStart() ? "/dashboard?starter=repair" : "/dashboard");
+        router.push(fieldStart() ? "/m" : repairStart() ? "/dashboard?starter=repair" : "/dashboard");
         router.refresh();
       } else {
         setError(json.error?.message ?? t("home.form.verifyFailed"));

@@ -32,7 +32,8 @@ export default function MobileLayout({
 }) {
   const params = useParams();
   const pathname = usePathname();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [updateDeferred, setUpdateDeferred] = useState(false);
 
   const workspaceId = params?.workspaceId as string | undefined;
   const [mobileNavigation, setMobileNavigation] = useState<MobileTabContribution[] | null>(null);
@@ -72,21 +73,24 @@ export default function MobileLayout({
     // unmount. It is assigned inside the async registration callback.
     let updateInterval: ReturnType<typeof setInterval> | undefined;
     let attachedControllerListener = false;
+    let priorController = navigator.serviceWorker.controller;
+    const listeners = new AbortController();
     let pendingLoadListener: (() => void) | undefined;
 
     // A new service worker has taken control of the page. Only surface the
     // banner when a controller already existed (not on the very first
     // install) so the field worker is not bothered on first load.
     const handleControllerChange = () => {
-      if (navigator.serviceWorker.controller) {
-        setUpdateAvailable(true);
-      }
+      const next = navigator.serviceWorker.controller;
+      if (next && priorController && next !== priorController) setUpdateAvailable(true);
+      priorController = next;
     };
 
     const doRegister = () => {
       navigator.serviceWorker
         .register(SW_PATH, { scope: SW_SCOPE })
         .then((registration) => {
+          if (listeners.signal.aborted) return;
           // `updatefound` fires when a new service worker starts installing.
           registration.addEventListener("updatefound", () => {
             const installingWorker = registration.installing;
@@ -100,8 +104,8 @@ export default function MobileLayout({
               ) {
                 setUpdateAvailable(true);
               }
-            });
-          });
+            }, { signal: listeners.signal });
+          }, { signal: listeners.signal });
 
           // Periodically check for updates while the app is open so a deployed
           // fix reaches an already-open PWA without a manual reload.
@@ -133,6 +137,7 @@ export default function MobileLayout({
     }
 
     return () => {
+      listeners.abort();
       if (pendingLoadListener) {
         window.removeEventListener("load", pendingLoadListener);
       }
@@ -189,10 +194,13 @@ export default function MobileLayout({
 
   // Reload the page so the new service worker controls all subsequent fetches.
   const handleRefresh = useCallback(() => {
-    if (typeof window !== "undefined") {
-      window.location.reload();
+    if (isOffline || !navigator.onLine) return;
+    if (!window.dispatchEvent(new Event("runory:before-update", { cancelable: true }))) {
+      setUpdateDeferred(true);
+      return;
     }
-  }, []);
+    window.location.reload();
+  }, [isOffline]);
 
   // Tabs are only relevant inside a workspace context.
   // On /m (entry) and the legacy unscoped /m/account entry there is no bottom nav.
@@ -264,19 +272,21 @@ export default function MobileLayout({
         <button
           type="button"
           onClick={handleRefresh}
+          disabled={isOffline}
           className="fixed left-1/2 z-[61] w-full max-w-[480px] -translate-x-1/2 bg-indigo-600"
           style={{
             top: isOffline
               ? "calc(var(--runory-demo-banner-height, 0px) + env(safe-area-inset-top) + 34px)"
               : "calc(var(--runory-demo-banner-height, 0px) + env(safe-area-inset-top))",
           }}
-          role="status"
           aria-live="polite"
         >
           <div className="flex items-center justify-center gap-2 py-2">
             <RefreshCw size={14} className="shrink-0 text-white" />
             <span className="text-xs font-semibold text-white">
-              New version available, tap to refresh
+              {isOffline ? (locale === "zh" ? "联网后可更新" : "Reconnect to update")
+                : updateDeferred ? (locale === "zh" ? "请先保存表单，再点此更新" : "Save your work first, then tap to update")
+                : (locale === "zh" ? "新版本可用，点此更新" : "New version available, tap to refresh")}
             </span>
           </div>
         </button>

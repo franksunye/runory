@@ -65,7 +65,8 @@ export function LocaleProvider({ initialLocale, children }: { initialLocale: Loc
       if (urlLocale) {
         // In [locale] context: navigate to the same path with new locale
         const restOfPath = pathname!.split("/").slice(2).join("/");
-        router.push(`/${nextLocale}${restOfPath ? "/" + restOfPath : ""}`);
+        const mobileLogin = restOfPath === "login" && new URLSearchParams(window.location.search).get("surface") === "field";
+        router.push(`/${nextLocale}${restOfPath ? "/" + restOfPath : ""}${mobileLogin ? "?surface=field" : ""}`);
       } else {
         // In (app) context: just refresh to pick up new locale from cookie
         router.refresh();
