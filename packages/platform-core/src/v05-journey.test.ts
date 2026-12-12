@@ -801,6 +801,29 @@ describe("v0.5 Commercial FSM Journey", () => {
     });
   });
 
+  it("projects only acknowledged, nonblank optional signatures into service reports", async () => {
+    const definition = await publishFormDefinition(workspaceId, {
+      formKey: "optional-signature-regression", name: "Optional customer signature",
+      schema: { blocks: [{ id: "signature", block_type: "signature", required: false }] },
+    }, technician.id);
+    const binding = await createFormBinding(workspaceId, definition.definitionId, { usageType: "service_deliverable", requirementPolicy: "optional" });
+    for (const [signature, expected] of [
+      [undefined, null],
+      [{ acknowledged: false, signedBy: "Unconfirmed Customer" }, null],
+      [{ acknowledged: true, signedBy: " " }, null],
+      [{ acknowledged: true, signedBy: "Confirmed Customer" }, "Confirmed Customer"],
+    ] as const) {
+      const submitted = await submitForm(workspaceId, { formDefinitionId: definition.definitionId,
+        subjectType: "work_order", subjectId: workOrderId, bindingId: binding.bindingId,
+        answers: signature ? { signature } : {}, submittedBy: technician.id });
+      const accepted = await acceptFormSubmission(workspaceId, submitted.submissionId, supervisor.id);
+      const report = await queryOne<{ customer_signature: string | null }>(`SELECT customer_signature FROM ${businessTable("service_report")} WHERE id = ?`, [accepted.serviceReportId!]);
+      expect(report!.customer_signature).toBe(expected);
+      const original = await queryOne<{ answers_json: string }>(`SELECT answers_json FROM ${TABLES.formSubmissions} WHERE id = ?`, [submitted.submissionId]);
+      expect(JSON.parse(original!.answers_json)).toEqual(signature ? { signature } : {});
+    }
+  });
+
   // ── Test 14: Complete visit and work order ──
   it("completes the visit and work order", async () => {
     // Complete the visit (requires accepted form, no pending submissions)

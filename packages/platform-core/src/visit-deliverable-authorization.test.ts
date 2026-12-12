@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TABLES, businessTable } from "./contracts";
 import { db, execute, genId, now, queryOne } from "./db";
 import { runMigrations } from "./migrations";
-import { installPack } from "./installer";
+import { installPack, loadPackManifest } from "./installer";
+import { installPackFormContributions } from "./pack-form-contributions";
 import { createRecord, _clearSoftDeleteColumnCache } from "./metadata";
 import { arriveOnSite, cancelVisit, completeVisit, createVisit, startTravel, triageWorkOrder, type CommandActor } from "./fsm-commands";
-import { publishFormDefinition, saveFormDraft, submitForm, validateAnswers } from "./forms";
+import { getFormSubmission, publishFormDefinition, saveFormDraft, submitForm, validateAnswers } from "./forms";
 import { getUserPermissionGroups } from "./permission-groups";
 import { completeWorkItem, completeWorkItemHandler } from "./workflow";
 import { executeCommand, type CommandEnvelope } from "./command-runtime";
@@ -203,6 +204,56 @@ describe("assigned visit deliverable completion authorization", () => {
       await execute(`UPDATE ${TABLES.formDefinitions} SET active_version_id = ? WHERE id = ?`,
         [item.form_version_id, item.form_definition_id]);
     }
+  });
+
+  it("keeps dispatched Visit snapshots immutable across a maintained Pack form update", async () => {
+    const before = await createDeliverable();
+    const requirement = await queryOne(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id = ? AND visit_id = ?`, [workspaceId, before.subject_id]);
+    const version = await queryOne(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE id = ?`, [before.form_version_id]);
+    const forward = structuredClone(loadPackManifest("fsm-pack"));
+    forward.version = "1.2.0";
+    forward.formContributions![0].schema.blocks.push({ id: "optional-next", block_type: "field", required: false });
+    const [updated] = await installPackFormContributions(workspaceId, forward);
+    expect(updated.status).toBe("updated");
+    const after = await createDeliverable();
+    expect(after.form_version_id).toBe(updated.versionId);
+    expect(after.form_version_id).not.toBe(before.form_version_id);
+    expect(await queryOne(`SELECT * FROM ${TABLES.visitExecutionRequirements} WHERE workspace_id = ? AND visit_id = ?`, [workspaceId, before.subject_id])).toEqual(requirement);
+    expect(await queryOne(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE id = ?`, [before.form_version_id])).toEqual(version);
+    await expect(submitDeliverable(before)).resolves.toHaveProperty("submissionId");
+  });
+
+  it("persists checklist notes in draft and original-submission readback", async () => {
+    const item = await createDeliverable();
+    const context = { formDefinitionId: item.form_definition_id, formVersionId: item.form_version_id,
+      subjectType: "service_visit", subjectId: item.subject_id, workItemId: item.id,
+      bindingId: item.binding_id, submittedBy: technician.id };
+    const partial = { "cl-pre-service": { "cl-1": { result: null, notes: "Access inspection in progress" } } };
+    const draft = await saveFormDraft(workspaceId, { ...context, answers: partial });
+    expect(JSON.parse((await getFormSubmission(workspaceId, draft.submissionId)).answers_json)).toEqual(partial);
+    const answers = { work_performed: "Inspected and isolated equipment", system_status_after_service: "needs_followup",
+      "cl-pre-service": { "cl-1": { result: "fail", notes: "Access restricted; supervisor notified" }, "cl-2": "na", "cl-3": "pass", "cl-4": "pass" },
+      "evi-photos": { attachments: ["condition"] } };
+    const submitted = await submitForm(workspaceId, { ...context, draftSubmissionId: draft.submissionId, answers });
+    expect(JSON.parse((await getFormSubmission(workspaceId, submitted.submissionId)).answers_json)).toEqual(answers);
+  });
+
+  it("keeps legacy scalar answers valid and enforces only the pinned version's configured requirements", () => {
+    const legacy = { blocks: [{ id: "inspection", block_type: "checklist" as const, items: [{ id: "item", label: "Inspection", required: true, pass_fail_na: true }] }] };
+    for (const result of ["pass", "fail", "na"]) expect(() => validateAnswers(legacy, { inspection: { item: result } })).not.toThrow();
+    const current = structuredClone(legacy);
+    Object.assign(current.blocks[0].items[0], { required: false, note_required_on_fail: true });
+    expect(() => validateAnswers(current, {})).not.toThrow();
+    for (const notes of [undefined, "", "   ", 42]) {
+      expect(() => validateAnswers(current, { inspection: { item: { result: "fail", notes } } })).toThrow(/requires a note/);
+    }
+    expect(() => validateAnswers(current, { inspection: { item: { result: "fail", notes: "Failure recorded" } } })).not.toThrow();
+    expect(() => validateAnswers({ blocks: [
+      { id: "photos", block_type: "evidence", required: false, required_count: 2 },
+      { id: "customer", block_type: "signature", required: false },
+      { id: "flag", block_type: "field", field_type: "boolean", required: true },
+    ] }, { flag: false })).not.toThrow();
+    expect(() => validateAnswers({ blocks: [{ id: "customer", block_type: "signature", required: true }] }, { customer: { acknowledged: true, signedBy: " " } })).toThrow(/signer label/);
   });
 
   it("counts distinct uploaded attachment IDs in required field evidence", () => {

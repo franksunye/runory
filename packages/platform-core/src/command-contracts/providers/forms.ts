@@ -2,6 +2,7 @@ import { TABLES, businessTable } from "../../contracts";
 import { now, queryOne, type BatchStatement } from "../../db";
 import { InvalidInputError } from "../../context";
 import { registerCommandEffectProvider } from "../registry";
+import { acknowledgedFormSigner } from "@runory/contracts";
 
 interface ProjectionFormSchema {
   blocks: Array<{
@@ -79,9 +80,9 @@ async function buildServiceReportStatement(
   if (schema) {
     for (const block of schema.blocks) {
       if (block.block_type === "signature") {
-        const signature = answers[block.id] as { signedBy?: string } | undefined;
-        if (signature?.signedBy) {
-          customerSignature = String(signature.signedBy);
+        const signer = acknowledgedFormSigner(answers[block.id]);
+        if (signer) {
+          customerSignature = signer;
           break;
         }
       }

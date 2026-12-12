@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FormBlock } from "@runory/contracts";
+import { apiPost } from "./api-fetch";
+import { restoreMobileDraftAnswers, transformMobileFormAnswers } from "@/components/forms/mobile-form-answers";
 import {
   acknowledgeDeviceDraft, activateDeviceDraftIdentity, canRecoverDeviceDraft, clearDeviceDrafts,
   clearWorkspaceDeviceDrafts, confirmDeviceDraftSignIn, suspendDeviceDrafts,
@@ -135,6 +137,7 @@ describe("mobile device draft authentication and scope", () => {
     expect(writeDeviceDraft(scope, oldLease, snapshot("Late old save"), storage)).toBe("unavailable");
     writeDeviceDraft(nextScope, newLease, snapshot("Tech B"), storage);
     discardDeviceDraft(nextScope, oldLease, storage);
+    expect(acknowledgeDeviceDraft(nextScope, oldLease, snapshot("Tech B"), storage)).toBe(false);
     expect(savedAnswers(storage, nextScope, newLease)).toEqual({summary: "Tech B"});
   });
 
@@ -269,29 +272,75 @@ describe("allowlisted inputs and bounded retention", () => {
 });
 
 describe("server acknowledgement and recovery races", () => {
-  it("an older save resolving after new edits cannot clear the newer unsent snapshot", async () => {
+  it("an older save resolving after new checklist notes cannot clear the newer unsent snapshot", async () => {
     const storage = new MemoryStorage(); const lease = activateDeviceDraftIdentity(scope.userId, storage)!;
-    const old = snapshot("Before request"); const latest = snapshot("Edited during request");
+    const old = deviceDraftSnapshot(blocks, {check: {door: {result: "fail", notes: "Before request"}}});
+    const latest = deviceDraftSnapshot(blocks, {check: {door: {result: "fail", notes: "Edited during request"}}});
     writeDeviceDraft(scope, lease, old, storage);
     let resolve!: () => void;
     const saving = new Promise<void>(done => { resolve = done; }).then(() => acknowledgeDeviceDraft(scope, lease, old, storage));
     writeDeviceDraft(scope, lease, latest, storage);
     resolve();
     expect(await saving).toBe(false);
-    expect(savedAnswers(storage)).toEqual({summary: "Edited during request"});
+    expect(savedAnswers(storage)).toEqual(latest.answers);
     expect(acknowledgeDeviceDraft(scope, lease, latest, storage)).toBe(true);
     expect(readDeviceDraft(scope, lease, storage).status).toBe("none");
   });
 
-  it("keeps uploads and checklist notes the server draft does not represent", () => {
+  it("keeps incomplete upload warnings after other answers have been saved", () => {
     const storage = new MemoryStorage(); const lease = activateDeviceDraftIdentity(scope.userId, storage)!;
     const pending = deviceDraftSnapshot(blocks, {summary: "Keep", photos: [{id: "local", status: "uploading"}]});
     writeDeviceDraft(scope, lease, pending, storage);
     expect(acknowledgeDeviceDraft(scope, lease, pending, storage)).toBe(false);
-    const notes = deviceDraftSnapshot(blocks, {check: {door: {result: "fail", notes: "Retain these notes"}}});
-    writeDeviceDraft(scope, lease, notes, storage);
-    expect(acknowledgeDeviceDraft(scope, lease, notes, storage)).toBe(false);
-    expect(savedAnswers(storage)).toEqual(notes.answers);
+    expect(savedAnswers(storage)).toEqual(pending.answers);
+  });
+
+  it.each(["fail", null])("acknowledges %s checklist notes only after the transport preserves them and succeeds", async (result) => {
+    const storage = new MemoryStorage(); const lease = activateDeviceDraftIdentity(scope.userId, storage)!;
+    const raw = {check: {door: {result, notes: "Loose hinge\nKeep isolated until repaired."}}};
+    const local = deviceDraftSnapshot(blocks, raw);
+    expect(local.hasChecklistNotes).toBe(true);
+    writeDeviceDraft(scope, lease, local, storage);
+
+    let release!: () => void;
+    const responseReady = new Promise<void>(resolve => { release = resolve; });
+    let serverAnswers: Record<string, unknown> | undefined;
+    const transport = vi.fn(async (_url: string, init?: RequestInit) => {
+      serverAnswers = JSON.parse(init!.body as string).answers;
+      await responseReady;
+      return Response.json({success: true, data: {submissionId: "draft-one"}});
+    });
+    vi.stubGlobal("fetch", transport);
+    const url = `/api/workspaces/${scope.workspaceId}/commands/form_submission.save_draft`;
+    const saving = apiPost<{data: {submissionId: string}}>(url, {
+      formDefinitionId: scope.formDefinitionId,
+      workItemId: scope.workItemId,
+      answers: transformMobileFormAnswers(blocks, raw),
+    }).then(response => {
+      expect(response.data.submissionId).toBe("draft-one");
+      return acknowledgeDeviceDraft(scope, lease, local, storage);
+    });
+
+    expect(transport).toHaveBeenCalledWith(url, expect.objectContaining({method: "POST"}));
+    expect(serverAnswers).toEqual(raw);
+    expect(restoreMobileDraftAnswers(blocks, serverAnswers!)).toEqual(raw);
+    expect(savedAnswers(storage)).toEqual(local.answers);
+    release();
+    expect(await saving).toBe(true);
+    expect(readDeviceDraft(scope, lease, storage).status).toBe("none");
+  });
+
+  it("keeps checklist notes when the draft transport fails", async () => {
+    const storage = new MemoryStorage(); const lease = activateDeviceDraftIdentity(scope.userId, storage)!;
+    const raw = {check: {door: {result: null, notes: "Still unsent"}}};
+    const local = deviceDraftSnapshot(blocks, raw);
+    writeDeviceDraft(scope, lease, local, storage);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({error: {message: "Unavailable"}}, {status: 503})));
+    const saved = await apiPost(`/api/workspaces/${scope.workspaceId}/commands/form_submission.save_draft`, {
+      formDefinitionId: scope.formDefinitionId, answers: transformMobileFormAnswers(blocks, raw),
+    }).then(() => acknowledgeDeviceDraft(scope, lease, local, storage)).catch(() => false);
+    expect(saved).toBe(false);
+    expect(savedAnswers(storage)).toEqual(local.answers);
   });
 
   it("does not claim a copy was cleared when storage removal fails", () => {

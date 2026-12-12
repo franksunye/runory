@@ -16,6 +16,7 @@ Pack   = commercial delivery unit (combines modules + template + dashboard + per
 - Multiple packs can share the same module without duplicating it. The installer detects already-installed modules and skips re-install.
 - A pack can apply a **terminology overlay** — relabeling a shared object (e.g. `company` → "Customer") without forking the underlying object definition.
 - A pack declares a `defaultTemplate`, a `dashboard.defaultLayout`, an `onboardingChecklist`, and (optionally) `permissionGroups`.
+- A pack may declare typed `formContributions`: maintained Forms definitions and usage policies installed through the shared Forms services, independently of demo records.
 
 ## The installation flow
 
@@ -28,7 +29,26 @@ Pack   = commercial delivery unit (combines modules + template + dashboard + per
    - Applies the pack's terminology overlay and default template.
 4. The dashboard and navigation update to reflect the installed pack.
 
-Install only loads schema and runtime — it does not create business records.
+Install loads schema, runtime, and declared maintained configuration. It does not create sample business records.
+
+### Maintained Forms configuration
+
+`formContributions` embeds each stable contribution key, form key, name, schema, optional layout, and typed usage bindings in the Pack manifest. The complete payload participates in Catalog validation and the manifest checksum. A contribution is a default that the Workspace may customize; it does not replace the Forms platform or introduce a second dispatch-readiness flag.
+
+FSM Pack **1.1.0** contributes `visit-completion` / `service-deliverable-checklist` with a required `service_deliverable` binding for `service_visit_completion`. Its default includes safety/access and inspection pass/fail/N/A checks, a note for each failed check, a work summary, condition/result photo evidence (one distinct attachment), and an optional customer signature. Administrators can change photo requirements and opt into required acknowledgment/signature through Forms configuration. The sample payload's mandatory two-photo/signature policy is not the universal default.
+
+The installer returns `formConfiguration` outcomes for each contribution:
+
+| Outcome | Meaning |
+| --- | --- |
+| `installed` | Published the definition, usage binding, and ownership receipt together. |
+| `updated` | Applied a changed contribution from a newer Pack release while the previously applied definition and bindings still matched the receipt. Existing immutable versions and dispatched Visit requirements remain intact. |
+| `unchanged` | Reused the existing version and bindings. A newer Pack with identical contribution content advances source provenance without republishing. |
+| `preserved` | Left Workspace configuration intact. `reason` identifies an unmanaged form-key collision, Workspace customization, an alternate active required completion form, or a conflicting/older source version. Review the existing Forms configuration before choosing an explicit change. |
+
+Publication, binding writes, and the durable receipt run in one bounded database transaction; a failure rolls all three back and is returned to the caller. The receipt is separate from `pack_installations`, is scoped to Workspace and Pack, and records source and applied-content checksums plus definition/version/binding identities. Repeating or concurrently applying the contribution does not create additional published versions or bindings. Uninstall retains Forms, submissions, immutable versions, and their receipt; reinstall can recognize them without taking ownership of a user-created form. Pack/module DDL and demo loading remain outside this Forms transaction. Local `file:` installer calls within one process are serialized to prevent DDL and SQLite write races; remote workspaces use the database transaction without this queue. This is not a distributed lock for the complete Pack/module installation; a competing DDL/metadata conflict can require an explicit retry.
+
+Dispatch still resolves actual active required completion bindings and pins their form versions. A receipt or successful Pack installation alone does not establish assignment readiness or complete the first-job setup. Technician/resource mapping and starter provisioning are separate increments.
 
 ## Demo data
 
@@ -40,6 +60,8 @@ Each pack ships a `demo-data.json` with coherent sample records. Loading demo da
 
 You can install a pack without demo data, and you can clear demo data later without uninstalling the pack. Demo data tells a coherent story so the dashboard, lists, and relations are populated on first open.
 
+FSM demo loading reuses the maintained completion definition for sample submissions and a separate sample Workflow-step binding. It does not republish that definition or add another required Visit-completion binding. Repeated demo loads preserve an existing sample binding's customization.
+
 ## Official packs
 
 The following packs live in `catalog/packs/`. Each has a `manifest.yaml` and a `demo-data.json`.
@@ -49,7 +71,7 @@ The following packs live in `catalog/packs/`. Each has a `manifest.yaml` and a `
 | Pack ID | Name | Version | Modules |
 | --- | --- | --- | --- |
 | `crm-lite-pack` | CRM Lite Pack | 2.0.0 | company, contact, deal, task |
-| `fsm-pack` | Field Service Management Pack | 1.0.0 | company, contact, task, service-site, asset, technician, work-order, service-visit, service-report |
+| `fsm-pack` | Field Service Management Pack | 1.1.0 | company, contact, task, service-site, asset, technician, work-order, service-visit, service-report, payment, invoice |
 | `sales-quote-pack` | Sales Quote Pack | 1.0.0 | company, contact, deal, product-service, price-book, quote, quote-approval |
 | `marketing-capture-pack` | Marketing Capture Pack | 1.0.0 | company, contact, deal, campaign, form, landing-page, submission, consent |
 | `customer-service-pack` | Customer Service Pack | 1.0.1 | company, contact, task, ticket, conversation, knowledge, support-sla |
@@ -124,3 +146,9 @@ Packs reach a workspace through the immutable Catalog. Release channels are:
 - **Stable** — requires a human Release Manager approval; the only channel workspaces install from by default.
 
 The CLI can only publish to `internal` — it cannot bypass to Stable. See [SDK / Module Development](./sdk-module-development.md) and [Admin / Governance](./admin-governance.md).
+
+### FSM 1.1.0 runtime and Catalog boundary
+
+The maintained Forms contribution requires the matching reviewed runtime, migration `0056_pack_form_contributions.sql`, and newly generated Catalog bundle. Import it as **1.1.0**, regenerate dependency locks/checksums through the normal Catalog pipeline, and retain frozen 1.0.0 artifacts. An existing development Registry with a ready Pack version is not upgraded by `seedDevCatalog`; explicitly import the new candidate through the Registry. `small-business-field-service@1.0.0` keeps its compatible `fsm-pack:^1.0.0` range.
+
+The existing `coreCompatibility` declaration is not a feature-negotiation guarantee for older runtimes: the repository's package and compatibility-check versions are not a capability registry. The supported self-host candidate path verifies the full parsed source manifest, frozen Registry manifest, source commit, and dependency lock before installation. A stripped/changed contribution or mismatched frozen bundle fails that check. This change adds both schema and Catalog content, so it is **outside the currently supported runtime-only self-host upgrade**, which requires identical schema/Catalog resources. Do not replace an existing volume's Catalog or claim an in-place upgrade is supported by this increment; use the reviewed candidate build/release path and the separate upgrade process when one supports these changes.

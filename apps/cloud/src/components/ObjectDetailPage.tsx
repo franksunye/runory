@@ -33,7 +33,7 @@ import RecordWorkflowPanel from "./RecordWorkflowPanel";
 import RecordTimelineSection, { isValidTimelineSubject } from "./RecordTimelineSection";
 import { RecordLifecycleBar } from "./RecordLifecycleBar";
 import type { FieldDefinition, RecordCommandOption } from "@runory/platform-core";
-import type { FormBlock } from "@runory/contracts";
+import { acknowledgedFormSigner, type FormBlock } from "@runory/contracts";
 import {
   useFields,
   useViews,
@@ -616,11 +616,7 @@ function VisitFormBlockResult({
     const signature = value && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-    const signer = typeof signature.signerLabel === "string"
-      ? signature.signerLabel
-      : typeof signature.signedBy === "string"
-        ? signature.signedBy
-        : null;
+    const signer = acknowledgedFormSigner(signature);
     const signedAt = typeof signature.timestamp === "string"
       ? signature.timestamp
       : typeof signature.signed_at === "string"
@@ -640,9 +636,9 @@ function VisitFormBlockResult({
             <span className={`mt-2 block text-sm font-medium ${signer ? "text-slate-800" : "text-slate-400"}`}>
               {signer ? `Signed by ${signer}` : "Signature pending"}
             </span>
-            {signedAt && <span className="mt-0.5 block text-xs text-slate-500">{formatMetaDate(signedAt, "en")}</span>}
+            {signer && signedAt && <span className="mt-0.5 block text-xs text-slate-500">{formatMetaDate(signedAt, "en")}</span>}
           </span>
-          {signature.acknowledged === true && <CheckCircle2 size={18} className="mt-0.5 text-emerald-600" />}
+          {signer && <CheckCircle2 size={18} className="mt-0.5 text-emerald-600" />}
         </div>
       </div>
     );

@@ -12,7 +12,9 @@ import { db, execute } from "./db";
 import { runMigrations } from "./migrations";
 import { TABLES } from "./contracts";
 import { type Principal, AuthorizationError, ConflictError } from "./context";
-import { loadModuleManifest } from "./installer";
+import { loadModuleManifest, loadPackManifest, loadTemplateManifest } from "./installer";
+import { packManifestSchema } from "@runory/contracts";
+import { satisfies } from "semver";
 import {
   importFromDevCatalog,
   importCatalogCandidate,
@@ -20,6 +22,7 @@ import {
   rejectCatalogVersion,
   getCatalogVersion,
   getCatalogItemByName,
+  computeManifestChecksum,
 } from "./catalog-registry";
 import { runCatalogValidation } from "./catalog-validation";
 import {
@@ -122,6 +125,39 @@ async function importAndFreezeCustomer(): Promise<{
 // ═══════════════════════════════════════════════════════════════════
 
 describe("Catalog Registry", () => {
+  it("preserves maintained FSM Forms through parsing, immutable Catalog import and dependency locks", async () => {
+    const pack = loadPackManifest("fsm-pack");
+    const parsed = packManifestSchema.parse(pack);
+    expect(parsed.version).toBe("1.1.0");
+    expect(parsed.formContributions).toEqual(pack.formContributions);
+    const template = loadTemplateManifest("small-business-field-service");
+    const compatible = template.compatiblePacks!.find((ref) => ref.startsWith(`${pack.id}:`))!.slice(pack.id.length + 1);
+    expect(satisfies(pack.version, compatible)).toBe(true);
+    expect(() => packManifestSchema.parse({ ...pack, formContributions: [pack.formContributions![0], pack.formContributions![0]] })).toThrow(/must be unique/);
+    for (const ref of pack.modules) {
+      const imported = await importFromDevCatalog(adminPrincipal, ref.split(":")[0], "module");
+      await freezeCatalogVersion(adminPrincipal, imported.catalogVersionId);
+    }
+    const imported = await importFromDevCatalog(adminPrincipal, pack.id, "pack");
+    const validation = await runCatalogValidation(adminPrincipal, imported.catalogVersionId);
+    expect(validation.result.status).toBe("passed");
+    const frozen = await freezeCatalogVersion(adminPrincipal, imported.catalogVersionId);
+    expect(frozen.artifactChecksum).toBe(computeManifestChecksum(pack));
+    const stored = await getCatalogVersion(imported.catalogVersionId);
+    expect(packManifestSchema.parse(JSON.parse(stored.manifestJson)).formContributions).toEqual(pack.formContributions);
+    const locks = await resolvePackLock(adminPrincipal, imported.catalogVersionId);
+    expect(locks).toHaveLength(pack.modules.length);
+    for (const lock of locks) {
+      const moduleVersion = await getCatalogVersion(lock.resolvedModuleVersionId);
+      expect(lock.artifactChecksum).toBe(computeManifestChecksum(JSON.parse(moduleVersion.manifestJson)));
+    }
+    const rewritten = structuredClone(pack);
+    rewritten.formContributions![0].name = "Changed without a release";
+    expect(computeManifestChecksum(rewritten)).not.toBe(stored.artifactChecksum);
+    await expect(importCatalogCandidate(adminPrincipal, { itemType: "pack", itemId: pack.id, version: pack.version, manifest: rewritten })).rejects.toThrow(ConflictError);
+    expect((await getCatalogVersion(imported.catalogVersionId)).manifestJson).toBe(stored.manifestJson);
+  });
+
   it("imports a module from dev catalog as draft", async () => {
     const { catalogItemId, catalogVersionId } = await importFromDevCatalog(
       adminPrincipal,

@@ -21,6 +21,7 @@ import {
 import type { FormBlock } from "@runory/contracts";
 import { fieldRecordLabel } from "@/components/forms/field-record-label";
 import { MobileFormRenderer } from "@/components/forms/MobileFormRenderer";
+import { restoreMobileDraftAnswers, transformMobileFormAnswers } from "@/components/forms/mobile-form-answers";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
 import { apiFetch, apiPost } from "@/lib/api-fetch";
@@ -69,181 +70,7 @@ interface FormSchemaData {
   blocks: FormBlock[];
 }
 
-interface EvidenceEntryLike {
-  id: string;
-  status: string;
-  file?: File;
-  previewUrl: string;
-}
-
-interface ChecklistItemAnswerLike {
-  result: "pass" | "fail" | "na" | null;
-  notes: string;
-}
-
-interface SignatureAnswerLike {
-  signerLabel: string;
-  acknowledged: boolean;
-  timestamp: string;
-}
-
 type PageState = "loading" | "ready" | "submitting" | "delivery-pending" | "success" | "error";
-
-// ── Answer transformation ──
-//
-// Converts the MobileFormRenderer's internal answer format into the structure
-// expected by the backend submitForm / validateAnswers conventions:
-//  - Field blocks:   answers[field_key ?? block.id] = typed value
-//  - Checklist blocks: answers[block.id] = { [itemId]: "pass"|"fail"|"na" }
-//  - Evidence blocks:  answers[block.id] = { attachments: string[] }
-//  - Signature blocks: answers[block.id] = { acknowledged, signedBy, timestamp }
-
-function transformAnswers(
-  blocks: FormBlock[],
-  raw: Record<string, unknown>
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-
-  for (const block of blocks) {
-    switch (block.block_type) {
-      case "field": {
-        const key = block.field_key ?? block.id;
-        out[key] = raw[key];
-        break;
-      }
-
-      case "checklist": {
-        const blockAnswers = raw[block.id] as
-          | Record<string, ChecklistItemAnswerLike>
-          | undefined;
-        if (blockAnswers) {
-          const simplified: Record<string, string> = {};
-          for (const [itemId, val] of Object.entries(blockAnswers)) {
-            if (val?.result) {
-              simplified[itemId] = val.result;
-            }
-          }
-          out[block.id] = simplified;
-        }
-        break;
-      }
-
-      case "evidence": {
-        const entries = raw[block.id] as EvidenceEntryLike[] | undefined;
-        if (entries && entries.length > 0) {
-          out[block.id] = {
-            attachments: [...new Set(entries.filter((entry) => entry.status === "uploaded").map((entry) => entry.id))],
-          };
-        }
-        break;
-      }
-
-      case "signature": {
-        const sig = raw[block.id] as SignatureAnswerLike | undefined;
-        if (sig) {
-          out[block.id] = {
-            acknowledged: sig.acknowledged,
-            signedBy: sig.signerLabel,
-            timestamp: sig.timestamp,
-          };
-        }
-        break;
-      }
-
-      case "header":
-      default:
-        break;
-    }
-  }
-
-  return out;
-}
-
-// ── Draft answer recovery ──
-//
-// Reverse of `transformAnswers`: converts a draft submission's backend-stored
-// answers back into the MobileFormRenderer's internal answer format so a
-// recovered draft can pre-fill the form.
-//  - Field blocks:      answers[field_key ?? block.id] = typed value
-//  - Checklist blocks:  answers[block.id] = { [itemId]: { result, notes } }
-//  - Evidence blocks:   answers[block.id] = EvidenceEntry[] (no File object —
-//                       only the attachment id is recovered; previews are not
-//                       available for restored entries)
-//  - Signature blocks:  answers[block.id] = { signerLabel, acknowledged, timestamp }
-function restoreDraftAnswers(
-  blocks: FormBlock[],
-  backend: Record<string, unknown>
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-
-  for (const block of blocks) {
-    switch (block.block_type) {
-      case "field": {
-        const key = block.field_key ?? block.id;
-        if (backend[key] !== undefined) {
-          out[key] = backend[key];
-        }
-        break;
-      }
-
-      case "checklist": {
-        const simplified = backend[block.id] as
-          | Record<string, string>
-          | undefined;
-        if (simplified) {
-          const restored: Record<string, ChecklistItemAnswerLike> = {};
-          for (const [itemId, result] of Object.entries(simplified)) {
-            restored[itemId] = {
-              result: (result as "pass" | "fail" | "na") ?? null,
-              notes: "",
-            };
-          }
-          out[block.id] = restored;
-        }
-        break;
-      }
-
-      case "evidence": {
-        const ev = backend[block.id] as
-          | { attachments?: string[] }
-          | undefined;
-        if (ev?.attachments && ev.attachments.length > 0) {
-          out[block.id] = ev.attachments.map((id, idx) => ({
-            localId: `rec-${idx}-${id}`,
-            // The entry id becomes the real attachment id so that on submit
-            // the evidence block stores attachment ids.
-            id,
-            attachmentId: id,
-            status: "uploaded" as const,
-            progress: 100,
-            previewUrl: "",
-          }));
-        }
-        break;
-      }
-
-      case "signature": {
-        const sig = backend[block.id] as
-          | { acknowledged?: boolean; signedBy?: string; timestamp?: string }
-          | undefined;
-        if (sig) {
-          out[block.id] = {
-            signerLabel: sig.signedBy ?? "",
-            acknowledged: sig.acknowledged ?? false,
-            timestamp: sig.timestamp ?? "",
-          };
-        }
-        break;
-      }
-
-      case "header":
-      default:
-        break;
-    }
-  }
-
-  return out;
-}
 
 // ── Page (Suspense wrapper) ──
 
@@ -588,7 +415,7 @@ function MobileFormPage() {
         workItemId: workItem.id,
         bindingId: workItem.form_binding_id ?? undefined,
         formVersionId: formVersionId ?? undefined,
-        answers: transformAnswers(schema.blocks, rawAnswers),
+        answers: transformMobileFormAnswers(schema.blocks, rawAnswers),
         draftSubmissionId: draftId.current ?? undefined,
       }, formVersionId ? {
         headers: {
@@ -624,7 +451,7 @@ function MobileFormPage() {
         subjectId: workItem.subject_id ?? undefined,
         workItemId: workItem.id,
         bindingId: workItem.form_binding_id ?? undefined,
-        answers: transformAnswers(schema.blocks, rawAnswers),
+        answers: transformMobileFormAnswers(schema.blocks, rawAnswers),
       },
     ).then((response) => {
       if (run !== loadRun.current || (deviceDraft && hasDeviceDraftIdentityChanged(deviceDraft.lease))) return false;
@@ -646,7 +473,7 @@ function MobileFormPage() {
       setDraftPrompt(null);
       return;
     }
-    const restored = restoreDraftAnswers(schema.blocks, draftPrompt.answers);
+    const restored = restoreMobileDraftAnswers(schema.blocks, draftPrompt.answers);
     setInitialAnswers(restored);
     setDraftPrompt(null);
   }, [draftPrompt, schema]);

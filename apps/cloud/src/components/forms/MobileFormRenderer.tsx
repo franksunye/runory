@@ -29,6 +29,10 @@ import {
   X,
 } from "lucide-react";
 import { fieldRecordLabel } from "./field-record-label";
+import {
+  checklistItemAnswer, uploadedEvidenceCount, validateMobileFormAnswers,
+  type ChecklistItemAnswer, type SignatureAnswer,
+} from "./mobile-form-answers";
 import { useI18n } from "@/i18n/locale-provider";
 import type { AttachmentUploadPolicy } from "@/lib/attachment-upload-policy";
 import {
@@ -39,17 +43,7 @@ import {
 
 // ── Internal answer value types ──
 
-interface ChecklistItemAnswer {
-  result: "pass" | "fail" | "na" | null;
-  notes: string;
-}
 type ChecklistBlockAnswer = Record<string, ChecklistItemAnswer>;
-
-interface SignatureAnswer {
-  signerLabel: string;
-  acknowledged: boolean;
-  timestamp: string;
-}
 
 type EvidenceStatus = "uploading" | "uploaded" | "error";
 
@@ -88,10 +82,6 @@ interface EvidenceEntry {
 // never awaits or prevents form submission. Failures surface only in the
 // subtle status indicator in the form header — never as a modal or toast.
 
-function uploadedEvidenceCount(files: EvidenceEntry[]): number {
-  return new Set(files.filter((file) => file.status === "uploaded").map((file) => file.id)).size;
-}
-
 type DraftSaveStatus = "idle" | "unsaved" | "saving" | "saved" | "error";
 
 export interface DraftContext {
@@ -113,8 +103,10 @@ export interface MobileFormRendererProps {
   /**
    * When provided, enables debounced auto-save of the current answers. The
    * callback receives the renderer's raw internal answers and should persist
-   * them (e.g. transform + POST to the save_draft command). Resolves `true` on
-   * success and `false` (or rejects) on failure; the renderer handles status
+   * them (e.g. transform + POST to the save_draft command). Resolve `true` only
+   * after the server acknowledges the full transformed answers, including
+   * checklist notes and note-only draft entries. Resolve `false` (or reject)
+   * on failure; the renderer handles status
    * indicator transitions and never throws back to the caller.
    */
   draftContext?: DraftContext;
@@ -390,73 +382,10 @@ export function MobileFormRenderer({
   );
 
   // ── Validation ──
-  const validate = useCallback((): Record<string, string> => {
-    const nextErrors: Record<string, string> = {};
-
-    for (const block of schema.blocks) {
-      switch (block.block_type) {
-        case "field": {
-          if (block.required) {
-            const key = fieldAnswerKey(block);
-            const value = answers[key];
-            if (
-              value === undefined ||
-              value === null ||
-              value === "" ||
-              (block.field_type === "boolean" && value !== true)
-            ) {
-              nextErrors[key] = "This field is required";
-            }
-          }
-          break;
-        }
-
-        case "checklist": {
-          const blockAnswers = (answers[block.id] as ChecklistBlockAnswer) ?? {};
-          for (const item of block.items ?? []) {
-            if (item.required) {
-              const itemAns = blockAnswers[item.id];
-              if (!itemAns || itemAns.result !== "pass") {
-                nextErrors[block.id] =
-                  "All required checklist items must pass";
-                break;
-              }
-            }
-          }
-          break;
-        }
-
-        case "evidence": {
-          const required = block.required_count ?? (block.required ? 1 : 0);
-          const files = (answers[block.id] as EvidenceEntry[]) ?? [];
-          const pending = files.filter((file) => file.status !== "uploaded");
-          if (pending.length) {
-            nextErrors[block.id] = pending.some((file) => file.status === "error")
-              ? (zh ? "部分附件上传失败，请重试或移除。" : "Retry or remove the attachments that failed to upload.")
-              : (zh ? "请等待附件上传完成。" : "Wait for uploads to finish.");
-          } else if (uploadedEvidenceCount(files) < required) {
-            nextErrors[block.id] = zh ? `请添加至少 ${required} 个不同的文件。` : `Add at least ${required} distinct files.`;
-          }
-          break;
-        }
-
-        case "signature": {
-          const sig = answers[block.id] as SignatureAnswer | undefined;
-          if (!sig || !sig.acknowledged || !sig.signerLabel.trim()) {
-            nextErrors[block.id] =
-              "Acknowledgment and signer name are required";
-          }
-          break;
-        }
-
-        case "header":
-        default:
-          break;
-      }
-    }
-
-    return nextErrors;
-  }, [schema.blocks, answers, zh]);
+  const validate = useCallback(
+    () => validateMobileFormAnswers(schema.blocks, answers, zh),
+    [schema.blocks, answers, zh],
+  );
 
   // ── Submit handler ──
   const handleSubmit = useCallback(() => {
@@ -498,10 +427,7 @@ export function MobileFormRenderer({
       updates: Partial<ChecklistItemAnswer>
     ) => {
       const current = (answers[block.id] as ChecklistBlockAnswer) ?? {};
-      const existing = current[itemId] ?? {
-        result: null,
-        notes: "",
-      };
+      const existing = checklistItemAnswer(current[itemId]);
       const updated = {
         ...existing,
         ...updates,
@@ -871,31 +797,16 @@ export function MobileFormRenderer({
         )}
 
         {block.field_type === "boolean" && (
-          <button
-            type="button"
+          <select
             id={inputId}
-            role="switch"
-            aria-checked={value === true}
-            onClick={() => setAnswer(key, !(value === true))}
-            className={`flex min-h-[48px] w-full items-center justify-between rounded-xl border px-4 py-3 text-sm font-semibold transition ${
-              value === true
-                ? "border-indigo-500 bg-indigo-50 text-indigo-700"
-                : "border-slate-300 bg-white text-slate-500"
-            }`}
+            value={value === true ? "true" : value === false ? "false" : ""}
+            onChange={(e) => setAnswer(key, e.target.value === "" ? undefined : e.target.value === "true")}
+            className="app-input min-h-[48px]"
           >
-            <span>{value === true ? "Yes" : "No"}</span>
-            <span
-              className={`relative h-6 w-11 rounded-full transition ${
-                value === true ? "bg-indigo-600" : "bg-slate-300"
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
-                  value === true ? "left-[22px]" : "left-0.5"
-                }`}
-              />
-            </span>
-          </button>
+            <option value="">{zh ? "请选择…" : "Select…"}</option>
+            <option value="true">{zh ? "是" : "Yes"}</option>
+            <option value="false">{zh ? "否" : "No"}</option>
+          </select>
         )}
 
         {error && (
@@ -920,10 +831,8 @@ export function MobileFormRenderer({
 
         <div className="space-y-3">
           {(block.items ?? []).map((item) => {
-            const itemAns = blockAnswers[item.id] ?? {
-              result: null,
-              notes: "",
-            };
+            const itemAns = checklistItemAnswer(blockAnswers[item.id]);
+            const notesRequired = item.note_required_on_fail && itemAns.result === "fail";
             const results = item.pass_fail_na
               ? (["pass", "fail", "na"] as const)
               : (["pass", "fail"] as const);
@@ -956,6 +865,7 @@ export function MobileFormRenderer({
                       <button
                         key={res}
                         type="button"
+                        aria-pressed={isActive}
                         onClick={() =>
                           setChecklistItem(block, item.id, { result: res })
                         }
@@ -973,11 +883,15 @@ export function MobileFormRenderer({
 
                 {/* Notes */}
                 <textarea
+                  aria-label={zh ? `${localized(item.label)}备注` : `Notes for ${localized(item.label)}`}
+                  aria-required={Boolean(notesRequired)}
                   value={itemAns.notes}
                   onChange={(e) =>
                     setChecklistItem(block, item.id, { notes: e.target.value })
                   }
-                  placeholder={zh ? "备注（选填）" : "Notes (optional)…"}
+                  placeholder={notesRequired
+                    ? (zh ? "未通过时请填写备注" : "Notes (required for Fail)…")
+                    : (zh ? "备注（选填）" : "Notes (optional)…")}
                   className="mt-2 min-h-[44px] w-full resize-none rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none placeholder:text-slate-400 focus:border-indigo-500"
                   rows={2}
                 />
@@ -999,7 +913,7 @@ export function MobileFormRenderer({
   const renderEvidence = (block: FormBlock) => {
     const files = getEvidenceFiles(block);
     const error = errors[block.id];
-    const required = block.required_count ?? (block.required ? 1 : 0);
+    const required = block.required ? (block.required_count ?? 1) : 0;
     const uploadedCount = uploadedEvidenceCount(files);
     const hasDuplicates = files.filter((file) => file.status === "uploaded").length > uploadedCount;
     const isUploading = files.some((f) => f.status === "uploading");
@@ -1230,6 +1144,9 @@ export function MobileFormRenderer({
       <div data-error-key={block.id}>
         <div className="mb-2 flex items-center gap-1 text-sm font-semibold text-slate-700">
           {localized(block.label)}
+          {block.required
+            ? <span className="text-red-500">*</span>
+            : <span className="font-normal text-slate-500">{zh ? "（选填）" : "(optional)"}</span>}
         </div>
 
         {/* Acknowledgment text */}

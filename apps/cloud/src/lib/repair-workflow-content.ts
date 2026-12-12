@@ -17,7 +17,7 @@ export const REPAIR_STARTING_POINT = {
   templateVersion: "1.0.0",
   packId: "fsm-pack",
   packName: "Field Service Management Pack",
-  packVersion: "1.0.0",
+  packVersion: "1.1.0",
   roles: [
     { key: "dispatcher", label: "Dispatcher", purpose: "Create work orders and coordinate assignments and schedules.", permissions: ["work_order.create", "assignment.manage", "schedule.manage"] },
     { key: "field_technician", label: "Field technician", purpose: "Execute assigned visits and submit configured forms.", permissions: ["visit.execute", "forms.submission.submit"] },
