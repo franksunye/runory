@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { getPublicSiteOrigin, publicPageUrl } from "@/lib/public-site";
 import { notFound } from "next/navigation";
 import { Check } from "lucide-react";
 import { MarketingFooter } from "@/components/marketing-footer";
@@ -224,7 +226,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug, locale } = await params;
   const normalizedLocale = normalizeLocale(locale);
   const article = articles[normalizedLocale][slug as Slug];
-  return article ? { title: article.title, description: article.description } : {};
+  return article ? buildMarketingMetadata({ title: article.title, description: article.description, type: "article", path: `/resources/${slug}` }, normalizedLocale) : {};
 }
 
 export default async function ResourceArticlePage({ params }: PageProps) {
@@ -232,9 +234,22 @@ export default async function ResourceArticlePage({ params }: PageProps) {
   const normalizedLocale = normalizeLocale(locale);
   const article = articles[normalizedLocale][slug as Slug];
   if (!article) notFound();
+  const canonical = publicPageUrl(`/resources/${slug}`, normalizedLocale);
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    headline: article.title,
+    description: article.description,
+    mainEntityOfPage: canonical,
+    url: canonical,
+    inLanguage: normalizedLocale === "zh" ? "zh-CN" : "en",
+    author: { "@type": "Organization", name: "Runory" },
+    publisher: { "@type": "Organization", name: "Runory", url: getPublicSiteOrigin() },
+  };
 
   return (
     <main className="min-h-screen bg-[#fbf8f1] text-neutral-950">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
       <MarketingHeader />
       <article>
         <header className="mx-auto max-w-4xl px-5 py-16 sm:py-24">

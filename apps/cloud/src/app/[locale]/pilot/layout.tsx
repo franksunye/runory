@@ -1,6 +1,6 @@
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "Focused FSM Pilot in 1–2 Weeks",
   description: "Launch one measurable CRM, Sales, Voice Intake, or FSM operating loop with representative data, real users, governed execution, and clear success metrics.",
   path: "/pilot",

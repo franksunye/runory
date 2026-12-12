@@ -1,6 +1,6 @@
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "Agent-native CRM, Sales and FSM Product",
   description: "Explore Runory's unified product for omnichannel intake, CRM, Sales, field service management, external Super Agents, and governed business execution.",
   path: "/product",

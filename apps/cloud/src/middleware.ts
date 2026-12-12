@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isPrivateDiscoveryPath, isPublicDiscoveryEnabled } from "@/lib/public-site";
 
 const LOCALE_COOKIE = "runory_locale";
 const SUPPORTED_LOCALES = ["en", "zh"] as const;
@@ -67,6 +68,10 @@ export function middleware(request: NextRequest) {
     response = NextResponse.redirect(redirectUrl);
   } else {
     response = NextResponse.next();
+  }
+  // Indexing directives supplement, and never replace, the route authorization.
+  if (!isPublicDiscoveryEnabled() || isPrivateDiscoveryPath(pathname)) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }
   const isDev = process.env.NODE_ENV !== "production";
 

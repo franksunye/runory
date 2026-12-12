@@ -1,6 +1,6 @@
-import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { createMarketingMetadata } from "@/lib/marketing-metadata";
 
-export const metadata = buildMarketingMetadata({
+export const generateMetadata = createMarketingMetadata({
   title: "AI Voice Intake to CRM and Work Orders",
   description: "Turn phone calls, messages, and web requests into structured customers, leads, work orders, visits, confirmations, and follow-up through governed execution.",
   path: "/voice",
