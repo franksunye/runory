@@ -71,9 +71,13 @@ async function fixture(page: Page) {
     if (request.method() === "GET") return json([]);
     return route.abort("blockedbyclient");
   });
-  await page.clock.install();
+  await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
   await page.goto(path);
   await expect(page.getByLabel(/^Job notes/)).toBeVisible();
+  // install() keeps time running. Pause after hydration and before edits so a
+  // slow second-tab login cannot fire autosave before identity invalidation.
+  // Only each test's explicit runFor() calls advance the application timers.
+  await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
   return state;
 }
 
