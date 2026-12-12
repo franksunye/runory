@@ -6,7 +6,7 @@
 | Topic | `customization` |
 | Applies to | Existing MCP/Skill usage and Agent-first direction |
 | Owner | Product / Engineering |
-| Last reviewed | 2026-12-05 |
+| Last reviewed | 2026-12-12 |
 | Supersedes | — |
 | Superseded by | — |
 
@@ -74,7 +74,18 @@ For the bounded independent preview, the prebuilt image includes the existing st
 
 ### Available tools
 
-The v0.5.0 MCP server registers **23 tools**, including the existing 21 v0.4.4 operations. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+The v0.6.0 source interface registers **25 tools**, preserving the 23 v0.5.0 operations and adding two read-only discovery tools. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+
+#### Installed capability and command discovery
+
+| Tool | Operation |
+| --- | --- |
+| `workspace.capabilities` | Read exact installed Module/Pack versions and persisted Command Contracts, required Modules, resolved effect providers, actor restrictions and permission prerequisites. Requires workspace read access. |
+| `record.commands` | Read the current command surface for one visible record, using its state, installed Contracts, caller actor type, write scope, membership and business permissions. Requires `objectKey` and `recordId`. |
+
+Begin assembly with `workspace.capabilities`, then `workspace.inspect` / `object.inspect` and `pack.list`. Use the installed versions and extension points when proposing a configuration. The capability response has `schemaVersion: "1.0"` and explicit `limits`: it is discovery-only, and the current Contracts do **not** contain complete command input schemas. Missing or incompatible installed dependencies cause discovery to fail; ask the operator to repair them instead of inferring availability from the source catalog.
+
+The `authorizationPrerequisites` flags are necessary conditions, not an execution permit. Record visibility/state, assignment, separation of duties and human approval are rechecked by the existing command runtime. `record.commands` lists declared record-surface actions; it does not cover every purpose-built command or add callable MCP tools. Use only tools actually advertised by the connected server. Do not invent arguments, convert discovered keys into a generic HTTP proxy, or use record CRUD to bypass governed transitions. Full named-action coverage and independent two-solution assembly remain separate acceptance work.
 
 #### Customer report handoff
 
@@ -242,7 +253,8 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 
 ## Current limitations (honest)
 
-- The v0.5.0 interface preserves the v0.4.4 tool names and adds two field-service handoff operations. Check the installed server’s tools before use.
+- The v0.6.0 source interface adds read-only installed-capability and record-command discovery. Its discovery results are not a complete typed invocation API or evidence of independent assembly acceptance. Check the installed server's version and tools before use.
+- The provided transport is stdio. A client needs compatible local process support or a separately verified integration; this does not establish a direct remote ChatGPT connection.
 - The MCP server authenticates with a workspace API key (`RUNORY_API_KEY`). Without a key, it only works in local dev.
 - API-key scopes limit every operation in addition to the creator's current role. Use `workspace:read` for discovery, `records:write` for business writes, and `extensions:manage` for Pack/Extension changes. `workspace.list` returns only the key's bound Workspace. Creating a Workspace and administering credentials/membership require a user session; a Workspace-scoped key cannot expand itself to account-wide access.
 - `object.field.add` and `view.modify` are accomplished through the `extension.plan → extension.preview → extension.apply` pipeline. They are not single-shot tools because every governed change must be previewable and auditable.

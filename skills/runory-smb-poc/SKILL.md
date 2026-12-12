@@ -1,9 +1,9 @@
 ---
 name: runory-smb-poc
-description: Use when operating Runory Cloud through MCP tools. Runory is a headless business platform — Personal Agents (Codex/Trae/Cursor/Claude Code) read this skill, inspect the workspace, generate Extension Plans, and call Runory MCP tools. Runory does NOT call LLM APIs. Stable as of v0.4.4 — 21 operation-family tools.
+description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities and schemas, propose governed Workspace Extensions, and use the connected server's actual tools. Describes the v0.6.0 source interface with 25 tools; verify the installed version before use.
 ---
 
-# Runory Cloud Skill (v0.4.4 stable)
+# Runory Cloud Skill (v0.6.0 source interface)
 
 ## Purpose
 
@@ -19,20 +19,22 @@ Operate Runory Cloud through standard MCP tools. Runory is a **headless business
 discover → plan → validate → preview → apply → verify → audit → rollback
 ```
 
-Every governed change (adding a field, modifying a view) flows through the `extension.plan → extension.preview → extension.apply` pipeline. There are no single-shot mutation tools — every change must be previewable and auditable before it is committed.
+Every metadata extension (adding a field, modifying a view) flows through the `extension.plan → extension.preview → extension.apply` pipeline. Record operations use their own governed APIs; never use generic CRUD to bypass a lifecycle command or a required human action.
 
 ## Operating principles
 
 1. Use the **operation-family tool names** (e.g., `workspace.inspect`, not `runory.workspace.status`).
 2. Never write to the database directly — all writes go through MCP tools.
-3. Always inspect schema (`workspace.inspect` or `object.inspect`) before generating an Extension Plan.
+3. Inspect installed versions and restrictions (`workspace.capabilities`, when available), then schema (`workspace.inspect` or `object.inspect`) before generating an Extension Plan.
 4. Always validate (`extension.plan`) before preview, and preview (`extension.preview`) before apply.
-5. Official Module fields are read-only — only `workspace_extension` fields can be added.
+5. Do not modify official Module definitions; add custom fields through `workspace_extension` ownership and the declared extension points.
 6. Respect `reservedKeys` and `allowedTypes` from module extension points.
 7. Pass a meaningful `createdBy` (e.g., `"codex"`, `"trae"`, `"user@example.com"`) on every apply so audit attributes the change correctly.
 8. Report audit log entries after apply/rollback operations.
 
-## Available MCP tools (21 tools, v0.4.4 stable)
+## Available MCP tools (25 tools, v0.6.0 source interface)
+
+Read the connected server's version and tool list first. Older bundles may expose only 23 tools. The transport is stdio; do not assume a direct remote ChatGPT connection. Capability discovery does not prove complete independent solution assembly or named-action coverage.
 
 ### Workspace operations
 
@@ -52,6 +54,13 @@ Unified discovery: workspace metadata, installed packs, extensions, and the full
 **Input**: `{ workspaceId?: string }` (uses `RUNORY_WORKSPACE_ID` if omitted)
 
 **Output**: `{ workspace, installedPacks, extensions, objects: [{ objectKey, label, moduleId, fields, views }] }`
+
+#### `workspace.capabilities`
+Read the exact installed Module/Pack versions, persisted Command Contracts, required Modules/providers, actor restrictions and permission prerequisites.
+
+**Input**: `{ workspaceId?: string }`
+
+Treat `authorizationPrerequisites` as necessary conditions only. Record state, visibility, assignment and human approval remain enforced at execution. Respect the returned `limits`: this is discovery-only and does not supply complete command input schemas. If a dependency cannot resolve, report the failure; do not replace installed truth with source-catalog assumptions.
 
 ### Pack operations
 
@@ -180,6 +189,13 @@ Search the workspace audit trail by action, actor, entity type, and pagination.
 
 ### Record CRUD
 
+#### `record.commands`
+Inspect the declared command surface for one visible record, filtered by state, actor type, write scope and business permissions.
+
+**Input**: `{ workspaceId?: string, objectKey: string, recordId: string }`
+
+A discovered command key is not an executable MCP tool. Use only an actually advertised named tool; report an unsupported action or required human handoff rather than inventing inputs or bypassing the command runtime.
+
 #### `record.create`
 Create a record in a workspace object.
 
@@ -204,6 +220,20 @@ Update a record by ID.
 Delete a record by ID.
 
 **Input**: `{ workspaceId?: string, objectKey: string, recordId: string }`
+
+### Field report handoff
+
+#### `field_handoff.inspect`
+Read submitted field records and report status for an authorized work order.
+
+**Input**: `{ workspaceId?: string, workOrderId: string }`
+
+#### `field_handoff.prepare`
+Create or retrieve an internal draft from one submitted evidence record. Require `records:write` and the user's business permission. Hand the draft to the authenticated Owner for review and customer publication.
+
+**Input**: `{ workspaceId?: string, workOrderId: string, submissionId: string }`
+
+Do not publish a customer-facing service report through generic record operations. Preserve the human review boundary.
 
 ## Standard workflow: add a custom field
 

@@ -1,17 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer, TOOL_COUNT } from "./server";
 
-// ── Expected v0.5.0 operation surface ──
+// ── Expected v0.6.0 operation surface ──
 //
-// The 23 tools that constitute the stable MCP operation surface. Any change
-// to this list is a breaking change and requires a version bump.
+// Keep additions versioned; existing tool names and schemas remain compatible.
 const EXPECTED_TOOLS = [
   // Workspace
   "workspace.list",
   "workspace.create",
   "workspace.inspect",
+  "workspace.capabilities",
   // Pack
   "pack.list",
   "pack.install",
@@ -38,6 +38,7 @@ const EXPECTED_TOOLS = [
   "record.get",
   "record.update",
   "record.delete",
+  "record.commands",
 ] as const;
 
 async function connectClient(): Promise<Client> {
@@ -55,7 +56,7 @@ async function connectClient(): Promise<Client> {
   return client;
 }
 
-describe("Runory MCP Server — v0.5.0 operation surface", () => {
+describe("Runory MCP Server — v0.6.0 operation surface", () => {
   it("registers exactly TOOL_COUNT tools", async () => {
     const client = await connectClient();
     const { tools } = await client.listTools();
@@ -180,5 +181,41 @@ describe("Runory MCP Server — v0.5.0 operation surface", () => {
     expect(schema.properties).toHaveProperty("actorId");
     expect(schema.properties).toHaveProperty("entityType");
     await client.close();
+  });
+});
+
+describe("read-only capability discovery", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the exact workspace endpoint and preserves the returned contract limits", async () => {
+    const data = {
+      workspaceId: "workspace-a",
+      commands: [{ contract: { key: "quote.approve", allowedActorTypes: ["user"] } }],
+      limits: { discoveryOnly: true, completeCommandInputSchemas: false },
+    };
+    const fetchMock = vi.fn(async () => ({ json: async () => ({ success: true, data }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connectClient();
+    try {
+      const result = await client.callTool({ name: "workspace.capabilities", arguments: { workspaceId: "workspace-a" } });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/workspaces\/workspace-a\/capabilities$/), expect.objectContaining({ method: "GET", body: undefined }));
+      expect(result.content).toEqual([{ type: "text", text: JSON.stringify(data, null, 2) }]);
+    } finally { await client.close(); }
+  });
+
+  it("encodes identifiers and propagates denied record reads as MCP errors", async () => {
+    const error = { code: "FORBIDDEN", message: "Access denied" };
+    const fetchMock = vi.fn(async () => ({ json: async () => ({ success: false, error }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connectClient();
+    try {
+      const result = await client.callTool({ name: "record.commands", arguments: {
+        workspaceId: "workspace-a", objectKey: "work/order", recordId: "job?private=true",
+      } });
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/objects\/work%2Forder\/records\/job%3Fprivate%3Dtrue\/commands$/), expect.objectContaining({ method: "GET" }));
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: "text", text: JSON.stringify(error, null, 2) }]);
+    } finally { await client.close(); }
   });
 });

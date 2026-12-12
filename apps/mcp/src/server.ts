@@ -12,13 +12,13 @@
  *   discover → plan → validate → preview → apply → verify → audit → rollback
  *
  * Tool families:
- *   workspace.list / workspace.create / workspace.inspect
+ *   workspace.list / workspace.create / workspace.inspect / workspace.capabilities
  *   pack.list / pack.install
  *   object.inspect / view.inspect
  *   extension.plan / extension.preview / extension.apply / extension.rollback / extension.list
  *   workflow.inspect / automation.inspect
  *   agent_operation.history / audit.search
- *   record.create / record.list / record.get / record.update / record.delete
+ *   record.create / record.list / record.get / record.update / record.delete / record.commands
  *   field_handoff.inspect / field_handoff.prepare
  *
  * Note: object.field.add and view.modify are accomplished through the
@@ -109,13 +109,13 @@ const workspaceIdSchema = {
 
 // ── createServer ──
 //
-// Creates a fresh McpServer with all v0.5.0 tools registered. Exported
+// Creates a fresh McpServer with all v0.6.0 tools registered. Exported
 // so tests can create an isolated server instance, connect it to an in-memory
 // transport, and verify the tool surface via the MCP protocol.
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "runory-cloud",
-    version: "0.5.0",
+    version: "0.6.0",
   });
 
 // ════════════════════════════════════════════════════════════════════
@@ -205,6 +205,42 @@ server.registerTool(
       objects: detailedObjects,
     });
   }
+);
+
+// Read-only discovery is separate from the executable MCP tool inventory.
+server.registerTool(
+  "workspace.capabilities",
+  {
+    title: "Inspect Installed Capabilities",
+    description:
+      "Read exact installed module/pack versions and persisted command contracts, dependencies, actor restrictions and permission prerequisites. This does not grant execution or supply complete command input schemas. Inspect record.commands for the current record surface and use only an available named tool for execution.",
+    inputSchema: workspaceIdSchema,
+    annotations: { readOnlyHint: true },
+  },
+  async ({ workspaceId }) => {
+    const result = await callApi(`/api/workspaces/${encodeURIComponent(ws(workspaceId))}/capabilities`);
+    return { ...text(payload(result)), ...(result.success ? {} : { isError: true }) };
+  },
+);
+
+server.registerTool(
+  "record.commands",
+  {
+    title: "Inspect Record Commands",
+    description:
+      "Read the current command surface for an authorized visible record, using installed contracts, state, actor type, key scope and business permissions. These are discovery results, not additional executable MCP tools; final execution authorization remains in the command runtime.",
+    inputSchema: {
+      ...workspaceIdSchema,
+      objectKey: z.string().min(1).describe("The installed object key"),
+      recordId: z.string().min(1).describe("The visible record ID"),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ workspaceId, objectKey, recordId }) => {
+    const path = [ws(workspaceId), objectKey, recordId].map(encodeURIComponent);
+    const result = await callApi(`/api/workspaces/${path[0]}/objects/${path[1]}/records/${path[2]}/commands`);
+    return { ...text(payload(result)), ...(result.success ? {} : { isError: true }) };
+  },
 );
 
 // ════════════════════════════════════════════════════════════════════
@@ -676,7 +712,7 @@ server.registerTool(
 // Start server
 // ════════════════════════════════════════════════════════════════════
 
-export const TOOL_COUNT = 23;
+export const TOOL_COUNT = 25;
 
 async function main() {
   if (API_KEY) {
@@ -684,7 +720,7 @@ async function main() {
   } else {
     console.error(`[runory-mcp] Auth mode: dev (no Authorization header). Set RUNORY_API_KEY for production.`);
   }
-  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.5.0 operation surface).`);
+  console.error(`[runory-mcp] Registered ${TOOL_COUNT} tools (v0.6.0 operation surface).`);
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
