@@ -21,7 +21,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
-import { formatOperationalDate as formatDateTime } from "@/lib/operational-display";
+import { formatOperationalDate as formatDateTime, readableOperationalLabel } from "@/lib/operational-display";
+import { activityPresentation } from "@/lib/activity-display";
 import { useFields, useRecordCommands, type MyWorkItem } from "@/lib/api-hooks";
 import { commandLabel, commandPlacement, commandTone } from "@/lib/record-commands";
 import { resolveCommandIcon } from "@/lib/command-icons";
@@ -114,16 +115,45 @@ function pickFirst(...values: unknown[]): string {
   return "";
 }
 
-function toTimelineSummary(entry: TimelineEntry): string {
-  // Try to produce a readable summary from the event_type and metadata.
-  const parts = entry.event_type.split(".");
-  if (entry.summary && entry.summary !== parts[parts.length - 1]) {
-    return entry.summary;
+function toTimelineSummary(entry: TimelineEntry, locale: string): string {
+  // Domain events and their audit counterparts describe the same recorded
+  // action. Reuse the factual activity labels, without exposing storage keys.
+  const action = entry.event_type.replace(/^audit\./, "");
+  const commandActions: Record<string, string> = {
+    "visit.travel_started": "visit.start_travel",
+    "visit.arrived_on_site": "visit.arrive",
+    "visit.work_submitted": "visit.submit_work",
+    "visit.completed": "visit.complete",
+    "visit.cancelled": "visit.cancel",
+    "visit_execution.deliverable_complete": "work_item.complete",
+  };
+  if (entry.metadata.source === "form" && entry.summary) return entry.summary;
+  return activityPresentation({
+    action: commandActions[action] ?? action,
+    entityType: entry.subject_type,
+    actorType: str(entry.metadata.actor_type),
+  }, locale).action;
+}
+
+function toTimelineRange(entry: TimelineEntry, locale: string): string | null {
+  if (entry.metadata.source !== "schedule") return null;
+  const start = new Date(str(entry.metadata.start_at));
+  const end = new Date(str(entry.metadata.end_at));
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end < start) return null;
+  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  }).formatRange(start, end);
+}
+
+function toTimelineActor(entry: TimelineEntry, technician: VisitRecord | null, technicianName: string, locale: string): string | null {
+  // The technician record was already loaded under this page's access scope.
+  // Assignment alone does not identify an actor; require the actual user ID.
+  const actorType = str(entry.metadata.actor_type);
+  if ((!actorType || actorType === "user") && entry.actor_id && entry.actor_id === technician?.user_id) {
+    return readableOperationalLabel(technicianName);
   }
-  const action = parts[parts.length - 1] ?? entry.event_type;
-  return action
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  if (!["agent", "system", "api_key", "customer"].includes(actorType)) return null;
+  return activityPresentation({ action: entry.event_type, entityType: entry.subject_type, actorType }, locale).actor;
 }
 
 function toTimelineSourceLabel(entry: TimelineEntry): string {
@@ -898,25 +928,30 @@ function MobileVisitDetailPage() {
                   {/* Vertical line */}
                   <div className="absolute bottom-0 left-[7px] top-2 w-0.5 bg-slate-200" />
                   <ol className="space-y-3">
-                    {timeline.map((entry) => (
-                      <li key={entry.id} className="relative pl-8">
+                    {timeline.map((entry) => {
+                      const actorName = toTimelineActor(entry, visitContext.technician, technicianName, locale);
+                      const scheduleRange = toTimelineRange(entry, locale);
+                      return <li key={entry.id} className="relative pl-8">
                         <div className="absolute left-0 top-1.5 h-4 w-4 rounded-full border-2 border-white bg-slate-300" />
                         <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
                           <div className="flex items-start justify-between gap-2">
-                            <p className="min-w-0 flex-1 text-xs font-semibold text-slate-700">
-                              {toTimelineSummary(entry)}
+                            <p className="min-w-0 flex-1 break-words text-xs font-semibold text-slate-700">
+                              {toTimelineSummary(entry, locale)}
                             </p>
                             <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-400">
                               {toTimelineSourceLabel(entry)}
                             </span>
                           </div>
+                          {scheduleRange && (
+                            <p className="mt-1 text-xs text-slate-600">{scheduleRange}</p>
+                          )}
                           <p className="mt-1 text-[11px] text-slate-400">
                             {formatDateTime(entry.occurred_at, locale)}
-                            {entry.actor_id ? ` · ${entry.actor_id}` : ""}
+                            {actorName ? ` · ${actorName}` : ""}
                           </p>
                         </div>
-                      </li>
-                    ))}
+                      </li>;
+                    })}
                   </ol>
                 </div>
               )}
