@@ -24,6 +24,14 @@ export interface ApiResult<T> {
   error?: { message: string; code?: string; status?: number };
 }
 
+/** Preserve HTTP authority failures without changing existing Error handling. */
+export class ApiFetchError extends Error {
+  constructor(message: string, public readonly status: number, public readonly code?: string) {
+    super(message);
+    this.name = "ApiFetchError";
+  }
+}
+
 /**
  * Fetch a JSON API endpoint with automatic error handling.
  * Throws a descriptive Error if the response is not ok or not valid JSON.
@@ -39,13 +47,15 @@ export async function apiFetch<T = unknown>(
     // Note: the throw must happen OUTSIDE the try/catch, otherwise the
     // catch would swallow it and replace it with a generic message.
     let message: string | null = null;
+    let code: string | undefined;
     try {
       const body = await res.clone().json();
       message = body?.error?.message ?? null;
+      code = typeof body?.error?.code === "string" ? body.error.code : undefined;
     } catch {
       // Response was not JSON (likely HTML error page) — fall through
     }
-    throw new Error(message ?? `Request failed: ${res.status} ${res.statusText}`);
+    throw new ApiFetchError(message ?? `Request failed: ${res.status} ${res.statusText}`, res.status, code);
   }
 
   const json = await res.json();

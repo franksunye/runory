@@ -1,0 +1,87 @@
+.page {
+  min-width: 0;
+  color: #202331;
+}
+
+.brandHeader {
+  position: sticky;
+  top: calc(var(--runory-demo-banner-height, 0px) + var(--runory-mobile-status-height, 0px) + env(safe-area-inset-top, 0px));
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 67px;
+  padding: 14px 22px 10px;
+  background: #f4f5f8;
+}
+
+.brandLockup { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.brandMark { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border-radius: 10px; background: #5955d9; color: white; }
+.brandMark svg { width: 22px; height: 22px; }
+.brandCopy { min-width: 0; }
+.brandName { font-size: 17px; font-weight: 750; line-height: 20px; letter-spacing: -.65px; }
+.workspaceName { overflow: hidden; margin-top: 2px; color: #717583; font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.identityLink { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: #717583; }
+.identityAvatar { box-shadow: 0 0 0 3px white; }
+.content { padding: 12px 22px 28px; }
+.pageHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 21px; }
+.pageHeading h1 { font-size: 26px; font-weight: 730; line-height: 33px; letter-spacing: -.8px; }
+.headingSubtitle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 5px; }
+.headingSubtitle p { color: #717583; font-size: 13px; line-height: 20px; }
+.overdueSummary { display: inline-flex; align-items: center; gap: 4px; color: #a84b42; font-size: 11px; font-weight: 550; line-height: 18px; }
+.overdueSummary svg { flex: 0 0 auto; }
+.iconButton { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border: 1px solid #e6e7ed; border-radius: 13px; background: white; color: #646777; }
+.iconButton:disabled, .retryButton:disabled, .loadMore:disabled { cursor: default; opacity: .55; }
+.workList { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.workCard { display: block; width: 100%; padding: 16px 18px; border: 1px solid #e6e7ed; border-radius: 18px; background: white; text-align: left; box-shadow: 0 2px 4px #24304b03; transition: border-color .16s, box-shadow .16s; }
+.cardTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.kind { display: inline-flex; align-items: center; gap: 6px; color: #6e6b9b; font-size: 10px; font-weight: 750; line-height: 16px; letter-spacing: .06em; text-transform: uppercase; }
+.kind svg { flex: 0 0 auto; }
+.subjectLabel { color: #717583; letter-spacing: 0; text-transform: none; }
+.status { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 6px; background: #f0f1f5; color: #646979; font-size: 10px; font-weight: 650; line-height: 13px; white-space: nowrap; }
+.status::before { width: 4px; height: 4px; border-radius: 50%; background: currentColor; content: ""; }
+.status[data-status="overdue"], .status[data-status="cancelled"] { background: #fcf0ed; color: #a84b42; }
+.status[data-status="active"] { background: #ecf6f1; color: #3c7358; }
+.customerTitle { overflow-wrap: anywhere; font-size: 17px; font-weight: 680; line-height: 23px; letter-spacing: -.35px; }
+.siteTitle { margin-top: 2px; overflow-wrap: anywhere; color: #717583; font-size: 13px; line-height: 19px; }
+.workDescription { margin-top: 8px; overflow-wrap: anywhere; color: #4d5263; font-size: 14px; line-height: 21px; letter-spacing: -.1px; }
+.cardFooter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-height: 24px; margin-top: 13px; padding-top: 10px; border-top: 1px solid #f0f0f4; }
+.due { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; color: #717583; font-size: 11px; line-height: 18px; }
+.due svg { flex: 0 0 auto; }
+.due time { font-weight: 550; }
+.due[data-overdue] { color: #a84b42; }
+.assignee { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; margin-left: auto; color: #666b7a; font-size: 11px; line-height: 18px; }
+.assignee > span:last-child { overflow-wrap: anywhere; }
+.cardArrow { flex: 0 0 auto; margin-left: auto; color: #8b8f9e; }
+.assignee + .cardArrow { margin-left: 0; }
+.loadMore { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding: 10px 14px; border: 1px solid #e6e7ed; border-radius: 12px; background: white; color: #5955d9; font-size: 13px; font-weight: 600; }
+.state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 64px 20px; text-align: center; color: #717583; }
+.state > svg { color: #9497a2; }
+.state h2 { color: #4d5263; font-size: 16px; font-weight: 650; line-height: 24px; }
+.state p { font-size: 13px; line-height: 20px; }
+.error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; padding: 14px; border: 1px solid #f3ddd8; border-radius: 13px; background: #fcf0ed; color: #a84b42; }
+.error > svg { flex: 0 0 auto; }
+.error p { min-width: 0; flex: 1 1 180px; overflow-wrap: anywhere; font-size: 13px; line-height: 20px; }
+.retryButton { min-width: 60px; min-height: 44px; padding: 8px 12px; border: 1px solid #e8cac4; border-radius: 10px; background: white; color: #a84b42; font-size: 13px; font-weight: 600; }
+.spinner { animation: spin 1s linear infinite; }
+.page button { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.page button:disabled { cursor: default; }
+.page button:focus-visible, .identityLink:focus-visible { outline: 3px solid #9e9aff; outline-offset: 3px; }
+
+@media (hover: hover) {
+  .workCard:hover { border-color: #c7c4ed; box-shadow: 0 4px 13px #262d4d08; }
+}
+
+@media (max-width: 359px) {
+  .brandHeader { padding-right: 16px; padding-left: 16px; }
+  .content { padding-right: 16px; padding-left: 16px; }
+  .workCard { padding-right: 14px; padding-left: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+  .workCard { transition: none; }
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
