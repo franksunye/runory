@@ -15,26 +15,23 @@ import { NextRequest } from "next/server";
 import { disablePushSubscription, getPushSubscriptionById } from "@runory/platform-core";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 import { resolvePushPrincipal } from "../_principal";
+import { isObject } from "../_payload";
 
 export const dynamic = "force-dynamic";
-
-interface UnsubscribeBody {
-  subscriptionId: string;
-}
 
 export async function DELETE(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const principal = await resolvePushPrincipal(request);
 
-    let body: UnsubscribeBody;
+    let body: unknown;
     try {
       body = await request.json();
     } catch {
       return invalidInput("Invalid JSON body", principal.requestId);
     }
 
-    if (!body.subscriptionId) {
+    if (!isObject(body) || typeof body.subscriptionId !== "string" || !body.subscriptionId || body.subscriptionId.length > 256) {
       return invalidInput("subscriptionId is required", principal.requestId);
     }
 

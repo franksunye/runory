@@ -16,6 +16,13 @@ import { NextRequest } from "next/server";
 import { updatePushPreferences, type PushPreferencesUpdate } from "@runory/platform-core";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 import { resolvePushPrincipal } from "../_principal";
+import { isObject } from "../_payload";
+
+const PREFERENCE_KEYS = new Set<keyof PushPreferencesUpdate>([
+  "globalEnabled", "workAssignmentEnabled", "scheduleChangeEnabled",
+  "workReturnedEnabled", "approvalReadyEnabled", "customerDocumentEnabled",
+  "paymentStatusEnabled", "serviceStatusEnabled",
+]);
 
 export const dynamic = "force-dynamic";
 
@@ -24,15 +31,17 @@ export async function PATCH(request: NextRequest) {
   try {
     const principal = await resolvePushPrincipal(request);
 
-    let body: PushPreferencesUpdate;
+    let body: unknown;
     try {
       body = await request.json();
     } catch {
       return invalidInput("Invalid JSON body", principal.requestId);
     }
 
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return invalidInput("Preferences body is required", principal.requestId);
+    if (!isObject(body) || Object.keys(body).length === 0 || Object.entries(body).some(
+      ([key, value]) => !PREFERENCE_KEYS.has(key as keyof PushPreferencesUpdate) || typeof value !== "boolean",
+    )) {
+      return invalidInput("Supply supported boolean preference fields", principal.requestId);
     }
 
     const updated = await updatePushPreferences(

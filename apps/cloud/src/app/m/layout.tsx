@@ -193,7 +193,8 @@ export default function MobileLayout({
   }, []);
 
   // Tabs are only relevant inside a workspace context.
-  // On /m (entry) and /m/account we render without the bottom nav.
+  // On /m (entry) and the legacy unscoped /m/account entry there is no bottom nav.
+  // Workspace account settings live under /m/w/:workspaceId/account.
   // A visit form has its own sticky submit action and a back button.
   const showBottomNav = Boolean(workspaceId) && !/\/work\/[^/]+\/form\/?$/.test(pathname);
 
@@ -225,8 +226,8 @@ export default function MobileLayout({
       key: "me",
       label: t("mobile.tabMe"),
       icon: User,
-      href: `/m/account`,
-      matchPrefix: `/m/account`,
+      href: `/m/w/${workspaceId}/account`,
+      matchPrefix: `/m/w/${workspaceId}/account`,
     },
   ];
 
@@ -304,7 +305,8 @@ export default function MobileLayout({
                 ? pathname === tab.matchPrefix || (pathname.startsWith(`${tab.matchPrefix}/`) &&
                     !pathname.startsWith(`/m/w/${workspaceId}/schedule`) &&
                     !pathname.startsWith(`/m/w/${workspaceId}/work-orders`) &&
-                    !pathname.startsWith(`/m/w/${workspaceId}/visits`))
+                    !pathname.startsWith(`/m/w/${workspaceId}/visits`) &&
+                    !pathname.startsWith(`/m/w/${workspaceId}/account`))
                 : pathname === tab.matchPrefix || pathname.startsWith(`${tab.matchPrefix}`);
 
               return (

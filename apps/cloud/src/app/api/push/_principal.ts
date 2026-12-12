@@ -35,19 +35,20 @@ export interface ResolvedPushPrincipal {
  * Resolve the push principal from either a customer-access session or a
  * workspace session.
  *
- * Customer-access principals are resolved first from the customer-access
- * cookie. If no valid customer-access session is found, the function falls
- * back to workspace session authentication, which requires a `w` query
- * parameter containing the workspace slug or ID.
+ * An explicit `w` selects the workspace surface and always requires its active
+ * membership. Without `w`, only an authenticated customer-access grant applies.
+ * A second session cookie cannot silently change the selected principal.
  */
 export async function resolvePushPrincipal(
   request: NextRequest,
 ): Promise<ResolvedPushPrincipal> {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
+  const query = new URL(request.url).searchParams;
+  const workspaceReference = query.get("w");
 
-  // 1. Try customer-access session (cookie-based)
+  // 1. Customer-access surface (no explicit workspace selection).
   const customerAccessCookie = request.cookies.get(CUSTOMER_ACCESS_COOKIE_NAME)?.value;
-  if (customerAccessCookie) {
+  if (!query.has("w") && customerAccessCookie) {
     const grant = await resolveCustomerAccessSession(customerAccessCookie);
     if (grant) {
       return {
@@ -59,9 +60,7 @@ export async function resolvePushPrincipal(
     }
   }
 
-  // 2. Fall back to workspace session (query param `w`)
-  const url = new URL(request.url);
-  const workspaceReference = url.searchParams.get("w");
+  // 2. Workspace surface (query param `w`), with ordinary workspace auth.
   if (!workspaceReference) {
     throw new AuthenticationError(
       "Workspace reference (`w` query parameter) is required for system-user push access",
