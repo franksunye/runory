@@ -7,6 +7,7 @@ import {
   Inbox, Clock3, AlertCircle,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDate } from "@/lib/operational-display";
 import { apiFetch, apiPost } from "@/lib/api-fetch";
 import AdministrationPageHeader from "@/components/administration/AdministrationPageHeader";
 
@@ -29,12 +30,6 @@ const STATUS_BADGE: Record<string, string> = {
   failed: "bg-red-50 text-red-600",
 };
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  });
-}
 
 export default function OutboxPage() {
   const workspaceId = useParams().workspaceId as string;
@@ -211,12 +206,12 @@ export default function OutboxPage() {
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
                     <span className="flex items-center gap-1">
                       <Clock3 size={12} />
-                      {t("outbox.createdAt")}: {formatDate(msg.createdAt)}
+                      {t("outbox.createdAt")}: {formatDate(msg.createdAt, locale)}
                     </span>
                     {msg.deliveredAt && (
                       <span className="flex items-center gap-1 text-green-600">
                         <CheckCircle2 size={12} />
-                        {t("outbox.deliveredAt")}: {formatDate(msg.deliveredAt)}
+                        {t("outbox.deliveredAt")}: {formatDate(msg.deliveredAt, locale)}
                       </span>
                     )}
                   </div>

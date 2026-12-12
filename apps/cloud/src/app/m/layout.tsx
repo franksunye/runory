@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { useParams, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
@@ -272,22 +272,15 @@ export default function MobileLayout({
         </button>
       )}
 
-      {/* Main content area with safe-area top padding */}
+      {/* Keep document scrolling: an unbounded nested scroll container shifts
+          sticky headers out of their reserved space and over the first card. */}
       <main
-        className="flex-1 overflow-y-auto"
+        className="runory-mobile-content flex-1"
         style={{
-          // When the offline banner is visible, add space for it below the
-          // safe-area inset so it doesn't cover the page header. The update
-          // banner sits below the offline banner and overlays content (it is
-          // dismissable via refresh), so it does not add extra padding.
-          paddingTop:
-            isOffline && updateAvailable
-              ? "calc(env(safe-area-inset-top) + 68px)"
-              : isOffline
-                ? "calc(env(safe-area-inset-top) + 34px)"
-                : "env(safe-area-inset-top)",
+          "--runory-mobile-status-height": `${(Number(isOffline) + Number(updateAvailable)) * 34}px`,
+          paddingTop: "calc(env(safe-area-inset-top) + var(--runory-mobile-status-height))",
           paddingBottom: showBottomNav ? "calc(env(safe-area-inset-bottom) + 72px)" : "env(safe-area-inset-bottom)",
-        }}
+        } as CSSProperties}
       >
         {children}
       </main>

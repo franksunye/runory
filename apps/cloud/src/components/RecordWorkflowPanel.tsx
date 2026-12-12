@@ -14,11 +14,15 @@ import { apiPost } from "@/lib/api-fetch";
 import { workItemPrimaryTitle, workItemSecondaryTitle } from "@/lib/work-item-display";
 import { formatMinorAmount } from "@/lib/money";
 import { workflowStepLabel } from "@/lib/workflow-step-label";
+import { activityPresentation } from "@/lib/activity-display";
+import { humanizeSelectValue } from "@/components/fields/format";
+import { formatOperationalDate as formatWorkDate, isOpenWork, readableOperationalLabel } from "@/lib/operational-display";
 
 interface RecordWorkflowPanelProps {
   workspaceId: string;
   objectKey: string;
   recordId: string;
+  hideWhenEmpty?: boolean;
 }
 
 const INSTANCE_STATUS_BADGE: Record<string, string> = {
@@ -32,9 +36,10 @@ export default function RecordWorkflowPanel({
   workspaceId,
   objectKey,
   recordId,
+  hideWhenEmpty = false,
 }: RecordWorkflowPanelProps) {
   const { t } = useI18n();
-  const { data, isLoading, mutate } = useRecordWorkflow(workspaceId, objectKey, recordId);
+  const { data, isLoading, error, mutate } = useRecordWorkflow(workspaceId, objectKey, recordId);
 
   const handleRefresh = useCallback(() => {
     void mutate();
@@ -94,7 +99,9 @@ export default function RecordWorkflowPanel({
     );
   }
 
-  if (!data) {
+  if (!data && !error && hideWhenEmpty) return null;
+
+  if (!data || error) {
     return (
       <div className="app-card p-5 sm:p-6">
         <div className="flex items-center gap-2">
@@ -105,7 +112,7 @@ export default function RecordWorkflowPanel({
         </div>
         <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
           <AlertCircle size={14} />
-          {t("workflow.noWorkflow")}
+          {error ? t("workspace.loadFailed") : t("workflow.noWorkflow")}
         </div>
       </div>
     );
@@ -214,20 +221,11 @@ const STATUS_LABEL_KEY: Record<string, MessageKey> = {
   ready: "myWork.statusReady",
   active: "myWork.statusClaimed",
   completed: "myWork.statusCompleted",
-  cancelled: "myWork.statusCompleted",
 };
 
 function isWorkOverdue(dueAt: string | null): boolean {
   if (!dueAt) return false;
   return new Date(dueAt).getTime() < Date.now();
-}
-
-function formatWorkDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  });
 }
 
 interface WorkItemsSectionProps {
@@ -238,7 +236,7 @@ interface WorkItemsSectionProps {
 }
 
 function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: WorkItemsSectionProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [executing, setExecuting] = useState<string | null>(null);
 
@@ -319,7 +317,7 @@ function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: W
         <ul className="mt-3 space-y-3">
           {workItems.map((item) => {
             const KindIcon = KIND_ICON[item.kind] ?? ListChecks;
-            const overdue = isWorkOverdue(item.dueAt) && item.status !== "completed";
+            const overdue = isWorkOverdue(item.dueAt) && isOpenWork(item.status);
             const kindBadge = KIND_BADGE[item.kind] ?? "bg-slate-100 text-slate-600";
             const statusBadge = STATUS_BADGE[item.status] ?? "bg-slate-100 text-slate-600";
             const kindLabelKey = KIND_LABEL_KEY[item.kind] ?? "myWork.kindHumanTask";
@@ -335,9 +333,9 @@ function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: W
                         {t(kindLabelKey)}
                       </span>
                       <span className={`app-badge ${statusBadge}`}>
-                        {overdue && item.status !== "completed"
+                        {overdue
                           ? t("myWork.statusOverdue")
-                          : t(statusLabelKey)}
+                          : item.status === "cancelled" ? (locale === "zh" ? "已取消" : "Cancelled") : t(statusLabelKey)}
                       </span>
                       <span className="app-badge bg-slate-50 text-slate-500">
                         {labelForStep(item.stepId)}
@@ -371,7 +369,7 @@ function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: W
                     })()}
                     {item.kind === "approval" && item.amountMinor != null && item.currency && (
                       <p className="mt-1 text-sm font-medium text-slate-800">
-                        {formatMinorAmount(item.amountMinor, item.currency)}
+                        {formatMinorAmount(item.amountMinor, item.currency, locale)}
                       </p>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
@@ -379,16 +377,16 @@ function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: W
                         <span className="flex items-center gap-1">
                           <User size={12} />
                           {t("workflow.assignee")}:{" "}
-                          {item.assigneeDisplay
+                          {readableOperationalLabel(item.assigneeDisplay)
                             ?? (item.assigneeType === "permission_group"
-                              ? item.assigneeId.replace(/_/g, " ")
-                              : item.assigneeId)}
+                              ? (locale === "zh" ? "团队队列" : "Team queue")
+                              : (locale === "zh" ? "成员" : "Member"))}
                         </span>
                       ) : null}
                       <span className={`flex items-center gap-1 ${overdue ? "font-semibold text-red-600" : ""}`}>
                         <Clock3 size={12} />
                         {t("workflow.dueDate")}:{" "}
-                        {item.dueAt ? formatWorkDate(item.dueAt) : t("myWork.noDueDate")}
+                        {item.dueAt ? formatWorkDate(item.dueAt, locale) : t("myWork.noDueDate")}
                       </span>
                     </div>
                   </div>
@@ -396,7 +394,7 @@ function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: W
                   {/* Right: actions */}
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     {/* Approve/Return first (primary); Claim is optional ownership for group queues */}
-                    {item.kind === "approval" && item.status !== "completed" && (
+                    {item.kind === "approval" && isOpenWork(item.status) && (
                       <>
                         <button
                           type="button"
@@ -438,7 +436,7 @@ function WorkItemsSection({ workspaceId, workItems, onRefresh, labelForStep }: W
                       </button>
                     )}
                     {/* Complete: for human_task items not yet completed */}
-                    {item.kind === "human_task" && item.status !== "completed" && (
+                    {item.kind === "human_task" && isOpenWork(item.status) && (
                       <button
                         type="button"
                         onClick={() => void handleComplete(item)}
@@ -486,19 +484,14 @@ interface EventsSectionProps {
  * An event trail names the person or stays silent: an unresolved actor id is
  * not an answer a reader can use.
  */
-function actorLabel(
-  event: WorkflowEvent,
-  t: (key: MessageKey) => string
-): string {
-  if (event.actorDisplay) return `${event.actorDisplay} · `;
-  if (!event.actorId || event.actorType === "system" || event.actorType === "api_key") {
-    return `${t("workflow.actorSystem")} · `;
-  }
-  return "";
+function actorLabel(event: WorkflowEvent, locale: string): string {
+  const actualName = readableOperationalLabel(event.actorDisplay);
+  const recordedType = activityPresentation({ action: event.eventType, entityType: "workflow_instance", actorType: event.actorType ?? "" }, locale).actor;
+  return `${actualName ?? recordedType} · `;
 }
 
 function EventsSection({ events, labelForStep }: EventsSectionProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
   // Show most recent first; default to last 5, expandable to all.
@@ -537,12 +530,12 @@ function EventsSection({ events, labelForStep }: EventsSectionProps) {
               <li key={event.id} className="flex items-start gap-2 text-xs text-slate-600">
                 <EventIcon size={12} className="mt-0.5 shrink-0 text-slate-400" />
                 <div className="min-w-0">
-                  <span className="font-medium">{event.eventType}</span>
+                  <span className="font-medium">{humanizeSelectValue(event.eventType)}</span>
                   {event.stepId && (
                     <span className="text-slate-400"> · {labelForStep(event.stepId)}</span>
                   )}
                   <span className="block text-slate-400">
-                    {actorLabel(event, t)}{formatWorkDate(event.occurredAt)}
+                    {actorLabel(event, locale)}{formatWorkDate(event.occurredAt, locale)}
                   </span>
                 </div>
               </li>

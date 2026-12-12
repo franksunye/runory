@@ -1652,7 +1652,7 @@ export const en = {
   "planning.mapAllStatuses": "All statuses",
   "planning.mapVisibleCount": "{count} locations on map",
   "planning.mapNoMatchingEntries": "No locations match the current filters.",
-  "planning.mapUnlocated": "{count} scheduled entries have no location",
+  "planning.mapUnlocated": "{count} appointments need map coordinates",
   "planning.directions": "Directions",
 
   // v0.5 Outbox Diagnostics
@@ -2816,7 +2816,7 @@ export const zh: Messages = {
   "planning.mapAllStatuses": "全部状态",
   "planning.mapVisibleCount": "地图中有 {count} 个地点",
   "planning.mapNoMatchingEntries": "没有符合当前筛选条件的地点。",
-  "planning.mapUnlocated": "{count} 条排程没有地点信息",
+  "planning.mapUnlocated": "{count} 次预约尚缺地图坐标",
   "planning.directions": "路线",
 
   // v0.5 Outbox Diagnostics

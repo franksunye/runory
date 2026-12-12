@@ -20,16 +20,11 @@ import { apiFetch } from "@/lib/api-fetch";
 import { PlanningMap } from "@/components/planning/PlanningMap";
 import { AppointmentDetails } from "./AppointmentDetails";
 import { CalendarDayGrid } from "./CalendarDayGrid";
-import UserAvatar from "@/components/UserAvatar";
-
-// ── Constants ──
-
-const HOUR_START = 7; // 07:00
-const HOUR_END = 21; // 21:00 (exclusive upper bound)
-const HOUR_WIDTH = 60; // px per hour (horizontal resource timeline)
-const GRID_WIDTH = (HOUR_END - HOUR_START) * HOUR_WIDTH;
-const RESOURCE_COL_WIDTH = 180; // px, sticky left column in resource timeline
-const RESOURCE_DAY_WIDTH = 128; // px per day in the weekly/monthly resource grid
+import { PlanningMapList } from "./PlanningMapList";
+import { PlanningTimeZoneProvider } from "./PlanningTimeZone";
+import { ResourceSchedule } from "./ResourceSchedule";
+import { PlanningAgenda } from "./PlanningAgenda";
+import { bookedMinutes, calendarHours, calendarDateForInstant, durationLabel, entriesForDay, entryContext, monthGridDays, moveMonth, planningLinkDate, timeLabel, zonedBoundary } from "./planning-presentation";
 
 // ── Status styling ──
 
@@ -127,11 +122,7 @@ function addDays(date: Date, n: number): Date {
   return d;
 }
 
-function addMonths(date: Date, n: number): Date {
-  const d = new Date(date);
-  d.setMonth(d.getMonth() + n);
-  return d;
-}
+const addMonths = moveMonth;
 
 function dateKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -145,13 +136,6 @@ function daysBetween(start: Date, endExclusive: Date): Date[] {
   return result;
 }
 
-function monthGridDays(monthStart: Date): Date[] {
-  const gridStart = startOfWeek(monthStart);
-  const nextMonth = addMonths(monthStart, 1);
-  const lastVisible = addDays(startOfWeek(nextMonth), 6);
-  const dayCount = Math.max(35, Math.ceil((lastVisible.getTime() - gridStart.getTime()) / 86_400_000) + 1);
-  return Array.from({ length: dayCount }, (_, i) => addDays(gridStart, i));
-}
 
 function sameDay(a: Date, b: Date): boolean {
   return (
@@ -165,43 +149,6 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-/** Horizontal position (left/width in px) of an entry within the resource row. */
-function positionHorizontalFor(e: PlanningEntry): { left: number; width: number } {
-  const s = new Date(e.start_at);
-  const en = new Date(e.end_at);
-  const windowStartMin = HOUR_START * 60;
-  const windowMin = (HOUR_END - HOUR_START) * 60;
-
-  let startMin = s.getHours() * 60 + s.getMinutes() - windowStartMin;
-  let endMin = en.getHours() * 60 + en.getMinutes() - windowStartMin;
-
-  // Entry ending on the following day → cap to end of window.
-  if (endMin <= startMin) endMin = windowMin;
-  // Entirely before the visible window → small chip pinned to the left.
-  if (endMin <= 0) {
-    startMin = 0;
-    endMin = 14;
-  }
-  // Entirely after the visible window → small chip pinned to the right.
-  if (startMin >= windowMin) {
-    startMin = windowMin - 14;
-    endMin = windowMin;
-  }
-
-  startMin = Math.max(startMin, 0);
-  endMin = Math.min(endMin, windowMin);
-
-  const left = (startMin * HOUR_WIDTH) / 60;
-  let width = Math.max(((endMin - startMin) * HOUR_WIDTH) / 60, 16);
-  if (left + width > GRID_WIDTH) width = GRID_WIDTH - left - 1;
-  if (width < 1) width = 1;
-  return { left, width };
-}
 
 // ── API normalization ──
 //
@@ -247,9 +194,22 @@ interface PlanningEntryRaw {
   locationId?: string | null;
   conflict_state?: string;
   conflictState?: string;
+  customer_name?: string | null;
+  customerName?: string | null;
+  location_name?: string | null;
+  locationName?: string | null;
+  work_order_number?: string | null;
+  workOrderNumber?: string | null;
+  address?: string | null;
 }
 
-type PlanningEntryWithAvatar = PlanningEntry & { resource_avatar_url?: string | null };
+type PlanningEntryWithAvatar = PlanningEntry & {
+  resource_avatar_url?: string | null;
+  customer_name?: string | null;
+  location_name?: string | null;
+  work_order_number?: string | null;
+  address?: string | null;
+};
 
 function normalizeEntry(raw: PlanningEntryRaw): PlanningEntryWithAvatar {
   const r = raw ?? {};
@@ -275,6 +235,10 @@ function normalizeEntry(raw: PlanningEntryRaw): PlanningEntryWithAvatar {
     locationType: r.location_type ?? r.locationType ?? null,
     locationId: r.location_id ?? r.locationId ?? null,
     conflictState: r.conflict_state ?? r.conflictState ?? "none",
+    customer_name: r.customer_name ?? r.customerName ?? null,
+    location_name: r.location_name ?? r.locationName ?? null,
+    work_order_number: r.work_order_number ?? r.workOrderNumber ?? null,
+    address: r.address ?? null,
   };
 }
 
@@ -284,35 +248,49 @@ export default function PlanningPage() {
   const workspaceId = useParams().workspaceId as string;
   const { t, locale } = useI18n();
 
-  const [entries, setEntries] = useState<PlanningEntryWithAvatar[]>([]);
+  const [allEntries, setAllEntries] = useState<PlanningEntryWithAvatar[]>([]);
   const [loading, setLoading] = useState(true);
   const [truncated, setTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [rangeMode, setRangeMode] = useState<PlanningRange>("week");
   const [anchorDate, setAnchorDate] = useState<Date>(() => startOfDay(new Date()));
+  const [calendarTimeZone, setCalendarTimeZone] = useState<string | undefined>();
+  const [localTimeZone, setLocalTimeZone] = useState("");
+  const formatTime = (iso: string) => timeLabel(iso, locale, calendarTimeZone);
+  useEffect(() => {
+    setLocalTimeZone(Intl.DateTimeFormat(locale, { timeZone: calendarTimeZone, timeZoneName: "short" }).formatToParts(zonedBoundary(anchorDate, calendarTimeZone)).find(part => part.type === "timeZoneName")?.value ?? "");
+  }, [anchorDate, locale, calendarTimeZone]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = entries.find((entry) => entry.id === selectedId);
-  const selectEntry = (entry: PlanningEntry) => setSelectedId(entry.id);
+  const selected = allEntries.find((entry) => entry.id === selectedId);
+  const selectEntry = useCallback((entry: PlanningEntry) => setSelectedId(entry.id), []);
   const activeLoad = useRef<AbortController | null>(null);
 
   // The shared Demo keeps its bookings and user edits. Start its calendar on
   // the sample business day instead of moving stored visits on every login.
   // A deliberate deep link or a person's date choice always takes precedence.
   const calendarInteracted = useRef(false);
+  const [demoRefreshVersion, setDemoRefreshVersion] = useState(0);
   useEffect(() => {
-    if (document.body.dataset.runoryDemo !== "true" || new URLSearchParams(window.location.search).has("date")) return;
+    if (document.body.dataset.runoryDemo !== "true") return;
     const controller = new AbortController();
     const noteInteraction = () => { calendarInteracted.current = true; };
     document.addEventListener("pointerdown", noteInteraction, { once: true });
     document.addEventListener("keydown", noteInteraction, { once: true });
-    void apiFetch<{ success: boolean; data?: { workspaceId: string; workspaceSlug: string; showcaseDate?: string } }>(
+    void apiFetch<{ success: boolean; data?: { workspaceId: string; workspaceSlug: string; showcaseDate?: string; freshness?: { timeZone?: string } } }>(
       "/api/demo/session", { cache: "no-store", signal: controller.signal },
     ).then(result => {
       const data = result.data;
-      if (!result.success || !data || controller.signal.aborted || calendarInteracted.current
-        || (workspaceId !== data.workspaceId && workspaceId !== data.workspaceSlug)
-        || new URLSearchParams(window.location.search).has("date")
+      if (!result.success || !data || controller.signal.aborted
+        || (workspaceId !== data.workspaceId && workspaceId !== data.workspaceSlug)) return;
+      if (data.freshness?.timeZone) {
+        try {
+          new Intl.DateTimeFormat("en", { timeZone: data.freshness.timeZone }).format();
+          setCalendarTimeZone(data.freshness.timeZone);
+        } catch { /* Invalid metadata never breaks the ordinary local calendar. */ }
+      }
+      const query = new URLSearchParams(window.location.search);
+      if (calendarInteracted.current || query.has("date") || query.has("at")
         || !data.showcaseDate || !/^\d{4}-\d{2}-\d{2}$/.test(data.showcaseDate)) return;
       const date = new Date(`${data.showcaseDate}T00:00:00`);
       if (Number.isNaN(date.getTime()) || dateKey(date) !== data.showcaseDate) return;
@@ -324,35 +302,36 @@ export default function PlanningPage() {
       document.removeEventListener("pointerdown", noteInteraction);
       document.removeEventListener("keydown", noteInteraction);
     };
-  }, [workspaceId]);
+  }, [workspaceId, demoRefreshVersion]);
 
-  // Deep links from a work record open the same entry in its local calendar day.
+  // A linked instant resolves after Demo timezone metadata arrives. An explicit
+  // ?date remains the person's civil-date choice and always takes precedence.
   useEffect(() => {
     const followLink = () => {
       const query = new URLSearchParams(window.location.search);
-      const value = query.get("date");
-      if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        const date = new Date(value + "T00:00:00");
-        if (!Number.isNaN(date.getTime()) && dateKey(date) === value) {
-          setAnchorDate(date);
-          setRangeMode("day");
-        }
+      const date = planningLinkDate(query, calendarTimeZone);
+      if (date) {
+        setAnchorDate(date);
+        setRangeMode("day");
       }
       setSelectedId(query.get("entry"));
     };
     followLink();
     window.addEventListener("popstate", followLink);
     return () => window.removeEventListener("popstate", followLink);
-  }, [workspaceId]);
+  }, [workspaceId, calendarTimeZone]);
   const [view, setView] = useState<"calendar" | "timeline" | "resource" | "map">("calendar");
   const [resources, setResources] = useState<Array<{
     id: string;
     name: string;
     avatarUrl: string | null;
-    availability: string;
   }>>([]);
   const [mapResourceId, setMapResourceId] = useState("all");
   const [mapStatus, setMapStatus] = useState<"all" | StatusBucket>("all");
+  const entries = useMemo(() => allEntries.filter(entry =>
+    (mapResourceId === "all" || (entry.resource_id || "unassigned") === mapResourceId) &&
+    (mapStatus === "all" || statusBucket(entry.status) === mapStatus)
+  ), [allEntries, mapResourceId, mapStatus]);
 
   const rangeStart = useMemo(() => {
     if (rangeMode === "day") return startOfDay(anchorDate);
@@ -369,17 +348,13 @@ export default function PlanningPage() {
     () => (rangeMode === "month" ? monthGridDays(rangeStart) : []),
     [rangeMode, rangeStart]
   );
-  const hours = useMemo(
-    () => Array.from({ length: HOUR_END - HOUR_START }, (_, i) => HOUR_START + i),
-    []
-  );
+  const visibleHours = useMemo(() => calendarHours(entries, days, calendarTimeZone), [entries, days, calendarTimeZone]);
 
   const showToast = useCallback((type: "success" | "error", message: string) => {
     setToast({ type, message });
     window.setTimeout(() => setToast(null), 3000);
   }, []);
 
-  const includeOverlappingEntries = view === "calendar" && rangeMode !== "month";
   const load = useCallback(
     async (isRefresh = false) => {
       activeLoad.current?.abort();
@@ -389,10 +364,10 @@ export default function PlanningPage() {
         setLoading(true);
         setError(null);
         const params = new URLSearchParams({
-          from: rangeStart.toISOString(),
-          to: rangeEnd.toISOString(),
+          from: zonedBoundary(rangeStart, calendarTimeZone).toISOString(),
+          to: zonedBoundary(rangeEnd, calendarTimeZone).toISOString(),
         });
-        if (includeOverlappingEntries) params.set("overlap", "true");
+        params.set("overlap", "true");
         const json = await apiFetch<{
           success: boolean;
           error?: { message: string };
@@ -406,12 +381,12 @@ export default function PlanningPage() {
         }
         const raw: PlanningEntryRaw[] = json.data?.entries ?? [];
         if (!controller.signal.aborted) {
-          setEntries(raw.map(normalizeEntry));
+          setAllEntries(raw.map(normalizeEntry));
           setTruncated(json.data?.truncated === true);
         }
       } catch (e) {
         if (controller.signal.aborted) return;
-        setEntries([]);
+        setAllEntries([]);
         const msg = e instanceof Error ? e.message : "Failed to load planning entries";
         setError(msg);
         if (isRefresh) showToast("error", msg);
@@ -419,7 +394,7 @@ export default function PlanningPage() {
         if (!controller.signal.aborted) setLoading(false);
       }
     },
-    [workspaceId, rangeStart, rangeEnd, includeOverlappingEntries, showToast]
+    [workspaceId, rangeStart, rangeEnd, calendarTimeZone, showToast]
   );
 
   useEffect(() => {
@@ -427,12 +402,17 @@ export default function PlanningPage() {
     return () => activeLoad.current?.abort();
   }, [load]);
 
-  // Fetch technician records so the resource timeline can show all resource
-  // rows (even those without entries). Only loaded when the resource view is
-  // active, or the calendar groups appointments by resource on a single day.
-  const needsRoster = view === "resource" || (view === "calendar" && rangeMode === "day");
+  // A completed Demo refresh invalidates every current date range. Reload the
+  // records, but only the pristine calendar may follow the new business date.
   useEffect(() => {
-    if (!needsRoster) return;
+    const refresh = () => { setDemoRefreshVersion(version => version + 1); void load(false); };
+    window.addEventListener("runory:demo-data-refreshed", refresh);
+    return () => window.removeEventListener("runory:demo-data-refreshed", refresh);
+  }, [load]);
+
+  // Normal permission-filtered technician records populate the shared team
+  // filter and keep unscheduled people visible on the resource board.
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -456,7 +436,6 @@ export default function PlanningPage() {
               r.name ?? r.display_name ?? r.full_name ?? r.title ?? ""
             ),
             avatarUrl: typeof r.user_id_avatar_url === "string" ? r.user_id_avatar_url : null,
-            availability: String(r.availability_status ?? "off_duty"),
           }))
           .filter((r) => r.id);
         setResources(mapped);
@@ -467,31 +446,16 @@ export default function PlanningPage() {
     return () => {
       cancelled = true;
     };
-  }, [needsRoster, workspaceId]);
+  }, [workspaceId]);
 
-  const entriesByDay = useMemo<PlanningEntryWithAvatar[][]>(() => {
-    return days.map((date) => {
-      const start = date.getTime();
-      const end = addDays(date, 1).getTime();
-      return entries.filter((entry) =>
-        new Date(entry.start_at).getTime() < end && new Date(entry.end_at).getTime() > start
-      ).sort((a, b) => a.start_at.localeCompare(b.start_at));
-    });
-  }, [days, entries]);
+  const entriesByDay = useMemo<PlanningEntryWithAvatar[][]>(
+    () => days.map(day => entriesForDay(entries, day, calendarTimeZone)),
+    [days, entries, calendarTimeZone],
+  );
 
-  const entriesByDateKey = useMemo(() => {
-    const buckets = new Map<string, PlanningEntry[]>();
-    for (const e of entries) {
-      const key = dateKey(new Date(e.start_at));
-      const arr = buckets.get(key) ?? [];
-      arr.push(e);
-      buckets.set(key, arr);
-    }
-    for (const arr of buckets.values()) {
-      arr.sort((a, b) => a.start_at.localeCompare(b.start_at));
-    }
-    return buckets;
-  }, [entries]);
+  const entriesByDateKey = useMemo(() => new Map(
+    days.map((day, index) => [dateKey(day), entriesByDay[index]] as const)
+  ), [days, entriesByDay]);
 
   // Display name lookup for every resource id we know about.
   const resourceNameMap = useMemo(() => {
@@ -505,8 +469,8 @@ export default function PlanningPage() {
     return m;
   }, [resources, entries]);
 
-  // Resource rows for the current period. Day mode renders the familiar hourly
-  // schedule; week and month modes render every day in the selected period.
+  // Resource rows for the current period. The team board shows real bookings
+  // and booked hours; it makes no claim about staff capacity or live presence.
   // Includes the full technician roster (even resources with no entries) plus
   // any resource ids referenced by entries but absent from the roster, with the
   // "unassigned" bucket kept last.
@@ -538,7 +502,7 @@ export default function PlanningPage() {
         ordered.push("unassigned");
       }
     }
-    return ordered.map((rid) => {
+    return ordered.filter(rid => mapResourceId === "all" || rid === mapResourceId).map((rid) => {
       const resource = resources.find((candidate) => candidate.id === rid);
       const entryWithAvatar = (byResource.get(rid) ?? []).find((entry) => entry.resource_avatar_url);
       return {
@@ -548,17 +512,12 @@ export default function PlanningPage() {
             ? t("planning.unassigned")
             : resourceNameMap.get(rid) || "—",
         avatarUrl: resource?.avatarUrl ?? entryWithAvatar?.resource_avatar_url ?? null,
-        presence: resource?.availability === "available"
-          ? "online" as const
-          : resource?.availability === "busy"
-            ? "busy" as const
-            : "offline" as const,
         entries: (byResource.get(rid) || [])
           .slice()
           .sort((a, b) => a.start_at.localeCompare(b.start_at)),
       };
     });
-  }, [entries, resources, resourceNameMap, t]);
+  }, [entries, resources, resourceNameMap, mapResourceId, t]);
 
   // Entries that carry coordinates — used by the interactive map view.
   const geolocatedEntries = useMemo(
@@ -568,12 +527,13 @@ export default function PlanningPage() {
 
   const mapResourceOptions = useMemo(() => {
     const options = new Map<string, string>();
-    for (const entry of entries) {
+    for (const resource of resources) options.set(resource.id, resource.name || "—");
+    for (const entry of allEntries) {
       const id = entry.resource_id || "unassigned";
-      options.set(id, id === "unassigned" ? t("planning.unassigned") : entry.resource_name || "—");
+      if (!options.has(id)) options.set(id, id === "unassigned" ? t("planning.unassigned") : entry.resource_name || "—");
     }
     return Array.from(options, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-  }, [entries, t]);
+  }, [allEntries, resources, t]);
 
   const matchesMapFilters = useCallback(
     (entry: PlanningEntry) =>
@@ -591,7 +551,7 @@ export default function PlanningPage() {
     [entries, matchesMapFilters]
   );
 
-  const isToday = useCallback((d: Date) => sameDay(d, new Date()), []);
+  const isToday = useCallback((d: Date) => sameDay(d, calendarDateForInstant(new Date(), calendarTimeZone)), [calendarTimeZone]);
 
   const rangeLabel = useMemo(() => {
     if (rangeMode === "day") {
@@ -622,7 +582,8 @@ export default function PlanningPage() {
         : "planning.thisMonth";
 
   return (
-    <div className="space-y-6">
+    <PlanningTimeZoneProvider timeZone={calendarTimeZone}>
+    <div className="space-y-4" role="region" aria-label={locale === "zh" ? "计划排程" : "Planning schedule"} aria-busy={loading}>
       {/* Toast */}
       {toast && (
         <div
@@ -641,13 +602,15 @@ export default function PlanningPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
             {t("planning.title")}
           </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            {t("planning.appointmentCount", { count: entries.length })}
+          <p className="mt-1.5 text-xs text-slate-500">
+            {loading ? (locale === "zh" ? "正在加载排班…" : "Loading schedule…") : <>{t("planning.appointmentCount", { count: entries.length })} · {durationLabel(bookedMinutes(entries, zonedBoundary(rangeStart, calendarTimeZone), zonedBoundary(rangeEnd, calendarTimeZone)), locale)} {locale === "zh" ? "已排时长" : "booked"}</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5">
             <button
+              type="button"
+              aria-pressed={view === "calendar"}
               onClick={() => setView("calendar")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                 view === "calendar"
@@ -659,6 +622,8 @@ export default function PlanningPage() {
               {t("planning.viewCalendar")}
             </button>
             <button
+              type="button"
+              aria-pressed={view === "timeline"}
               onClick={() => setView("timeline")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                 view === "timeline"
@@ -670,6 +635,8 @@ export default function PlanningPage() {
               {t("planning.viewTimeline")}
             </button>
             <button
+              type="button"
+              aria-pressed={view === "resource"}
               onClick={() => setView("resource")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                 view === "resource"
@@ -681,6 +648,8 @@ export default function PlanningPage() {
               {t("planning.viewResource")}
             </button>
             <button
+              type="button"
+              aria-pressed={view === "map"}
               onClick={() => setView("map")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                 view === "map"
@@ -711,6 +680,8 @@ export default function PlanningPage() {
             {(["day", "week", "month"] as PlanningRange[]).map((mode) => (
               <button
                 key={mode}
+                type="button"
+                aria-pressed={rangeMode === mode}
                 onClick={() => setRangeMode(mode)}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
                   rangeMode === mode
@@ -742,7 +713,7 @@ export default function PlanningPage() {
             <ChevronLeft size={18} />
           </button>
           <button
-            onClick={() => setAnchorDate(startOfDay(new Date()))}
+            onClick={() => setAnchorDate(calendarDateForInstant(new Date(), calendarTimeZone))}
             className="app-button-secondary"
           >
             {t(currentRangeKey)}
@@ -761,6 +732,27 @@ export default function PlanningPage() {
             <ChevronRight size={18} />
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-slate-500">
+            <Users size={14} />{locale === "zh" ? "人员" : "Team"}
+            <select aria-label={t("planning.mapFilterResource")} value={mapResourceId} onChange={event => { setMapResourceId(event.target.value); setSelectedId(null); }} className="max-w-44 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700">
+              <option value="all">{t("planning.mapAllResources")}</option>
+              {mapResourceOptions.map(resource => <option key={resource.id} value={resource.id}>{resource.name}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-500">
+            {t("planning.mapFilterStatus")}
+            <select aria-label={t("planning.mapFilterStatus")} value={mapStatus} onChange={event => { setMapStatus(event.target.value as "all" | StatusBucket); setSelectedId(null); }} className="max-w-44 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700">
+              <option value="all">{t("planning.mapAllStatuses")}</option>
+              {(Object.keys(STATUS_STYLE) as StatusBucket[]).map(status => <option key={status} value={status}>{t(STATUS_STYLE[status].labelKey)}</option>)}
+            </select>
+          </label>
+          {(mapResourceId !== "all" || mapStatus !== "all") && <button type="button" onClick={() => { setMapResourceId("all"); setMapStatus("all"); }} className="text-xs font-semibold text-indigo-700 hover:underline">{locale === "zh" ? "清除筛选" : "Clear filters"}</button>}
+        </div>
+        <p className="text-[11px] text-slate-400">{calendarTimeZone ? (locale === "zh" ? "业务时间" : "Business time") : t("planning.localTime")}{localTimeZone ? ` · ${localTimeZone}` : ""}</p>
       </div>
 
       {!loading && !error && truncated && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("planning.truncated")}</p>}
@@ -789,7 +781,8 @@ export default function PlanningPage() {
           <p className="text-sm font-medium text-slate-500">{t("planning.noEntries")}</p>
         </div>
       ) : view === "calendar" && rangeMode === "month" ? (
-        <div className="app-card overflow-hidden">
+        <div className="app-card overflow-x-auto">
+          <div className="min-w-[700px]">
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50">
             {Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(new Date()), i)).map((d, i) => (
               <div
@@ -814,7 +807,7 @@ export default function PlanningPage() {
                   } ${today ? "ring-1 ring-inset ring-indigo-200" : ""}`}
                 >
                   <div className="mb-2 flex items-center justify-between">
-                    <span
+                    <button type="button" onClick={() => { setAnchorDate(d); setRangeMode("day"); }} aria-label={t("planning.dayDetail", { date: d.toLocaleDateString(locale) })}
                       className={`grid size-6 place-items-center rounded-full text-xs font-bold ${
                         today
                           ? "bg-indigo-600 text-white"
@@ -824,7 +817,7 @@ export default function PlanningPage() {
                       }`}
                     >
                       {d.getDate()}
-                    </span>
+                    </button>
                     {dayEntries.length > 0 && (
                       <span className="text-[10px] font-semibold text-slate-400">
                         {dayEntries.length}
@@ -838,10 +831,12 @@ export default function PlanningPage() {
                         <button
                           key={e.id}
                           onClick={() => selectEntry(e)}
-                          className={`block w-full truncate rounded border px-1.5 py-1 text-left text-[10px] font-semibold ${style.border} ${style.block}`}
-                          title={`${formatTime(e.start_at)} ${entryLabel(e)}`}
+                          className={`block w-full rounded border px-1.5 py-1.5 text-left text-[11px] ${style.border} ${style.block}`}
+                          title={`${formatTime(e.start_at)} · ${entryLabel(e)} · ${entryContext(e)}`}
+                          aria-label={`${formatTime(e.start_at)} · ${entryLabel(e)} · ${entryContext(e)}`}
                         >
-                          {formatTime(e.start_at)} · {entryLabel(e)}
+                          <span className="block text-[10px] font-medium tabular-nums opacity-70">{formatTime(e.start_at)}</span>
+                          <span className="line-clamp-2 font-semibold leading-4">{e.customer_name || entryLabel(e)}</span>
                         </button>
                       );
                     })}
@@ -853,13 +848,14 @@ export default function PlanningPage() {
                         }}
                         className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800"
                       >
-                        +{dayEntries.length - 3} more
+                        +{dayEntries.length - 3} {locale === "zh" ? "更多" : "more"}
                       </button>
                     )}
                   </div>
                 </div>
               );
             })}
+          </div>
           </div>
         </div>
       ) : view === "calendar" ? (
@@ -868,322 +864,32 @@ export default function PlanningPage() {
           dayEntries={entriesByDay}
           resources={resourceRows}
           mode={rangeMode === "day" ? "day" : "week"}
-          firstHour={HOUR_START}
-          lastHour={HOUR_END}
+          firstHour={visibleHours.first}
+          lastHour={visibleHours.last}
           selectedId={selectedId}
           onSelect={selectEntry}
           onDay={(day) => { setAnchorDate(day); setRangeMode("day"); }}
         />
       ) : view === "timeline" ? (
-        /* Timeline view */
-        <div className="space-y-5">
-          {days.map((d, dayIdx) => {
-            const today = isToday(d);
-            const dayEntries = entriesByDay[dayIdx];
-            return (
-              <div key={dayIdx} className="app-card p-4">
-                <div className="mb-3 flex items-center gap-2">
-                  <Calendar size={15} className={today ? "text-indigo-500" : "text-slate-400"} />
-                  <span
-                    className={`text-sm font-bold ${
-                      today ? "text-indigo-700" : "text-slate-800"
-                    }`}
-                  >
-                    {d.toLocaleDateString(locale, {
-                      weekday: "long",
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </span>
-                  {today && (
-                    <span className="app-badge bg-indigo-50 text-indigo-700">
-                      {t("planning.today")}
-                    </span>
-                  )}
-                  <span className="ml-auto text-xs text-slate-400">{dayEntries.length}</span>
-                </div>
-                {dayEntries.length === 0 ? (
-                  <p className="app-muted pl-7 text-sm">—</p>
-                ) : (
-                  <div className="space-y-2">
-                    {dayEntries.map((e) => {
-                      const style = STATUS_STYLE[statusBucket(e.status)];
-                      return (
-                        <button
-                          key={e.id}
-                          onClick={() => selectEntry(e)}
-                          className="flex w-full items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition hover:border-indigo-300 hover:shadow-sm"
-                        >
-                          <div className={`h-9 w-1 shrink-0 rounded-full ${style.bar}`} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate text-sm font-semibold text-slate-800">
-                                {entryLabel(e)}
-                              </span>
-                              <span className={`app-badge ${style.badge}`}>
-                                {t(style.labelKey)}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
-                              <span className="inline-flex items-center gap-1">
-                                <Clock size={11} />
-                                {formatTime(e.start_at)}–{formatTime(e.end_at)}
-                              </span>
-                              {e.resource_name && (
-                                <span className="inline-flex items-center gap-1">
-                                  <MapPin size={11} />
-                                  {e.resource_name}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <ChevronRight size={14} className="shrink-0 text-slate-300" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <PlanningAgenda days={days} dayEntries={entriesByDay} selectedId={selectedId} onSelect={selectEntry}
+          onDay={day => { setAnchorDate(day); setRangeMode("day"); }} />
       ) : view === "resource" ? (
-        /* Resource schedule: hours for one day, dates for a whole week/month. */
-        <div className="space-y-3">
-          <div className="app-card overflow-hidden">
-            <div className="overflow-x-auto">
-              {rangeMode === "day" ? (
-                <div className="flex" style={{ minWidth: RESOURCE_COL_WIDTH + GRID_WIDTH }}>
-                {/* Sticky left column: resource names */}
-                <div
-                  className="sticky left-0 z-10 shrink-0 border-r border-slate-200 bg-white"
-                  style={{ width: RESOURCE_COL_WIDTH }}
-                >
-                  <div className="h-9 border-b border-slate-200 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {t("planning.resource")}
-                  </div>
-                  {resourceRows.map((row) => (
-                    <div
-                      key={row.id}
-                      className="flex h-12 items-center border-b border-slate-100 px-3"
-                      title={row.name}
-                    >
-                      <UserAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" presence={row.presence} />
-                      <span className="ml-2 truncate text-xs font-semibold text-slate-700">{row.name}</span>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Scrollable hour grid */}
-                <div className="shrink-0" style={{ width: GRID_WIDTH }}>
-                  {/* Hour header */}
-                  <div className="flex h-9 border-b border-slate-200">
-                    {hours.map((h) => (
-                      <div
-                        key={h}
-                        className="border-r border-slate-100 px-1 py-2 text-center text-[10px] font-medium text-slate-400 last:border-r-0"
-                        style={{ width: HOUR_WIDTH }}
-                      >
-                        {pad(h)}:00
-                      </div>
-                    ))}
-                  </div>
-                  {/* Resource rows */}
-                  {resourceRows.map((row) => (
-                    <div
-                      key={row.id}
-                      className="relative h-12 border-b border-slate-100"
-                    >
-                      {/* hour gridlines */}
-                      {hours.map((h, i) => (
-                        <div
-                          key={h}
-                          className="absolute bottom-0 top-0 border-r border-slate-100 last:border-r-0"
-                          style={{ left: i * HOUR_WIDTH, width: HOUR_WIDTH }}
-                        />
-                      ))}
-                      {/* entry blocks */}
-                      {row.entries.map((e) => {
-                        const pos = positionHorizontalFor(e);
-                        const style = STATUS_STYLE[statusBucket(e.status)];
-                        return (
-                          <button
-                            key={e.id}
-                            onClick={() => selectEntry(e)}
-                            className={`absolute bottom-1 top-1 overflow-hidden rounded-md border border-l-4 px-1.5 py-0.5 text-left text-[10px] leading-tight shadow-sm transition hover:z-20 hover:shadow-md ${style.border} ${style.accent} ${style.block}`}
-                            style={{ left: pos.left, width: pos.width }}
-                          >
-                            <div className="truncate font-semibold">{entryLabel(e)}</div>
-                            {pos.width > 60 && (
-                              <div className="truncate opacity-80">
-                                {formatTime(e.start_at)}–{formatTime(e.end_at)}
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-                </div>
-              ) : (
-                <div
-                  className="flex"
-                  style={{ minWidth: RESOURCE_COL_WIDTH + days.length * RESOURCE_DAY_WIDTH }}
-                >
-                  {/* The period is visible at once: no hidden single-day selector. */}
-                  <div
-                    className="sticky left-0 z-10 shrink-0 border-r border-slate-200 bg-white"
-                    style={{ width: RESOURCE_COL_WIDTH }}
-                  >
-                    <div className="h-12 border-b border-slate-200 px-3 py-4 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      {t("planning.resource")}
-                    </div>
-                    {resourceRows.map((row) => (
-                      <div
-                        key={row.id}
-                        className="flex h-[76px] items-center border-b border-slate-100 px-3"
-                        title={row.name}
-                      >
-                        <UserAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" presence={row.presence} />
-                        <span className="ml-2 truncate text-xs font-semibold text-slate-700">{row.name}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="shrink-0" style={{ width: days.length * RESOURCE_DAY_WIDTH }}>
-                    <div className="flex h-12 border-b border-slate-200">
-                      {days.map((d) => {
-                        const today = isToday(d);
-                        return (
-                          <div
-                            key={dateKey(d)}
-                            className={`border-r border-slate-100 px-2 py-1.5 text-center last:border-r-0 ${today ? "bg-indigo-50" : ""}`}
-                            style={{ width: RESOURCE_DAY_WIDTH }}
-                          >
-                            <div className={`text-[10px] font-bold uppercase tracking-wider ${today ? "text-indigo-500" : "text-slate-400"}`}>
-                              {d.toLocaleDateString(locale, { weekday: "short" })}
-                            </div>
-                            <div className={`text-sm font-bold ${today ? "text-indigo-700" : "text-slate-700"}`}>{d.getDate()}</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {resourceRows.map((row) => (
-                      <div key={row.id} className="flex h-[76px] border-b border-slate-100">
-                        {days.map((d) => {
-                          const dayEntries = row.entries.filter((e) => sameDay(new Date(e.start_at), d));
-                          return (
-                            <div
-                              key={dateKey(d)}
-                              className={`min-w-0 border-r border-slate-100 p-1 last:border-r-0 ${isToday(d) ? "bg-indigo-50/30" : ""}`}
-                              style={{ width: RESOURCE_DAY_WIDTH }}
-                            >
-                              {dayEntries.slice(0, 2).map((e) => {
-                                const style = STATUS_STYLE[statusBucket(e.status)];
-                                return (
-                                  <button
-                                    key={e.id}
-                                    onClick={() => selectEntry(e)}
-                                    className={`mb-1 block w-full truncate rounded border px-1 py-0.5 text-left text-[10px] font-semibold ${style.border} ${style.block}`}
-                                    title={`${formatTime(e.start_at)} ${entryLabel(e)}`}
-                                  >
-                                    {formatTime(e.start_at)} {entryLabel(e)}
-                                  </button>
-                                );
-                              })}
-                              {dayEntries.length > 2 && (
-                                <span className="block px-1 text-[10px] font-semibold text-indigo-600">+{dayEntries.length - 2}</span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <ResourceSchedule resources={resourceRows} days={days} mode={rangeMode} selectedId={selectedId} onSelect={selectEntry}
+          onDay={(day, resourceId) => { setAnchorDate(day); setRangeMode("day"); setMapResourceId(resourceId); setSelectedId(null); }} />
       ) : (
-        /* Interactive map view */
-        geolocatedEntries.length === 0 ? (
-          <div className="app-card flex flex-col items-center p-12 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
-              <MapPin size={24} className="text-slate-400" />
-            </div>
-            <p className="text-sm font-medium text-slate-500">
-              {t("planning.noGeolocated")}
-            </p>
+        /* Site coordinates are service locations, never technician tracking. */
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <p>{locale === "zh" ? "服务地点" : "Service locations"} · {t("planning.mapVisibleCount", { count: filteredMapEntries.length })}</p>
+            <p>{locale === "zh" ? "显示预约地点，不表示人员实时位置。" : "Appointment sites, not live technician locations."}</p>
           </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-xs font-semibold text-slate-500">
-                  {t("planning.mapFilterResource")}
-                  <select
-                    value={mapResourceId}
-                    onChange={(event) => setMapResourceId(event.target.value)}
-                    className="ml-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
-                  >
-                    <option value="all">{t("planning.mapAllResources")}</option>
-                    {mapResourceOptions.map((resource) => (
-                      <option key={resource.id} value={resource.id}>{resource.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-xs font-semibold text-slate-500">
-                  {t("planning.mapFilterStatus")}
-                  <select
-                    value={mapStatus}
-                    onChange={(event) => setMapStatus(event.target.value as "all" | StatusBucket)}
-                    className="ml-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
-                  >
-                    <option value="all">{t("planning.mapAllStatuses")}</option>
-                    {(Object.keys(STATUS_STYLE) as StatusBucket[]).map((status) => (
-                      <option key={status} value={status}>{t(STATUS_STYLE[status].labelKey)}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="text-xs font-medium text-slate-500">
-                {t("planning.mapVisibleCount", { count: filteredMapEntries.length })}
-              </p>
-            </div>
-
-            {filteredMapEntries.length > 0 ? (
-              <PlanningMap
-                entries={filteredMapEntries}
-                onSelect={selectEntry}
-                loadErrorLabel={t("planning.mapLoadError")}
-              />
-            ) : (
-              <div className="app-card p-6 text-center text-sm font-medium text-slate-500">
-                {t("planning.mapNoMatchingEntries")}
-              </div>
-            )}
-
-            {unlocatedMapEntries.length > 0 && (
-              <div className="app-card p-4">
-                <p className="text-sm font-bold text-slate-800">
-                  {t("planning.mapUnlocated", { count: unlocatedMapEntries.length })}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {unlocatedMapEntries.map((entry) => (
-                    <button
-                      key={entry.id}
-                      onClick={() => selectEntry(entry)}
-                      className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800 hover:border-amber-300"
-                    >
-                      {entryLabel(entry)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )
+          {filteredMapEntries.length > 0 ? <PlanningMap entries={filteredMapEntries} onSelect={selectEntry} loadErrorLabel={t("planning.mapLoadError")} /> : <div className="app-card px-5 py-8 text-center text-sm text-slate-500">{t("planning.noGeolocated")}</div>}
+          <PlanningMapList key={`located-${rangeStart.toISOString()}-${rangeMode}-${mapResourceId}-${mapStatus}`} entries={filteredMapEntries} selectedId={selectedId} showDate={rangeMode !== "day"} onSelect={selectEntry} />
+          {unlocatedMapEntries.length > 0 && <section className="app-card p-4">
+            <h3 className="mb-3 text-xs font-semibold text-slate-700">{t("planning.mapUnlocated", { count: unlocatedMapEntries.length })}</h3>
+            <PlanningMapList key={`unlocated-${rangeStart.toISOString()}-${rangeMode}-${mapResourceId}-${mapStatus}`} entries={unlocatedMapEntries} selectedId={selectedId} showDate={rangeMode !== "day"} onSelect={selectEntry} />
+          </section>}
+        </div>
       )}
 
       </div>
@@ -1192,5 +898,6 @@ export default function PlanningPage() {
       )}
       </div>
     </div>
+    </PlanningTimeZoneProvider>
   );
 }

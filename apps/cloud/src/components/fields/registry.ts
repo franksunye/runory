@@ -29,6 +29,8 @@ export interface FieldDisplayProps {
   field: FieldDefinition;
   /** Active locale: `"en"` or `"zh"`. */
   locale: string;
+  /** Currency from the same authorized record, or its invoice parent. */
+  currency?: string;
 }
 
 /** A pure presentation renderer for a single field value. */

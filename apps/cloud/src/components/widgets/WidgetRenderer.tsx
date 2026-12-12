@@ -15,6 +15,10 @@ import { formatRelativeTime } from "../SchemaTable";
 import { apiFetch } from "@/lib/api-fetch";
 import type { ObjectDetailResponse } from "@/lib/api-hooks";
 import { formatDateValue, formatNumberValue, humanizeSelectValue } from "@/components/fields/format";
+import { formatMoneyField, isMinorMoneyColumn, moneyFieldLabel } from "@/lib/money";
+import { activityPresentation } from "@/lib/activity-display";
+import { useAuditPeople } from "@/lib/use-audit-people";
+import UserAvatar from "../UserAvatar";
 
 // ── Types ──
 
@@ -108,27 +112,6 @@ const BREAKDOWN_LABEL_KEY: Record<string, MessageKey> = {
   medium: "workspace.table.priorityMedium",
   high: "workspace.table.priorityHigh",
   urgent: "workspace.table.priorityUrgent",
-};
-
-const ACTION_LABEL_KEY: Record<string, MessageKey> = {
-  "record.create": "widget.action.recordCreate",
-  "record.update": "widget.action.recordUpdate",
-  "record.delete": "widget.action.recordDelete",
-  "extension.apply": "widget.action.extensionApply",
-  "extension.rollback": "widget.action.extensionRollback",
-  "api_key.create": "widget.action.apiKeyCreate",
-  "api_key.revoke": "widget.action.apiKeyRevoke",
-};
-
-const ACTION_FALLBACK_LABEL: Record<string, string> = {
-  "form_submission.submit": "Submitted form",
-  "form_submission.accept": "Accepted form",
-  "form_submission.return": "Returned form",
-  "automation.create": "Created automation",
-  "workflow.start": "Started workflow",
-  "workflow.complete": "Completed workflow",
-  "work_item.create": "Created work item",
-  "work_item.complete": "Completed work item",
 };
 
 type TFunc = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -304,7 +287,7 @@ function WidgetContent({
     case "list":
       return <ListWidget widget={widget} data={data} workspaceId={workspaceId} />;
     case "activity_feed":
-      return <ActivityFeedWidget widget={widget} data={data} />;
+      return <ActivityFeedWidget widget={widget} data={data} workspaceId={workspaceId} />;
     default:
       return <WidgetError widget={widget} error={`Unknown widget type: ${widget.type}`} onRetry={onRefresh} />;
   }
@@ -348,7 +331,7 @@ function MetricCardWidget({
 // ── Trend Chart Widget ──
 
 function TrendChartWidget({ widget, data }: { widget: WidgetDeclaration; data: WidgetDataResponse }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const series = data.data.series ?? [];
   if (series.length === 0) {
     return (
@@ -381,7 +364,7 @@ function TrendChartWidget({ widget, data }: { widget: WidgetDeclaration; data: W
       <div className="mb-5 flex items-start justify-between gap-3">
         <div>
           <h3 className="font-semibold text-slate-900">{widget.label}</h3>
-          <p className="mt-1 text-xs text-slate-500">{total} total · {series.length} periods</p>
+          <p className="mt-1 text-xs text-slate-500">{locale === "zh" ? `${total} 条新增 · 近 ${series.length} 天 · UTC` : `${total} created · Last ${series.length} days · UTC`}</p>
         </div>
         <div className="grid size-8 place-items-center rounded-lg bg-slate-50 text-slate-500">
           <ChartIcon size={16} />
@@ -598,7 +581,7 @@ function ListWidgetTable({ widget, data, workspaceId }: {
             <tr className="border-b border-slate-100 bg-slate-50/50">
               {columns.map((col) => (
                 <th key={col} className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                  {fields.get(col)?.label ?? humanizeSelectValue(col.replace(/_id$/, ""))}
+                  {fields.get(col) ? moneyFieldLabel(fields.get(col)!, fields.get(col)!.label) : humanizeSelectValue(col.replace(/_id$/, "").replace(/_minor$/, ""))}
                 </th>
               ))}
             </tr>
@@ -608,13 +591,14 @@ function ListWidgetTable({ widget, data, workspaceId }: {
               <tr key={(record.id as string) ?? i} className="border-b border-slate-50 last:border-0">
                 {columns.map((col) => {
                   const field = fields.get(col);
+                  const money = field ? formatMoneyField(field, record[col], typeof record.currency === "string" ? record.currency : undefined, locale) : undefined;
                   return (
                     <td key={col} className="px-4 py-2.5 text-slate-700">
                       {field?.type === "lookup"
                         ? <WidgetRelationValue workspaceId={workspaceId} field={field} value={record[col]} />
-                        : !field && col.endsWith("_id")
+                        : !field && (col.endsWith("_id") || isMinorMoneyColumn(widget.data.object, col))
                           ? <span className="text-slate-400">—</span>
-                          : formatCellValue(record[col], t, locale)}
+                          : money !== undefined ? money ?? "—" : formatCellValue(record[col], t, locale)}
                     </td>
                   );
                 })}
@@ -636,103 +620,50 @@ function ListWidgetTable({ widget, data, workspaceId }: {
 
 // ── Activity Feed Widget ──
 
-function translateAction(action: string, t: TFunc): { label: string; color: string } {
-  const colorMap: Record<string, string> = {
-    "record.create": "text-emerald-600",
-    "record.update": "text-blue-600",
-    "record.delete": "text-red-600",
-    "extension.apply": "text-violet-600",
-    "extension.rollback": "text-orange-600",
-    "api_key.create": "text-slate-600",
-    "api_key.revoke": "text-slate-600",
-    "form_submission.submit": "text-purple-600",
-    "form_submission.accept": "text-emerald-600",
-    "form_submission.return": "text-amber-600",
-    "automation.create": "text-blue-600",
-    "workflow.start": "text-indigo-600",
-    "workflow.complete": "text-emerald-600",
-    "work_item.create": "text-cyan-600",
-    "work_item.complete": "text-emerald-600",
-  };
-  const key = ACTION_LABEL_KEY[action];
-  return key
-    ? { label: t(key), color: colorMap[action] ?? "text-slate-600" }
-    : { label: ACTION_FALLBACK_LABEL[action] ?? humanizeToken(action), color: colorMap[action] ?? "text-slate-600" };
-}
-
-function ActivityFeedWidget({ widget, data }: { widget: WidgetDeclaration; data: WidgetDataResponse }) {
-  const { t } = useI18n();
+function ActivityFeedWidget({ widget, data, workspaceId }: { widget: WidgetDeclaration; data: WidgetDataResponse; workspaceId: string }) {
+  const { t, locale } = useI18n();
+  const people = useAuditPeople(workspaceId);
   const events = data.data.events ?? [];
-
-  if (events.length === 0) {
-    return (
-      <div className="app-card p-5">
-        <h3 className="font-bold text-slate-900">{widget.label}</h3>
-        <p className="mt-4 text-sm text-slate-400">{t("widget.noActivity")}</p>
-      </div>
-    );
-  }
 
   return (
     <div className="app-card overflow-hidden">
       <div className="border-b border-slate-100 px-5 py-4">
-        <h3 className="flex items-center gap-2 font-bold text-slate-900">
+        <h3 className="flex items-center gap-2 font-semibold text-slate-900">
           <Activity size={18} className="text-slate-600" />
-          {widget.label}
+          {locale === "zh" ? "业务动态" : "Business activity"}
         </h3>
+        <p className="mt-1 text-xs text-slate-500">{locale === "zh" ? "近期业务记录和工作流变更" : "Recent record and workflow changes"}</p>
       </div>
-      <div className="divide-y divide-slate-50">
+      <div className="divide-y divide-slate-100">
+        {events.length === 0 && <p className="px-5 py-6 text-sm text-slate-500">{t("widget.noActivity")}</p>}
         {events.map((event) => {
-          const { label, color } = translateAction(event.action, t);
-          const entityName = getEntityName(event);
+          let after: Record<string, unknown> | null = null;
+          try {
+            const parsed = event.afterJson ? JSON.parse(event.afterJson) : null;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) after = parsed;
+          } catch { /* An unavailable snapshot does not change the recorded event. */ }
+          const presentation = activityPresentation({ ...event, after }, locale);
+          const person = event.actorType === "user" ? people[event.actorId] : undefined;
+          const actorName = person?.name ?? presentation.actor;
           return (
-            <div key={event.id} className="flex items-start gap-3 px-5 py-3">
-              <div className={`mt-1.5 size-2 shrink-0 rounded-full ${color.replace("text-", "bg-")}`} />
+            <div key={event.id} className="flex items-start gap-3 px-5 py-3.5">
+              <UserAvatar name={actorName} avatarUrl={person?.avatarUrl} size="sm" />
               <div className="min-w-0 flex-1">
-                <p className="text-sm text-slate-700">
-                  <span className={`font-medium ${color}`}>{label}</span>
-                  {" "}
-                  <span className="text-slate-600">{entityName}</span>
-                </p>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  {formatRelativeTime(event.createdAt, t)}
-                </p>
+                <p className="text-sm font-medium leading-5 text-slate-800">{presentation.action}</p>
+                <p className="mt-0.5 break-words text-sm leading-5 text-slate-600">{presentation.context}</p>
+                <p className="mt-1 text-xs text-slate-400">{actorName} · {formatRelativeTime(event.createdAt, t)}</p>
               </div>
             </div>
           );
         })}
       </div>
+      <div className="border-t border-slate-100 px-5 py-3">
+        <Link href={`/w/${workspaceId}/activity`} className="text-xs font-semibold text-indigo-600 hover:text-indigo-700">
+          {locale === "zh" ? "查看所有动态（包括会话和系统事件）" : "View all activity, including sessions and system events"} →
+        </Link>
+      </div>
     </div>
   );
-}
-
-function getEntityName(event: {
-  action?: string;
-  entityType?: string;
-  entityId: string;
-  afterJson: string | null;
-}): string {
-  const generic = humanizeToken(event.entityType ?? "business event");
-  if (!event.afterJson) return generic;
-  try {
-    const after = JSON.parse(event.afterJson);
-    if (after.name || after.title || after.label) return after.name ?? after.title ?? after.label;
-    if (after.subject_type) return `${humanizeToken(after.subject_type)} form`;
-    if (after.form_definition_id) return "Form submission";
-    if (after.return_reason) return "Revision requested";
-    if (event.action?.startsWith("form_submission.")) return "Form submission";
-    return generic;
-  } catch {
-    return generic;
-  }
-}
-
-function humanizeToken(value: string): string {
-  return value
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
 // ── Skeleton ──

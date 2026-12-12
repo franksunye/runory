@@ -10,6 +10,7 @@ import { useI18n } from "@/i18n/locale-provider";
 import type { MyWorkItem } from "@/lib/api-hooks";
 import { workItemPrimaryTitle, workItemSecondaryTitle } from "@/lib/work-item-display";
 import { formatMinorAmount } from "@/lib/money";
+import { formatOperationalDate, isOpenWork, readableOperationalLabel } from "@/lib/operational-display";
 import { apiFetch, apiPost } from "@/lib/api-fetch";
 import UserAvatar from "@/components/UserAvatar";
 
@@ -44,7 +45,6 @@ const STATUS_LABEL_KEY: Record<string, string> = {
   ready: "myWork.statusReady",
   active: "myWork.statusClaimed",
   completed: "myWork.statusCompleted",
-  cancelled: "myWork.statusCompleted",
 };
 
 const SUBJECT_ROUTE: Record<string, string> = {
@@ -59,13 +59,6 @@ function isOverdue(dueAt: string | null): boolean {
   return new Date(dueAt).getTime() < Date.now();
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  });
-}
 
 const SUBJECT_LABEL: Record<string, string> = {
   quote: "Quote",
@@ -202,7 +195,7 @@ function MyWorkPage() {
   };
 
   const overdueCount = useMemo(
-    () => items.filter(i => isOverdue(i.due_at) && i.status !== "completed").length,
+    () => items.filter(i => isOverdue(i.due_at) && isOpenWork(i.status)).length,
     [items]
   );
 
@@ -289,7 +282,7 @@ function MyWorkPage() {
         <div className="space-y-3">
           {items.map((item) => {
             const KindIcon = KIND_ICON[item.kind] ?? ListChecks;
-            const overdue = isOverdue(item.due_at) && item.status !== "completed";
+            const overdue = isOverdue(item.due_at) && isOpenWork(item.status);
             const isOperational = item.instance_id === "operational" || Boolean(item.operational_source);
             return (
               <div
@@ -305,12 +298,14 @@ function MyWorkPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`app-badge ${KIND_BADGE[item.kind] ?? "bg-slate-100 text-slate-600"}`}>
-                          {t(KIND_LABEL_KEY[item.kind] as any ?? "myWork.kindHumanTask")}
+                          {isOperational ? (locale === "zh" ? "现场上门" : "Field visit")
+                            : item.kind === "human_task" ? (locale === "zh" ? "工作流任务" : "Workflow task")
+                              : t(KIND_LABEL_KEY[item.kind] as any ?? "myWork.kindHumanTask")}
                         </span>
                         <span className={`app-badge ${STATUS_BADGE[item.status] ?? "bg-slate-100 text-slate-600"}`}>
                           {item.status === "ready" && overdue
                             ? t("myWork.statusOverdue")
-                            : t(STATUS_LABEL_KEY[item.status] as any ?? "myWork.statusReady")}
+                            : item.status === "cancelled" ? (locale === "zh" ? "已取消" : "Cancelled") : t(STATUS_LABEL_KEY[item.status] as any ?? "myWork.statusReady")}
                         </span>
                         {item.subject_type && (
                           <button
@@ -333,25 +328,25 @@ function MyWorkPage() {
                         )}
                         {item.kind === "approval" && item.amount_minor != null && item.currency && (
                           <span className="w-full text-sm font-medium text-slate-800">
-                            {formatMinorAmount(item.amount_minor, item.currency)}
+                            {formatMinorAmount(item.amount_minor, item.currency, locale)}
                           </span>
                         )}
                         {item.due_at && (
                           <span className={`flex items-center gap-1 ${overdue ? "font-semibold text-red-600" : ""}`}>
                             <Clock3 size={12} />
-                            {t("myWork.dueDate")}: {formatDate(item.due_at)}
+                            {t("myWork.dueDate")}: {formatOperationalDate(item.due_at, locale)}
                           </span>
                         )}
                         {item.assignee_id && (
                           <span className="flex items-center gap-1.5">
                             {item.assignee_avatar_url ? (
                               <UserAvatar
-                                name={item.assignee_display ?? item.assignee_id}
+                                name={readableOperationalLabel(item.assignee_display) ?? (locale === "zh" ? "成员" : "Member")}
                                 avatarUrl={item.assignee_avatar_url}
                                 size="xs"
                               />
                             ) : <User size={12} />}
-                            {t("myWork.assignee")}: {item.assignee_display ?? (item.assignee_type === "permission_group" ? item.assignee_id.replace(/_/g, " ") : item.assignee_id)}
+                            {t("myWork.assignee")}: {readableOperationalLabel(item.assignee_display) ?? (item.assignee_type === "permission_group" ? (locale === "zh" ? "团队队列" : "Team queue") : (locale === "zh" ? "成员" : "Member"))}
                           </span>
                         )}
                         {item.form_binding_id && (
@@ -375,7 +370,7 @@ function MyWorkPage() {
                         <ArrowRight size={14} />
                       </button>
                     )}
-                    {!isOperational && item.kind === "approval" && item.status !== "completed" && (
+                    {!isOperational && item.kind === "approval" && isOpenWork(item.status) && (
                       <>
                         <button
                           onClick={() => {
@@ -415,7 +410,7 @@ function MyWorkPage() {
                         {t("myWork.actionClaimToOwn")}
                       </button>
                     )}
-                    {!isOperational && item.kind === "human_task" && item.status !== "completed" && (
+                    {!isOperational && item.kind === "human_task" && isOpenWork(item.status) && (
                       <button
                         onClick={() => void handleComplete(item)}
                         disabled={executing === `complete-${item.id}`}
@@ -427,7 +422,7 @@ function MyWorkPage() {
                         {t("myWork.actionComplete")}
                       </button>
                     )}
-                    {!isOperational && item.kind === "form" && item.form_binding_id && item.status !== "completed" && (
+                    {!isOperational && item.kind === "form" && item.form_binding_id && isOpenWork(item.status) && (
                       <button
                         onClick={() => navigateToSubject(item)}
                         className="app-button-secondary text-xs"

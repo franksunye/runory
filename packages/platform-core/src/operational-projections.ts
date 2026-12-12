@@ -13,6 +13,14 @@ export interface PlanningSubjectProjection {
   titleColumn: string;
   statusColumn?: string;
   statusMap?: Record<string, "scheduled" | "in_progress" | "completed" | "cancelled">;
+  /** Optional business context. Every related object is read under its own
+   * visibility policy; an appointment does not grant access to its customer. */
+  context?: {
+    workOrderField?: string;
+    customerField?: string;
+    siteField?: string;
+    numberField?: string;
+  };
 }
 
 const planningSubjects = new Map<string, PlanningSubjectProjection>();
@@ -32,6 +40,7 @@ registerPlanningSubjectProjection({
   table: businessTable("work_order"),
   titleColumn: "title",
   statusColumn: "status",
+  context: { customerField: "company_id", siteField: "service_site_id", numberField: "work_order_number" },
   statusMap: {
     in_progress: "in_progress",
     blocked: "in_progress",
@@ -44,6 +53,7 @@ registerPlanningSubjectProjection({
   table: businessTable("service_visit"),
   titleColumn: "title",
   statusColumn: "status",
+  context: { workOrderField: "work_order_id" },
   statusMap: {
     en_route: "in_progress",
     on_site: "in_progress",

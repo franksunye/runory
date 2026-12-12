@@ -497,7 +497,7 @@ export async function resolveWidgetData(
       // Fill missing days with 0 (UTC-based to match SQLite DATE() which uses UTC)
       const series: Array<{ date: string; count: number }> = [];
       for (let i = 0; i < days; i++) {
-        const d = new Date(todayUTC.getTime() + i * 24 * 60 * 60 * 1000);
+        const d = new Date(startDate.getTime() + i * 24 * 60 * 60 * 1000);
         const dateStr = d.toISOString().slice(0, 10);
         const found = rows.find((r) => r.date === dateStr);
         series.push({ date: dateStr, count: found?.count ?? 0 });
@@ -516,7 +516,8 @@ export async function resolveWidgetData(
  */
 export async function resolveActivityFeed(
   workspaceId: string,
-  limit = 10
+  limit = 10,
+  scope: "all" | "business" = "all",
 ): Promise<Array<{
   id: string;
   action: string;
@@ -533,7 +534,7 @@ export async function resolveActivityFeed(
   }>(
     `SELECT id, action, entity_type, entity_id, created_at, actor_type, actor_id, after_json
      FROM ${TABLES.auditLogs}
-     WHERE workspace_id = ?
+     WHERE workspace_id = ? ${scope === "business" ? "AND action NOT LIKE 'demo.session.%' AND action != 'demo.profile.initialize' AND action NOT LIKE 'session.%' AND action NOT LIKE 'auth.%'" : ""}
      ORDER BY created_at DESC
      LIMIT ?`,
     [workspaceId, Math.min(Math.max(limit, 1), 50)]
@@ -620,7 +621,7 @@ export async function resolveWidgetsBatch(
 
         // Activity feed is platform-owned, resolved from the audit log.
         if (effectiveWidget.type === "activity_feed") {
-          const activity = await resolveActivityFeed(workspaceId, 10);
+          const activity = await resolveActivityFeed(workspaceId, 10, "business");
           return {
             key, ok: true, widget: effectiveWidget,
             events: activity,

@@ -230,7 +230,7 @@ function DefinitionSection({
 function InstancesSection({
   workspaceId, definitionId, refreshKey,
 }: { workspaceId: string; definitionId: string; refreshKey: number }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const [instances, setInstances] = useState<InstanceDetail[]>([]);
   const [loading, setLoading] = useState(true);
@@ -307,7 +307,7 @@ function InstancesSection({
                     </p>
                     <p className="truncate text-xs text-slate-500">
                       {t("workflow.status")}: <span className={`app-badge ${v2StatusBadgeClass(inst.status)}`}>{inst.status}</span>
-                      {" · "}{t("workflow.startedAt")}: {new Date(inst.started_at).toLocaleString()}
+                      {" · "}{t("workflow.startedAt")}: {new Date(inst.started_at).toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}
                     </p>
                   </div>
                   {hasRecord && (

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { DEMO_PROJECT_ID } from "./demo-session";
 import { provisionDemoDatabase, type DemoFixtureIdentity } from "./demo-provision";
-import { DEMO_SHOWCASE_VERSION, provisionDemoShowcase, type DemoShowcaseIdentity } from "./demo-showcase-provision";
+import { DEMO_SHOWCASE_VERSION, DEMO_OPERATIONS_VERSION, provisionDemoShowcase, type DemoShowcaseIdentity } from "./demo-showcase-provision";
 
 const directory = mkdtempSync(join(tmpdir(), "runory-demo-showcase-"));
 let sequence = 0;
@@ -52,6 +52,42 @@ async function populateRecord(url: string) {
 }
 
 describe("explicit Demo showcase provisioning", () => {
+  it("runs ordered additive stages for a fresh v2 request and never reruns or rewrites ready v1", async () => {
+    const { env } = environment();
+    await readyDemo(env);
+    const versions: string[] = [];
+    const populate = vi.fn(async (identity: DemoShowcaseIdentity) => { versions.push(identity.showcaseVersion); return { records: versions.length }; });
+    await expect(provisionDemoShowcase(populate, { ...env, RUNORY_DEMO_SHOWCASE_VERSION: DEMO_OPERATIONS_VERSION }))
+      .resolves.toEqual({ status: "READY", counts: { records: 2 } });
+    expect(versions).toEqual([DEMO_SHOWCASE_VERSION, DEMO_OPERATIONS_VERSION]);
+    await withClient(env.LIBSQL_URL, async client => {
+      const before = (await client.execute("SELECT * FROM runory_demo_showcase ORDER BY version")).rows;
+      expect(new Set(before.map(row => row.showcase_date)).size).toBe(1);
+      await expect(provisionDemoShowcase(populate, { ...env, RUNORY_DEMO_SHOWCASE_VERSION: DEMO_OPERATIONS_VERSION }))
+        .resolves.toEqual({ status: "ALREADY_READY", counts: { records: 2 } });
+      await expect(provisionDemoShowcase(populate, env)).resolves.toEqual({ status: "ALREADY_READY", counts: { records: 1 } });
+      expect((await client.execute("SELECT * FROM runory_demo_showcase ORDER BY version")).rows).toEqual(before);
+      expect(populate).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("keeps the original version receipt and sample date when upgrading an existing v1", async () => {
+    const { env } = environment(); await readyDemo(env);
+    await provisionDemoShowcase(async () => ({ records: 4 }), env);
+    await withClient(env.LIBSQL_URL, async client => {
+      await client.execute("UPDATE runory_demo_showcase SET showcase_date='2026-01-03'");
+      const before = (await client.execute("SELECT * FROM runory_demo_showcase")).rows;
+      const populate = vi.fn(async (identity: DemoShowcaseIdentity) => {
+        expect(identity.showcaseVersion).toBe(DEMO_OPERATIONS_VERSION);
+        expect(identity.showcaseDate).toBe("2026-01-03"); return { records: 10 };
+      });
+      await expect(provisionDemoShowcase(populate, { ...env, RUNORY_DEMO_SHOWCASE_VERSION: DEMO_OPERATIONS_VERSION }))
+        .resolves.toEqual({ status: "READY", counts: { records: 10 } });
+      expect((await client.execute({ sql: "SELECT * FROM runory_demo_showcase WHERE version=?", args: [DEMO_SHOWCASE_VERSION] })).rows).toEqual(before);
+      expect(populate).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("skips absent opt-in and ordinary Cloud without connecting or invoking the business runtime", async () => {
     for (const overrides of [{ RUNORY_DEMO_SHOWCASE_VERSION: undefined }, { RUNORY_DEMO_ENABLED: "false" }]) {
       const { env, path } = environment(), populate = vi.fn();

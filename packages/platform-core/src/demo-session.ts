@@ -62,6 +62,7 @@ interface DemoContext {
   workspaceSlug: string;
   workspaceName: string;
   showcaseDate?: string;
+  freshness?: DemoFreshness;
   identities: Record<DemoRole, DemoIdentity>;
   redirectPaths: Record<DemoRole, string>;
   prefix: string;
@@ -74,8 +75,16 @@ export interface DemoSessionMetadata {
   workspaceSlug: string;
   workspaceName: string;
   showcaseDate?: string;
+  freshness?: DemoFreshness;
   sessionTtlSeconds: number;
   roles: Array<{ role: DemoRole; label: string; displayName: string; avatarUrl: string; redirectPath: string }>;
+}
+
+export interface DemoFreshness {
+  status: "current" | "refreshing" | "stale";
+  businessDate: string;
+  timeZone: "Asia/Shanghai";
+  lastUpdatedAt: string | null;
 }
 
 function requireCheck(value: unknown): asserts value {
@@ -128,6 +137,33 @@ async function demoShowcaseDate(tx: Transaction, instanceId: string, workspaceId
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
   const parsed = Date.parse(`${date}T00:00:00.000Z`);
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === date ? date : undefined;
+}
+
+/** Read-only freshness projection. Runtime schema creation belongs to the
+ * backed-up build; older v1 demonstrations keep their existing behavior. */
+async function demoFreshness(tx: Transaction, instanceId: string, workspaceId: string, env: Environment): Promise<{ focusDate: string; freshness: DemoFreshness } | undefined> {
+  if (env.RUNORY_DEMO_SHOWCASE_VERSION !== "acme-operations-v2") return undefined;
+  const exists = (await tx.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='runory_demo_operating_window'")).rows;
+  if (exists.length !== 1) return undefined;
+  const rows = (await tx.execute({
+    sql: `SELECT w.initial_date,w.last_completed_date,w.completed_at,w.lease,w.lease_expires_at,w.business_timezone
+      FROM runory_demo_operating_window w JOIN runory_demo_showcase s
+        ON s.version=w.version AND s.instance_id=w.instance_id AND s.workspace_id=w.workspace_id AND s.status='ready'
+      WHERE w.version='acme-operations-v2' AND w.instance_id=? AND w.workspace_id=? LIMIT 2`,
+    args: [instanceId, workspaceId],
+  })).rows;
+  const row = rows[0];
+  if (rows.length !== 1 || row.business_timezone !== "Asia/Shanghai") return undefined;
+  const focus = row.last_completed_date || row.initial_date;
+  if (typeof focus !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(focus)
+    || !Number.isFinite(Date.parse(`${focus}T00:00:00Z`))
+    || new Date(`${focus}T00:00:00Z`).toISOString().slice(0, 10) !== focus) return undefined;
+  const today = new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10);
+  return { focusDate: focus, freshness: {
+    status: row.last_completed_date === today ? "current" : row.lease && Number(row.lease_expires_at) > Date.now() ? "refreshing" : "stale",
+    businessDate: today, timeZone: "Asia/Shanghai",
+    lastUpdatedAt: typeof row.completed_at === "string" ? row.completed_at : null,
+  } };
 }
 
 /**
@@ -189,10 +225,11 @@ async function inspectDemo(tx: Transaction, env: Environment): Promise<DemoConte
     };
   }
   const showcaseDate = await demoShowcaseDate(tx, String(marker.instance_id), marker.workspace_id);
+  const operating = await demoFreshness(tx, String(marker.instance_id), marker.workspace_id, env);
   return {
     instanceId: String(marker.instance_id), workspaceId: marker.workspace_id,
     workspaceSlug: workspace[0].slug, workspaceName: workspace[0].name, identities, prefix,
-    ...(showcaseDate ? { showcaseDate } : {}),
+    ...(operating ? { showcaseDate: operating.focusDate, freshness: operating.freshness } : showcaseDate ? { showcaseDate } : {}),
     redirectPaths: await demoDestinations(tx, marker.workspace_id, workspace[0].slug, env),
   };
 }
@@ -217,6 +254,7 @@ export async function getDemoSessionMetadata(env: Environment = process.env): Pr
       enabled: true, instanceId: context.instanceId, workspaceId: context.workspaceId,
       workspaceSlug: context.workspaceSlug, workspaceName: context.workspaceName,
       ...(context.showcaseDate ? { showcaseDate: context.showcaseDate } : {}),
+      ...(context.freshness ? { freshness: context.freshness } : {}),
       sessionTtlSeconds: DEMO_SESSION_TTL_SECONDS,
       roles: DEMO_ROLE_ALIASES.map(role => ({ role, label: labels[role],
         displayName: context.identities[role].displayName, avatarUrl: context.identities[role].avatarUrl,
@@ -224,6 +262,15 @@ export async function getDemoSessionMetadata(env: Environment = process.env): Pr
     };
   } catch { throw new DemoUnavailableError(); }
   finally { client.close(); }
+}
+
+/** Used only after normal session authentication, never to mint an identity. */
+export async function isDemoWorkspaceIdentity(userId: string, workspaceId: string, env: Environment = process.env): Promise<boolean> {
+  const client = openDemoClient(env);
+  try {
+    const context = await readContext(client, env);
+    return context.workspaceId === workspaceId && Object.values(context.identities).some(identity => identity.userId === userId);
+  } finally { client.close(); }
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");

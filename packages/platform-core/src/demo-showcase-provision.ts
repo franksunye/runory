@@ -6,6 +6,8 @@ import { DEMO_MARKER_FORMAT, DEMO_MARKER_TABLE, DEMO_PROJECT_ID, DEMO_ROLE_ALIAS
 
 type Environment = Record<string, string | undefined>;
 export const DEMO_SHOWCASE_VERSION = "acme-service-v1";
+export const DEMO_OPERATIONS_VERSION = "acme-operations-v2";
+export const DEMO_SHOWCASE_VERSIONS = [DEMO_SHOWCASE_VERSION, DEMO_OPERATIONS_VERSION] as const;
 export const DEMO_SHOWCASE_TABLE = "runory_demo_showcase";
 export interface DemoShowcaseIdentity extends DemoFixtureIdentity {
   showcaseLease: string;
@@ -13,7 +15,7 @@ export interface DemoShowcaseIdentity extends DemoFixtureIdentity {
   showcaseDate: string;
 }
 export class DemoShowcaseError extends Error {
-  constructor(public readonly code: "CONFIGURATION" | "INSTANCE_MISMATCH" | "BUSY" | "FAILED") {
+  constructor(public readonly code: "CONFIGURATION" | "INSTANCE_MISMATCH" | "NO_SAMPLE_RESOURCES" | "BUSY" | "FAILED") {
     super(`Demo showcase refused (${code}).`);
   }
 }
@@ -32,7 +34,7 @@ function countsRecord(value: unknown): Record<string, number> {
 }
 
 /** Recheck the ready fixture and its persisted roles inside the write fence. */
-async function readyIdentity(tx: Transaction, env: Environment): Promise<DemoFixtureIdentity> {
+export async function readReadyDemoIdentity(tx: Transaction, env: Environment): Promise<DemoFixtureIdentity> {
   const rows = (await tx.execute(`SELECT * FROM ${DEMO_MARKER_TABLE} LIMIT 2`)).rows;
   const marker = rows[0];
   check(rows.length === 1 && Number(marker.id) === 1 && marker.format === DEMO_MARKER_FORMAT
@@ -76,22 +78,29 @@ async function readyIdentity(tx: Transaction, env: Environment): Promise<DemoFix
   return identity;
 }
 
-async function acquire(client: Client, env: Environment, lease: string) {
+async function acquire(client: Client, env: Environment, lease: string, version: string) {
   const tx = await client.transaction("write");
   try {
-    const identity = await readyIdentity(tx, env);
+    const identity = await readReadyDemoIdentity(tx, env);
     const exists = (await tx.execute(`SELECT name FROM sqlite_master WHERE type='table' AND name='${DEMO_SHOWCASE_TABLE}'`)).rows.length === 1;
-    const rows = exists ? (await tx.execute(`SELECT * FROM ${DEMO_SHOWCASE_TABLE} LIMIT 2`)).rows : [];
-    const current = rows[0];
-    check(rows.length <= 1);
+    const rows = exists ? (await tx.execute(`SELECT * FROM ${DEMO_SHOWCASE_TABLE} LIMIT 3`)).rows : [];
+    check(rows.length <= DEMO_SHOWCASE_VERSIONS.length);
+    for (const row of rows) {
+      check(DEMO_SHOWCASE_VERSIONS.includes(row.version as typeof DEMO_SHOWCASE_VERSIONS[number])
+        && row.instance_id === identity.instanceId && row.workspace_id === identity.workspaceId
+        && ["pending", "running", "ready"].includes(String(row.status)) && validDate(row.showcase_date));
+      // One writer across every expansion stage. A paused build may still
+      // resume, so build leases are never stolen by a later build.
+      if (row.lease) throw new DemoShowcaseError("BUSY");
+    }
+    const current = rows.find(row => row.version === version);
+    const base = rows.find(row => row.version === DEMO_SHOWCASE_VERSION);
+    if (version !== DEMO_SHOWCASE_VERSION) check(base?.status === "ready");
     let showcaseDate = new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10);
+    if (base) showcaseDate = String(base.showcase_date);
+    check(rows.every(row => row.showcase_date === showcaseDate));
     if (current) {
-      check(current.version === DEMO_SHOWCASE_VERSION && current.instance_id === identity.instanceId
-        && current.workspace_id === identity.workspaceId && ["pending", "running", "ready"].includes(String(current.status))
-        && validDate(current.showcase_date));
-      showcaseDate = current.showcase_date;
-      // No expiry or takeover: a paused old build can still resume its callback.
-      if (current.lease) throw new DemoShowcaseError("BUSY");
+      showcaseDate = String(current.showcase_date);
       if (current.status === "ready") {
         const counts = countsRecord(JSON.parse(String(current.counts_json)));
         await tx.commit();
@@ -108,13 +117,13 @@ async function acquire(client: Client, env: Environment, lease: string) {
     if (current) {
       const updated = await tx.execute({ sql: `UPDATE ${DEMO_SHOWCASE_TABLE} SET status='running',lease=?
         WHERE version=? AND instance_id=? AND workspace_id=? AND status='pending' AND (lease IS NULL OR lease='')`,
-        args: [lease, DEMO_SHOWCASE_VERSION, identity.instanceId, identity.workspaceId] });
+        args: [lease, version, identity.instanceId, identity.workspaceId] });
       if (updated.rowsAffected !== 1) throw new DemoShowcaseError("BUSY");
     } else await tx.execute({ sql: `INSERT INTO ${DEMO_SHOWCASE_TABLE}
       (version,instance_id,workspace_id,status,lease,showcase_date,created_at) VALUES(?,?,?,'running',?,?,?)`,
-      args: [DEMO_SHOWCASE_VERSION, identity.instanceId, identity.workspaceId, lease, showcaseDate, new Date().toISOString()] });
+      args: [version, identity.instanceId, identity.workspaceId, lease, showcaseDate, new Date().toISOString()] });
     await tx.commit();
-    return { alreadyReady: false as const, identity: { ...identity, showcaseLease: lease, showcaseVersion: DEMO_SHOWCASE_VERSION, showcaseDate } };
+    return { alreadyReady: false as const, identity: { ...identity, showcaseLease: lease, showcaseVersion: version, showcaseDate } };
   } catch (error) {
     await tx.rollback().catch(() => undefined);
     if (error instanceof DemoShowcaseError) throw error;
@@ -128,7 +137,8 @@ export async function provisionDemoShowcase(
   env: Environment = process.env,
 ): Promise<{ status: "SKIPPED" | "READY" | "ALREADY_READY"; counts?: Record<string, number> }> {
   if (env.RUNORY_DEMO_ENABLED !== "true" || !env.RUNORY_DEMO_SHOWCASE_VERSION) return { status: "SKIPPED" };
-  if (env.RUNORY_DEMO_SHOWCASE_VERSION !== DEMO_SHOWCASE_VERSION || !isDemoDeploymentConfigured(env)) throw new DemoShowcaseError("CONFIGURATION");
+  const targetIndex = DEMO_SHOWCASE_VERSIONS.indexOf(env.RUNORY_DEMO_SHOWCASE_VERSION as typeof DEMO_SHOWCASE_VERSIONS[number]);
+  if (targetIndex < 0 || !isDemoDeploymentConfigured(env)) throw new DemoShowcaseError("CONFIGURATION");
   let config: ReturnType<typeof getDatabaseConnectionConfig>;
   try { config = getDatabaseConnectionConfig(env); }
   catch { throw new DemoShowcaseError("CONFIGURATION"); }
@@ -143,27 +153,32 @@ export async function provisionDemoShowcase(
   const lease = randomUUID();
   let acquired: DemoShowcaseIdentity | undefined;
   try {
-    const prepared = await acquire(client, env, lease);
-    if (prepared.alreadyReady) return { status: "ALREADY_READY", counts: prepared.counts };
-    acquired = prepared.identity;
-    const counts = countsRecord(await populate(acquired));
-    const tx = await client.transaction("write");
-    try {
-      const currentIdentity = await readyIdentity(tx, env);
-      check(currentIdentity.createdAt === acquired.createdAt);
-      const updated = await tx.execute({ sql: `UPDATE ${DEMO_SHOWCASE_TABLE} SET status='ready',lease=NULL,completed_at=?,counts_json=?
-        WHERE version=? AND instance_id=? AND workspace_id=? AND status='running' AND lease=? AND showcase_date=?`,
-        args: [new Date().toISOString(), JSON.stringify(counts), DEMO_SHOWCASE_VERSION, acquired.instanceId, acquired.workspaceId, lease, acquired.showcaseDate] });
-      if (updated.rowsAffected !== 1) throw new DemoShowcaseError("BUSY");
-      await tx.commit();
-    } catch (error) { await tx.rollback().catch(() => undefined); throw error; }
-    finally { tx.close(); }
-    acquired = undefined;
-    return { status: "READY", counts };
+    let changed = false;
+    let counts: Record<string, number> = {};
+    for (const version of DEMO_SHOWCASE_VERSIONS.slice(0, targetIndex + 1)) {
+      const prepared = await acquire(client, env, lease, version);
+      if (prepared.alreadyReady) { counts = prepared.counts; continue; }
+      acquired = prepared.identity;
+      counts = countsRecord(await populate(acquired));
+      const tx = await client.transaction("write");
+      try {
+        const currentIdentity = await readReadyDemoIdentity(tx, env);
+        check(currentIdentity.createdAt === acquired.createdAt);
+        const updated = await tx.execute({ sql: `UPDATE ${DEMO_SHOWCASE_TABLE} SET status='ready',lease=NULL,completed_at=?,counts_json=?
+          WHERE version=? AND instance_id=? AND workspace_id=? AND status='running' AND lease=? AND showcase_date=?`,
+          args: [new Date().toISOString(), JSON.stringify(counts), version, acquired.instanceId, acquired.workspaceId, lease, acquired.showcaseDate] });
+        if (updated.rowsAffected !== 1) throw new DemoShowcaseError("BUSY");
+        await tx.commit();
+      } catch (error) { await tx.rollback().catch(() => undefined); throw error; }
+      finally { tx.close(); }
+      acquired = undefined;
+      changed = true;
+    }
+    return { status: changed ? "READY" : "ALREADY_READY", counts };
   } catch (error) {
     if (acquired) await client.execute({ sql: `UPDATE ${DEMO_SHOWCASE_TABLE} SET status='pending',lease=NULL
       WHERE version=? AND instance_id=? AND workspace_id=? AND status='running' AND lease=?`,
-      args: [DEMO_SHOWCASE_VERSION, acquired.instanceId, acquired.workspaceId, lease] }).catch(() => undefined);
+      args: [acquired.showcaseVersion, acquired.instanceId, acquired.workspaceId, lease] }).catch(() => undefined);
     if (error instanceof DemoShowcaseError) throw error;
     throw new DemoShowcaseError("FAILED");
   } finally { client.close(); }

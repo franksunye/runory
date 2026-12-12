@@ -57,7 +57,7 @@ export async function GET(
     if (effectiveWidget.type === "activity_feed") {
       // Activity feed is platform-owned, resolved from audit log
       const limit = 10;
-      const activity = await resolveActivityFeed(workspaceId, limit);
+      const activity = await resolveActivityFeed(workspaceId, limit, "business");
       return successResponse(
         {
           widget: effectiveWidget,

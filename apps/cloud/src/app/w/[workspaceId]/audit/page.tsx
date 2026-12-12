@@ -14,6 +14,9 @@ import {
 import { useI18n } from "@/i18n/locale-provider";
 import type { MessageKey } from "@/i18n/messages";
 import AdministrationPageHeader from "@/components/administration/AdministrationPageHeader";
+import { activityPresentation } from "@/lib/activity-display";
+import { formatOperationalDate } from "@/lib/operational-display";
+import { useAuditPeople } from "@/lib/use-audit-people";
 
 interface AuditSummaryEntry {
   summary: string;
@@ -71,18 +74,11 @@ const DATE_RANGE_LABELS: Record<DateRange, MessageKey> = {
   all: "auditPage.rangeAll",
 };
 
-function formatTime(ts: string): string {
-  try {
-    return new Date(ts).toLocaleString("zh-CN");
-  } catch {
-    return ts;
-  }
-}
-
 export default function AuditPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
   const { t, locale } = useI18n();
+  const people = useAuditPeople(workspaceId);
 
   const [events, setEvents] = useState<AuditEventWithSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -242,29 +238,29 @@ export default function AuditPage() {
             const isExpanded = expandedId === event.id;
             const hasDetails = event.before || event.after;
             const cat = event.summary.category;
+            const presentation = activityPresentation(event, locale);
+            const person = event.actorType === "user" ? people[event.actorId] : undefined;
             return (
               <li key={event.id} className="relative">
                 <span className="absolute -left-[27px] flex h-4 w-4 items-center justify-center rounded-full border-2 border-indigo-500 bg-white">
                   <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
                 </span>
                 <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-slate-800">
-                          {event.summary.summary}
+                          {locale === "zh" ? event.summary.summary : presentation.action}
                         </span>
                         <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${CATEGORY_COLORS[cat] ?? CATEGORY_COLORS.system}`}>
                           {CATEGORY_LABELS[cat] ? t(CATEGORY_LABELS[cat]) : cat}
                         </span>
                       </div>
-                      {event.summary.detail && (
-                        <p className="mt-1 text-xs text-slate-500">{event.summary.detail}</p>
-                      )}
+                      <p className="mt-1 break-words text-xs text-slate-500">{locale === "zh" ? event.summary.detail ?? presentation.context : presentation.context}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
-                        <span>{t("auditPage.actorLabel")}<span className="font-mono">{event.actorId}</span></span>
+                        <span>{person?.name ?? presentation.actor}</span>
                         <span className="text-slate-300">·</span>
-                        <span>{event.actorType}</span>
+                        <span>{presentation.entity}</span>
                         {event.summary.linkRoute && (
                           <>
                             <span className="text-slate-300">·</span>
@@ -272,14 +268,14 @@ export default function AuditPage() {
                               href={`/w/${workspaceId}${event.summary.linkRoute}`}
                               className="inline-flex items-center gap-0.5 text-indigo-600 hover:text-indigo-700"
                             >
-                              {event.summary.linkLabel ?? t("auditPage.view")}
+                              {locale === "zh" ? event.summary.linkLabel ?? t("auditPage.view") : t("auditPage.view")}
                               <ExternalLink size={10} />
                             </a>
                           </>
                         )}
                       </div>
                     </div>
-                    <time className="shrink-0 text-xs text-slate-400">{formatTime(event.createdAt)}</time>
+                    <time className="shrink-0 text-xs text-slate-400">{formatOperationalDate(event.createdAt, locale, true)}</time>
                   </div>
                   {hasDetails && (
                     <div className="mt-2">
@@ -292,7 +288,8 @@ export default function AuditPage() {
                         {isExpanded ? t("auditPage.collapseRaw") : t("auditPage.viewRaw")}
                       </button>
                       {isExpanded && (
-                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
+                          <p className="break-all text-[11px] text-slate-500 sm:col-span-2">{event.action} · {event.actorId} · {event.entityId}</p>
                           {event.before && (
                             <div className="rounded-md border border-slate-100 bg-slate-50 p-2.5">
                               <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">{t("auditPage.before")}</p>

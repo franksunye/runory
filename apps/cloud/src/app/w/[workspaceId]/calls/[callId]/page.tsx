@@ -133,8 +133,8 @@ export default function VoiceCallDetailPage() {
   const atDate = new Date(start);
   const planningParams = new URLSearchParams();
   if (Number.isFinite(atDate.getTime())) {
-    const parts = [atDate.getFullYear(), String(atDate.getMonth() + 1).padStart(2,"0"), String(atDate.getDate()).padStart(2,"0")];
-    planningParams.set("date", parts.join("-"));
+    // Planning resolves the stored instant in its active business timezone.
+    planningParams.set("at", atDate.toISOString());
     if (text(visit?.schedule_entry_id)) planningParams.set("entry", text(visit?.schedule_entry_id));
   }
   const planHref = base + "/planning" + (planningParams.size ? "?" + planningParams : "");

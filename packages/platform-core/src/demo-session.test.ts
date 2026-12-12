@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   createDemoSession, getDemoSessionMetadata, isDemoDeploymentConfigured, DemoUnavailableError,
+  isDemoWorkspaceIdentity,
   DEMO_AVATAR_URLS, DEMO_DISPLAY_NAMES, DEMO_PROJECT_ID, DEMO_ROLE_ALIASES, DEMO_SESSION_TTL_SECONDS,
 } from "./demo-session";
 import { InvalidInputError, RateLimitError } from "./context";
@@ -107,6 +108,33 @@ describe("isolated Demo configuration", () => {
 });
 
 describe("marker and identity boundaries", () => {
+  it("allows maintenance identity checks only for the four validated users in this workspace", async () => {
+    for (const role of DEMO_ROLE_ALIASES) expect(await isDemoWorkspaceIdentity(userIds[role], "ws_demo", env)).toBe(true);
+    expect(await isDemoWorkspaceIdentity("ordinary-owner", "ws_demo", env)).toBe(false);
+    expect(await isDemoWorkspaceIdentity(userIds.owner, "ws_other", env)).toBe(false);
+    expect(await count("saas_sessions")).toBe(0);
+    expect(await count("saas_audit_logs")).toBe(0);
+  });
+
+  it("projects current, pending and stale operating dates without changing existing data", async () => {
+    env.RUNORY_DEMO_SHOWCASE_VERSION = "acme-operations-v2";
+    const today = new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10);
+    await client.executeMultiple(`CREATE TABLE runory_demo_showcase(version TEXT PRIMARY KEY,instance_id TEXT,workspace_id TEXT,status TEXT,showcase_date TEXT);
+      CREATE TABLE runory_demo_operating_window(version TEXT,instance_id TEXT,workspace_id TEXT,business_timezone TEXT,
+        initial_date TEXT,last_completed_date TEXT,completed_at TEXT,lease TEXT,lease_expires_at INTEGER);`);
+    await client.execute({ sql: "INSERT INTO runory_demo_showcase VALUES('acme-operations-v2',?,'ws_demo','ready','2026-12-12')", args: [instance] });
+    await client.execute({ sql: "INSERT INTO runory_demo_operating_window VALUES('acme-operations-v2',?,'ws_demo','Asia/Shanghai','2026-12-12',?,?,NULL,NULL)", args: [instance, today, new Date().toISOString()] });
+    const before = (await client.execute("SELECT * FROM runory_demo_operating_window")).rows;
+    expect(await getDemoSessionMetadata(env)).toMatchObject({ showcaseDate: today, freshness: { status: "current", businessDate: today, timeZone: "Asia/Shanghai" } });
+    expect((await client.execute("SELECT * FROM runory_demo_operating_window")).rows).toEqual(before);
+    await client.execute({ sql: "UPDATE runory_demo_operating_window SET last_completed_date='2026-01-01',lease='active',lease_expires_at=?", args: [Date.now() + 60_000] });
+    expect(await getDemoSessionMetadata(env)).toMatchObject({ showcaseDate: "2026-01-01", freshness: { status: "refreshing" } });
+    await client.execute("UPDATE runory_demo_operating_window SET lease_expires_at=1");
+    expect(await getDemoSessionMetadata(env)).toMatchObject({ freshness: { status: "stale" } });
+    await client.execute("UPDATE runory_demo_operating_window SET workspace_id='other'");
+    expect(await getDemoSessionMetadata(env)).not.toHaveProperty("freshness");
+    expect(await count("saas_audit_logs")).toBe(0);
+  });
   it("returns only the fixed role metadata after read-only checks", async () => {
     const usersBefore = (await client.execute("SELECT * FROM saas_users ORDER BY id")).rows;
     const metadata = await getDemoSessionMetadata(env);

@@ -13,6 +13,7 @@ import {
   validateModuleDashboard,
   validatePackDashboard,
   resolveWidgetData,
+  resolveActivityFeed,
   resolveEffectiveLayout,
   getAvailableWidgets,
   upsertLayoutOverride,
@@ -586,9 +587,30 @@ describe("resolveWidgetData", () => {
     expect(result.kind).toBe("timeseries");
     expect(result.series).toBeDefined();
     expect(result.series!.length).toBe(14);
+    const today = new Date();
+    const todayUTC = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const firstDay = new Date(todayUTC.getTime() - 13 * 86_400_000).toISOString().slice(0, 10);
+    expect(result.series![0].date).toBe(firstDay);
+    expect(result.series![13].date).toBe(todayUTC.toISOString().slice(0, 10));
     // The 3 seeded tasks were created "now", so they should appear in the series.
     const totalCount = result.series!.reduce((sum, p) => sum + p.count, 0);
     expect(totalCount).toBe(3);
+  });
+});
+
+describe("dashboard business activity", () => {
+  it("filters session noise before limiting and retains the full audit feed", async () => {
+    for (const [id, action, date] of [
+      ["business-event", "record.update", "2026-12-12T09:00:00Z"],
+      ["demo-profile", "demo.profile.initialize", "2026-12-12T09:01:00Z"],
+      ["demo-session", "demo.session.create", "2026-12-12T09:02:00Z"],
+      ["auth-event", "auth.login", "2026-12-12T09:03:00Z"],
+    ]) {
+      await execute(`INSERT INTO ${TABLES.auditLogs} (id, workspace_id, actor_type, actor_id, action, entity_type, entity_id, created_at) VALUES (?, ?, 'system', 'test', ?, 'record', 'test-record', ?)`, [id, workspaceId, action, date]);
+    }
+    expect((await resolveActivityFeed(workspaceId, 1, "business")).map(event => event.id)).toEqual(["business-event"]);
+    expect(await resolveActivityFeed(workspaceId, 10)).toHaveLength(4);
+    expect(await resolveActivityFeed("other-workspace", 10, "business")).toEqual([]);
   });
 });
 

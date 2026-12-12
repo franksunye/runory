@@ -7,6 +7,7 @@ import {
   formatBooleanLabel,
   initials,
   resolveDisplayLabel,
+  resolveReferenceLabel,
   humanizeSelectValue,
 } from "./format";
 
@@ -212,5 +213,18 @@ describe("humanizeSelectValue", () => {
   it("turns machine select values into business labels", () => {
     expect(humanizeSelectValue("marketing_qualified")).toBe("Marketing qualified");
     expect(humanizeSelectValue("in-progress")).toBe("In progress");
+  });
+});
+
+
+describe("resolveReferenceLabel", () => {
+  it("shows only an actually resolved reference label", () => {
+    expect(resolveReferenceLabel("rec_abc123", "Northline Property Services")).toBe("Northline Property Services");
+    expect(resolveReferenceLabel("usr_abc123", "Alex Morgan")).toBe("Alex Morgan");
+  });
+  it("never exposes an unresolved, unavailable, or ID-fallback reference", () => {
+    expect(resolveReferenceLabel("rec_abc123")).toBeNull();
+    expect(resolveReferenceLabel("usr_abc123", "")).toBeNull();
+    expect(resolveReferenceLabel("rec_abc123", "rec_abc123")).toBeNull();
   });
 });

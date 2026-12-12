@@ -52,7 +52,8 @@ import type { Locale } from "@/i18n/config";
 import { objectKeyToRouteSegment } from "@/lib/dynamic-object";
 import type { MessageKey } from "@/i18n/messages";
 import { apiFetch, apiDelete, apiPost } from "@/lib/api-fetch";
-import { formatMinorAmount, majorToMinor, minorToMajor, recordDisplayName } from "@/lib/money";
+import { formatMinorAmount, majorToMinor, minorToMajor, recordDisplayName, moneyFieldLabel } from "@/lib/money";
+import { formatOperationalDate, readableOperationalLabel } from "@/lib/operational-display";
 import { resolvePaymentPanelAccess } from "@/lib/payment-panel-access";
 import { lifecycleStateLabel, statusBadgeClass, statusTone } from "@/lib/record-lifecycle";
 import {
@@ -258,7 +259,7 @@ function ParentLinkPanel({
   const { t } = useI18n();
   const parentId = record[config.foreignKey] as string | undefined;
   const { data: parentDetail } = useFields(workspaceId, config.parentObjectKey);
-  const { data: parentRecord } = useSWR<WorkspaceRecord>(
+  const { data: parentRecord, isLoading, error } = useSWR<WorkspaceRecord>(
     parentId ? `/api/workspaces/${workspaceId}/objects/${config.parentObjectKey}/records/${parentId}` : null
   );
   if (!parentId) return null;
@@ -268,17 +269,17 @@ function ParentLinkPanel({
     <div className="mt-4 border-t border-slate-100 pt-4">
       <p className="text-xs font-medium uppercase tracking-wider text-slate-500">{config.label}</p>
       <div className="mt-1 text-sm">
-        {parentRecord ? (
+        {parentRecord && !error ? (
           <Link
             href={`${routeBase}/${parentId}`}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-indigo-600 hover:text-indigo-800"
           >
-            {String(parentRecord[displayField] ?? parentId)}
+            {readableOperationalLabel(parentRecord[displayField]) ?? recordDisplayName(parentRecord, config.label)}
           </Link>
         ) : (
-          <span className="text-slate-400">{t("workspace.loading")}</span>
+          <span className="text-slate-400">{isLoading ? t("workspace.loading") : "—"}</span>
         )}
       </div>
     </div>
@@ -290,11 +291,13 @@ function RelatedRecordsPanel({
   parentObjectKey,
   recordId,
   config,
+  currency,
 }: {
   workspaceId: string;
   parentObjectKey: string;
   recordId: string;
   config: RelatedRecordsConfig;
+  currency?: string;
 }) {
   const { t } = useI18n();
   const { data: relatedDetail } = useFields(workspaceId, config.objectKey);
@@ -302,15 +305,16 @@ function RelatedRecordsPanel({
   const compactLimit = config.backlinkPresentation?.mode === "compact"
     ? config.backlinkPresentation.limit
     : undefined;
-  const { data: allRecords = [] } = useRecords(workspaceId, config.objectKey, {
+  const { data: allRecords = [], isLoading: loadingRelated, error: relatedError } = useRecords(workspaceId, config.objectKey, {
     filters: { [config.foreignKey]: recordId },
     // Fetch one extra row so the panel can indicate that more results exist
     // without loading an unbounded transactional collection.
     limit: compactLimit ? compactLimit + 1 : undefined,
   });
   const hasMore = compactLimit !== undefined && allRecords.length > compactLimit;
-  const filtered = compactLimit ? allRecords.slice(0, compactLimit) : allRecords;
-  if (filtered.length === 0 && !config.composition) return null;
+  const readableRecords = relatedError ? [] : allRecords;
+  const filtered = compactLimit ? readableRecords.slice(0, compactLimit) : readableRecords;
+  if (filtered.length === 0 && !config.composition && !loadingRelated && !relatedError) return null;
 
   const routeBase = config.routeBase.replace("{workspaceId}", workspaceId);
   const displayField = getDisplayField(relatedDetail?.fields ?? [], config.titleField);
@@ -344,6 +348,9 @@ function RelatedRecordsPanel({
           objectKey={config.objectKey}
           basePath={routeBase}
           embedded
+          currency={currency}
+          loading={loadingRelated}
+          error={Boolean(relatedError)}
         />
       </section>
     );
@@ -374,6 +381,9 @@ function RelatedRecordsPanel({
           objectKey={config.objectKey}
           basePath={routeBase}
           embedded
+          currency={currency}
+          loading={loadingRelated}
+          error={Boolean(relatedError)}
         />
       </section>
     );
@@ -382,8 +392,10 @@ function RelatedRecordsPanel({
   return (
     <div className="app-card p-5 sm:p-6">
       <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-        {config.label}（{filtered.length}）
+        {config.label} ({filtered.length})
       </p>
+      {loadingRelated && <p className="mt-3 text-sm text-slate-500">{t("workspace.loading")}</p>}
+      {relatedError && <p role="alert" className="mt-3 text-sm text-red-600">{t("workspace.loadFailed")}</p>}
       <ul className="mt-2 space-y-1">
         {filtered.map((r) => (
           <li key={String(r.id)}>
@@ -393,7 +405,7 @@ function RelatedRecordsPanel({
               rel="noopener noreferrer"
               className="text-sm font-medium text-indigo-600 hover:text-indigo-800"
             >
-              {String(r[displayField] ?? t("workspace.recordNotFound"))}
+              {readableOperationalLabel(r[displayField]) ?? recordDisplayName(r, config.label)}
             </Link>
             {config.secondaryFields?.map((sf) =>
               r[sf] ? (
@@ -887,6 +899,7 @@ function WorkOrderDeliverablesPanel({
   workspaceId: string;
   workOrderId: string;
 }) {
+  const { locale } = useI18n();
   const { data, isLoading, error } = useSWR<{
     summary: { total: number; completed: number };
     visits: Array<{
@@ -930,7 +943,7 @@ function WorkOrderDeliverablesPanel({
                   {visit.title}
                 </Link>
                 <span className="text-xs text-slate-500">
-                  {[visit.technicianName, visit.scheduledStart ? new Date(visit.scheduledStart).toLocaleDateString() : null]
+                  {[visit.technicianName, visit.scheduledStart ? formatOperationalDate(visit.scheduledStart, locale) : null]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
@@ -1811,7 +1824,7 @@ export default function ObjectDetailPage({
       return (
         <div key={field.id} className="min-w-0">
           <dt className="flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-slate-500">
-            {field.label}
+            {moneyFieldLabel(field, field.label)}
             <span className="rounded bg-purple-100 px-1 text-[10px] font-medium text-purple-700">
               {t("workspace.extension")}
             </span>
@@ -1826,7 +1839,7 @@ export default function ObjectDetailPage({
     return (
       <div key={field.id} className="min-w-0">
         <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          {field.label}
+          {moneyFieldLabel(field, field.label)}
         </dt>
         <dd className="mt-1 break-words text-sm text-slate-900">
           <FieldDisplay
@@ -1834,6 +1847,7 @@ export default function ObjectDetailPage({
             value={value}
             displayValue={resolvedDisplayValue != null ? String(resolvedDisplayValue) : undefined}
             locale={locale}
+            currency={typeof record.currency === "string" ? record.currency : undefined}
           />
         </dd>
       </div>
@@ -1888,15 +1902,14 @@ export default function ObjectDetailPage({
           that it takes a full-width row of its own instead of being squeezed
           into a stacked column. */}
       <header className="z-20 -mx-4 flex flex-col gap-4 border-b border-slate-200/70 bg-white/95 px-4 pb-4 pt-3 backdrop-blur-xl sm:-mx-7 sm:px-7 md:sticky md:top-0 lg:-mx-10 lg:px-10 xl:flex-row xl:items-start xl:justify-between">
-        {/* min-w-0 lets the title truncate; without it the identity block sets a
-            content-width floor and squeezes the toolbar into a stacked column. */}
+        {/* Keep the identity flexible so long business titles wrap without
+            squeezing the action toolbar or disappearing on mobile. */}
         <div className="flex min-w-0 flex-1 items-start gap-3">
           {identityAvatarUrl && (
             <UserAvatar
               name={identityName}
               avatarUrl={identityAvatarUrl}
               size="xl"
-              presence={record.availability_status === "available" ? "online" : record.availability_status === "busy" ? "busy" : "offline"}
             />
           )}
           <div className="min-w-0">
@@ -1912,7 +1925,7 @@ export default function ObjectDetailPage({
                 <span className={`app-badge ${statusBadgeClass(statusBadge.tone)}`}>{statusBadge.label}</span>
               )}
             </div>
-            <h1 className="mt-1 truncate text-3xl font-bold tracking-[-.03em] text-slate-950">
+            <h1 className="mt-1 break-words text-2xl font-bold leading-tight tracking-[-.03em] text-slate-950 sm:text-3xl">
               {identityName}
             </h1>
           </div>
@@ -2192,6 +2205,7 @@ export default function ObjectDetailPage({
                 workspaceId={workspaceId}
                 objectKey={objectKey}
                 recordId={recordId}
+                hideWhenEmpty
               />
 
               {/* FSM execution requirements are first-class business context.
@@ -2212,6 +2226,7 @@ export default function ObjectDetailPage({
                   parentObjectKey={objectKey}
                   recordId={recordId}
                   config={cfg}
+                  currency={typeof record.currency === "string" ? record.currency : undefined}
                 />
               ))}
 

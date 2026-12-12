@@ -4,7 +4,12 @@ import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowUpRight, Clock, Navigation, PhoneIncoming, X } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
-import { useObjects, useRecord, useRecords, type PlanningEntry } from "@/lib/api-hooks";
+import { useObjects, useRecord, useRecords } from "@/lib/api-hooks";
+import UserAvatar from "@/components/UserAvatar";
+import { usePlanningTimeZone } from "./PlanningTimeZone";
+import { clockParts } from "./planning-presentation";
+import { PlanningStatusBadge } from "./PlanningAppointment";
+import type { PlanningDisplayEntry as PlanningEntry } from "./planning-presentation";
 import { objectKeyToRouteSegment } from "@/lib/route-conversion";
 
 function DetailRow({ label, children }: { label: string; children: ReactNode }) {
@@ -21,6 +26,7 @@ function RelatedVisitOrder({ workspaceId, visitId }: { workspaceId: string; visi
 
 function RelatedCall({ workspaceId, entry }: { workspaceId: string; entry: PlanningEntry }) {
   const { t, locale } = useI18n();
+  const timeZone = usePlanningTimeZone();
   const { data: objects } = useObjects(workspaceId);
   const field = entry.subject_type === "service_visit" ? "service_visit_id" : "work_order_id";
   const enabled = Boolean(entry.subject_id && ["service_visit", "work_order"].includes(entry.subject_type) &&
@@ -44,7 +50,7 @@ function RelatedCall({ workspaceId, entry }: { workspaceId: string; entry: Plann
         if (typeof call.id !== "string") return null;
         const started = typeof call.started_at === "string" ? new Date(call.started_at) : null;
         return <div key={call.id} className="mt-3">
-          {started && !Number.isNaN(started.getTime()) && <p className="text-xs text-slate-500">{started.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>}
+          {started && !Number.isNaN(started.getTime()) && <p className="text-xs text-slate-500">{started.toLocaleString(locale, { timeZone, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>}
           {typeof call.summary === "string" && call.summary && <p className="mt-1 line-clamp-3 text-xs leading-5 text-slate-700">{call.summary}</p>}
           <Link href={`/w/${encodeURIComponent(workspaceId)}/calls/${encodeURIComponent(call.id)}`} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
             {t("planning.openCall")} <ArrowUpRight size={13} />
@@ -57,6 +63,7 @@ function RelatedCall({ workspaceId, entry }: { workspaceId: string; entry: Plann
 
 export function AppointmentDetails({ workspaceId, entry, onClose }: { workspaceId: string; entry: PlanningEntry; onClose: () => void }) {
   const { t, locale } = useI18n();
+  const timeZone = usePlanningTimeZone();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -86,11 +93,13 @@ export function AppointmentDetails({ workspaceId, entry, onClose }: { workspaceI
   }, []);
 
   const base = `/w/${encodeURIComponent(workspaceId)}`;
-  const dateOpts = { month: "short", day: "numeric", weekday: "short" } as const;
-  const timeOpts = { hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short" } as const;
+  const dateOpts = { timeZone, month: "short", day: "numeric", weekday: "short" } as const;
+  const timeOpts = { timeZone, hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short" } as const;
   const start = new Date(entry.start_at);
   const end = new Date(entry.end_at);
-  const status = entry.schedule_status || entry.status;
+  const startDay = clockParts(start, timeZone), endDay = clockParts(end, timeZone);
+  const endsOnAnotherDay = startDay.year !== endDay.year || startDay.month !== endDay.month || startDay.day !== endDay.day;
+  const status = entry.status;
   const statusKey = {
     confirmed: "planning.confirmedSlot", tentative: "planning.tentativeSlot", scheduled: "planning.statusScheduled",
     in_progress: "planning.statusInProgress", completed: "planning.statusCompleted", cancelled: "planning.statusCancelled",
@@ -100,7 +109,7 @@ export function AppointmentDetails({ workspaceId, entry, onClose }: { workspaceI
   const isVisit = entry.subject_type === "service_visit";
   const date = start.toLocaleDateString(locale, dateOpts);
   const formatStamp = (iso: string) => new Date(iso).toLocaleString(locale, { month: "short", day: "numeric", year: "numeric", ...timeOpts });
-  const hasLocation = entry.locationType === "service_site" && entry.locationId;
+  const hasLocation = entry.locationType === "service_site" && entry.locationId && entry.location_name;
   const relatedHref = entry.subject_id && entry.subject_type ? `${base}/${encodeURIComponent(objectKeyToRouteSegment(entry.subject_type))}/${encodeURIComponent(entry.subject_id)}` : null;
   return (
     <dialog ref={dialogRef} aria-labelledby="appointment-details-title"
@@ -116,18 +125,19 @@ export function AppointmentDetails({ workspaceId, entry, onClose }: { workspaceI
       </div>
       <div className="space-y-5 p-5">
         <div>
-          <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${status === "tentative" ? "text-amber-700" : status === "cancelled" ? "text-slate-500" : "text-emerald-700"}`}>
-            <span className="size-1.5 rounded-full bg-current" />{statusLabel(status)}
-          </span>
+          <PlanningStatusBadge entry={entry} />
           <h4 className="mt-2 border-l-[3px] border-indigo-600 pl-2.5 text-lg font-semibold leading-tight tracking-tight">{entry.subject_name || t("planning.untitled")}</h4>
           {entry.conflictState === "conflict" && <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">{t("planning.bookingConflict")}</p>}
         </div>
         <dl className="space-y-2.5 text-xs leading-5">
-          {entry.status !== status && <DetailRow label={t("planning.serviceStatus")}>{statusLabel(entry.status)}</DetailRow>}
+          {entry.customer_name && <DetailRow label={locale === "zh" ? "客户" : "Customer"}>{entry.customer_name}</DetailRow>}
+          {entry.work_order_number && <DetailRow label={locale === "zh" ? "工单" : "Work order"}>{entry.work_order_number}</DetailRow>}
+          {entry.schedule_status && entry.schedule_status !== status && <DetailRow label={locale === "zh" ? "预约状态" : "Booking"}>{statusLabel(entry.schedule_status)}</DetailRow>}
           <DetailRow label={t("planning.scheduledDate")}>{date}</DetailRow>
-          <DetailRow label={t("planning.timeSlot")}>{start.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false })} – {start.toDateString() !== end.toDateString() ? end.toLocaleDateString(locale, dateOpts) + " " : ""}{end.toLocaleTimeString(locale, timeOpts)}</DetailRow>
-          <DetailRow label={t("planning.assignedTo")}>{entry.resource_name || t("planning.unassigned")}</DetailRow>
-          {hasLocation && <DetailRow label={t("planning.openSite")}><Link className="text-indigo-700 underline" href={`${base}/service-sites/${encodeURIComponent(entry.locationId!)}`}>{entry.locationId}</Link></DetailRow>}
+          <DetailRow label={t("planning.timeSlot")}>{start.toLocaleTimeString(locale, { timeZone, hour: "2-digit", minute: "2-digit", hour12: false })} – {endsOnAnotherDay ? end.toLocaleDateString(locale, dateOpts) + " " : ""}{end.toLocaleTimeString(locale, timeOpts)}</DetailRow>
+          <DetailRow label={t("planning.assignedTo")}><span className="inline-flex items-center gap-2">{entry.resource_name && <UserAvatar name={entry.resource_name} avatarUrl={entry.resource_avatar_url} size="xs" />}{entry.resource_name || t("planning.unassigned")}</span></DetailRow>
+          {entry.location_name && <DetailRow label={locale === "zh" ? "服务地点" : "Service site"}>{hasLocation ? <Link className="text-indigo-700 underline" href={`${base}/service-sites/${encodeURIComponent(entry.locationId!)}`}>{entry.location_name}</Link> : entry.location_name}</DetailRow>}
+          {entry.address && <DetailRow label={locale === "zh" ? "地址" : "Address"}>{entry.address}</DetailRow>}
         </dl>
         <RelatedCall workspaceId={workspaceId} entry={entry} />
         {(entry.created_at || entry.updated_at) && <section className="border-t border-slate-200 pt-4">

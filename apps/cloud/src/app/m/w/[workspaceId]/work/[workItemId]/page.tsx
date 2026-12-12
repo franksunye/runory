@@ -8,6 +8,7 @@ import {
   Gavel, ListChecks, FileText, User, ChevronRight, AlertCircle, RefreshCw,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDateTime, isOpenWork } from "@/lib/operational-display";
 import type { MessageKey } from "@/i18n/messages";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { apiFetch, apiPost } from "@/lib/api-fetch";
@@ -82,13 +83,6 @@ function isOverdue(dueAt: string | null): boolean {
   return new Date(dueAt).getTime() < Date.now();
 }
 
-function formatDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  });
-}
 
 const SUBJECT_LABEL: Record<string, string> = {
   quote: "Quote",
@@ -118,7 +112,7 @@ function MobileWorkItemPage() {
   const workspaceId = params.workspaceId as string;
   const workItemId = params.workItemId as string;
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const [item, setItem] = useState<WorkItemDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -256,7 +250,7 @@ function MobileWorkItemPage() {
   // ── Render ──
 
   const KindIcon = item ? (KIND_ICON[item.kind] ?? ListChecks) : ListChecks;
-  const overdue = item ? isOverdue(item.due_at) && item.status !== "completed" : false;
+  const overdue = item ? isOverdue(item.due_at) && isOpenWork(item.status) : false;
 
   return (
     <div className="flex min-h-[100dvh] flex-col">
@@ -382,7 +376,7 @@ function MobileWorkItemPage() {
                     >
                       {overdue
                         ? t("myWork.statusOverdue")
-                        : t(STATUS_LABEL_KEY[item.status] ?? "myWork.statusReady")}
+                        : item.status === "cancelled" ? (locale === "zh" ? "已取消" : "Cancelled") : t(STATUS_LABEL_KEY[item.status] ?? "myWork.statusReady")}
                     </span>
                     {item.subject_type && (
                       <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
@@ -429,7 +423,7 @@ function MobileWorkItemPage() {
                       {item.status === "ready" && <Clock3 size={12} />}
                       {overdue
                         ? t("myWork.statusOverdue")
-                        : t(STATUS_LABEL_KEY[item.status] ?? "myWork.statusReady")}
+                        : item.status === "cancelled" ? (locale === "zh" ? "已取消" : "Cancelled") : t(STATUS_LABEL_KEY[item.status] ?? "myWork.statusReady")}
                     </span>
                   </dd>
                 </div>
@@ -457,7 +451,7 @@ function MobileWorkItemPage() {
                   <div className="flex items-center gap-3">
                     <dt className="w-20 shrink-0 text-xs text-slate-400">{t("workflow.dueDate")}</dt>
                     <dd className={`min-w-0 flex-1 text-sm font-medium ${overdue ? "text-red-600" : "text-slate-800"}`}>
-                      {formatDateTime(item.due_at)}
+                      {formatDateTime(item.due_at, locale)}
                     </dd>
                   </div>
                 )}
@@ -480,7 +474,7 @@ function MobileWorkItemPage() {
                       {item.claimed_by}
                       {item.claimed_at && (
                         <span className="ml-1.5 text-xs text-slate-400">
-                          {formatDateTime(item.claimed_at)}
+                          {formatDateTime(item.claimed_at, locale)}
                         </span>
                       )}
                     </dd>
@@ -528,7 +522,7 @@ function MobileWorkItemPage() {
                   )}
 
                   {/* Complete (human_task) */}
-                  {item.kind === "human_task" && item.status !== "completed" && (
+                  {item.kind === "human_task" && isOpenWork(item.status) && (
                     <button
                       onClick={() => void handleComplete()}
                       disabled={executing === "complete"}
@@ -544,7 +538,7 @@ function MobileWorkItemPage() {
                   )}
 
                   {/* Approve / Reject (approval) */}
-                  {item.kind === "approval" && item.status !== "completed" && (
+                  {item.kind === "approval" && isOpenWork(item.status) && (
                     <>
                       {/* Comment input for decisions */}
                       <textarea

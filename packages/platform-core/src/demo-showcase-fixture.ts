@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { createRequestContext } from "./context";
 import { TABLES, businessTable } from "./contracts";
 import { batch, db, execute, queryOne, runWithDatabaseTransaction } from "./db";
-import type { DemoShowcaseIdentity } from "./demo-showcase-provision";
+import { DEMO_OPERATIONS_VERSION, DEMO_SHOWCASE_VERSIONS, type DemoShowcaseIdentity } from "./demo-showcase-provision";
 import { DEMO_MARKER_TABLE, DEMO_ROLE_ALIASES, getDemoSessionMetadata, isDemoDeploymentConfigured } from "./demo-session";
 import { createRecord, getRecord, getRecords, updateRecord, updateWorkspaceName } from "./metadata";
 import { arriveOnSite, completeVisit, completeWorkOrder, createVisit, startTravel, startWorkOrder, triageWorkOrder } from "./fsm-commands";
@@ -53,9 +53,11 @@ function at(day: string, offset: number, hour: number, minute = 0): string {
   return new Date(Date.parse(`${day}T00:00:00+08:00`) + offset * 86_400_000 + (hour * 60 + minute) * 60_000).toISOString();
 }
 
-async function assertLease(identity: DemoShowcaseIdentity): Promise<void> {
+export async function assertDemoShowcaseLease(identity: DemoShowcaseIdentity): Promise<void> {
+  const requested = DEMO_SHOWCASE_VERSIONS.indexOf(process.env.RUNORY_DEMO_SHOWCASE_VERSION as typeof DEMO_SHOWCASE_VERSIONS[number]);
+  const stage = DEMO_SHOWCASE_VERSIONS.indexOf(identity.showcaseVersion as typeof DEMO_SHOWCASE_VERSIONS[number]);
   check(isDemoDeploymentConfigured() && process.env.RUNORY_DEMO_INSTANCE_ID === identity.instanceId
-    && process.env.RUNORY_DEMO_SHOWCASE_VERSION === VERSION && identity.showcaseVersion === VERSION
+    && stage >= 0 && requested >= stage
     && identity.showcaseLease && /^\d{4}-\d{2}-\d{2}$/.test(identity.showcaseDate)
     && new Date(`${identity.showcaseDate}T00:00:00Z`).toISOString().slice(0, 10) === identity.showcaseDate);
   // Raw read before any helper can run migrations. This also verifies all four
@@ -71,7 +73,7 @@ async function assertLease(identity: DemoShowcaseIdentity): Promise<void> {
   check(tenant?.organization_id === identity.organizationId);
   const receipt = (await db.execute({
     sql: "SELECT instance_id,workspace_id,status,lease,showcase_date FROM runory_demo_showcase WHERE version=?",
-    args: [VERSION],
+    args: [identity.showcaseVersion],
   })).rows[0];
   check(receipt?.instance_id === identity.instanceId && receipt.workspace_id === identity.workspaceId
     && receipt.status === "running" && receipt.lease === identity.showcaseLease && receipt.showcase_date === identity.showcaseDate);
@@ -166,7 +168,11 @@ const scenarios: Scenario[] = [
 ];
 
 export async function seedDemoShowcase(identity: DemoShowcaseIdentity): Promise<Record<string, number>> {
-  await assertLease(identity);
+  await assertDemoShowcaseLease(identity);
+  if (identity.showcaseVersion === DEMO_OPERATIONS_VERSION) {
+    const { seedDemoOperations } = await import("./demo-showcase-operations");
+    return seedDemoOperations(identity);
+  }
   // Infrastructure receipt only, created after the deployment/identity/lease
   // fence. Each row and its business creation commit together below.
   await db.execute(`CREATE TABLE IF NOT EXISTS runory_demo_showcase_records (
