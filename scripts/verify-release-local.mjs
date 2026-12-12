@@ -140,7 +140,9 @@ try {
   // Finish fixture writes before any browser starts issuing concurrent requests.
   await execute(process.execPath, ["--import", "tsx", "scripts/sync-pack-permission-groups.mjs"], cloud);
   env.RUNORY_E2E_SYNCED_PERMISSIONS_DB = env.LIBSQL_URL;
-  await execute(process.execPath, [playwrightCli, "test", "g2-", "release-evidence.pw.ts",
+  // Device draft recovery is synthetic browser integration, alongside the
+  // existing live local-API G2 journeys; it is not independent device evidence.
+  await execute(process.execPath, [playwrightCli, "test", "g2-", "release-evidence.pw.ts", "mobile-device-draft-recovery.pw.ts",
     ...(browserProject ? [`--project=${browserProject}`] : [])], cloud);
   checks.browser = "PASS";
   assertCleanCommit();
