@@ -66,7 +66,14 @@ export async function reviewFieldStarter(workspaceId: string) {
       return [];
     }
     try {
-      const manifest = version ? loadInstalledModuleManifest(id, version) : loadModuleManifest(id);
+      // installModule checks the current catalog before considering reuse.
+      // Retired modules are skipped even when a matching installation exists.
+      const catalog = loadModuleManifest(id);
+      const manifest = version ? loadInstalledModuleManifest(id, version) : catalog;
+      if (catalog.status === "retired" || manifest.status === "retired") {
+        blockers.push(id + " is retired. Review the Field Service starter release before applying it.");
+        return [];
+      }
       if (manifest.id !== id || (version && version !== manifest.version) || !satisfies(manifest.version, range) ||
           !templateRange || !satisfies(manifest.version, templateRange) || !satisfies(PLATFORM_VERSION, manifest.coreCompatibility)) {
         blockers.push("Review compatibility for " + spec + " with the template and platform.");

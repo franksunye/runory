@@ -59,7 +59,12 @@ export default function WorkspaceLayout({
         setCurrentUser(wsJson.data.currentUser ?? undefined);
         if (workspaceRef !== wsJson.data.slug) {
           const prefix = `/w/${workspaceRef}`;
-          router.replace(`/w/${wsJson.data.slug}${pathname.slice(prefix.length)}`);
+          const path = pathname.slice(prefix.length);
+          // ID links are used while a legacy slug is being repaired. Keep the
+          // selected starter through canonicalization without forwarding other input.
+          const repair = path === "/dashboard" &&
+            new URLSearchParams(window.location.search).get("starter") === "repair";
+          router.replace(`/w/${wsJson.data.slug}${path}${repair ? "?starter=repair" : ""}`);
         }
       }
       if (navJson.success) {

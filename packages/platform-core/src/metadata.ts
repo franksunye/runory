@@ -176,7 +176,12 @@ export async function getWorkspace(reference: string) {
 
 export async function resolveWorkspaceId(reference: string): Promise<string> {
   if (reference.startsWith("ws_")) return reference;
-  const workspace = await getWorkspace(reference);
+  // Route resolution runs before authorization, including for read-only
+  // previews. Leave legacy slug repair to the workspace detail read.
+  const workspace = await queryOne<{ id: string }>(
+    `SELECT id FROM ${TABLES.workspaces} WHERE id = ? OR slug = ?`,
+    [reference, reference],
+  );
   if (!workspace) throw new NotFoundError(`Workspace ${reference} not found`);
   return workspace.id;
 }

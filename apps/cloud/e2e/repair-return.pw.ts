@@ -116,11 +116,14 @@ test("a new owner books a repair, signs out and finds the same visit after email
     await logout.click({ timeout: 10_000 });
     await expect(page.locator("#email")).toBeVisible();
     expect((await (await page.request.get("/api/auth/me")).json()).data.authenticated).toBe(false);
-    expect((await page.request.get(base + "/objects/work_order/records/" + workOrderId)).ok()).toBe(false);
+    expect((await page.request.get(base + "/objects/work_order/records/" + workOrderId)).status()).toBe(401);
     await page.goto("/en/login");
     const second = await login(false);
     expect(second.workspaceId).toBe(initial.workspaceId);
     expect(deliveries).toBe(2);
+    await page.goto("/w/" + second.workspaceId + "/dashboard?starter=repair&unrelated=discard");
+    await expect(page).toHaveURL("/w/" + slug + "/dashboard?starter=repair");
+    await expect(page.getByText("Ready to plan a visit")).toBeVisible();
     const reloaded = await getRecord(page, slug, "work_order", workOrderId);
     expect(reloaded).toMatchObject({ company_id: companyId, service_site_id: siteId, contact_id: contactId, status: "planned" });
     const listed = (await (await page.request.get(base + "/objects/service_visit/records")).json()).data;
