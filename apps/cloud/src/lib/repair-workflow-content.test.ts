@@ -127,7 +127,7 @@ describe("repair discovery and evaluation without sign-in", () => {
   it.each([RepairSolutionPage, RepairTemplatePage])("offers the supported engineering-preview path without a mandatory pilot or protected Demo", (Page) => {
     const html = renderToStaticMarkup(createElement(Page));
     const links = hrefs(html);
-    expect(links).toEqual(expect.arrayContaining(["#evaluate", REPAIR_EVALUATION_LINKS.releases, REPAIR_EVALUATION_LINKS.installation]));
+    expect(links).toEqual(expect.arrayContaining(["#evaluate", "/en/login?starter=repair", REPAIR_EVALUATION_LINKS.releases, REPAIR_EVALUATION_LINKS.installation]));
     expect(links.some((href) => /\/(pilot|demo)(\/|$|[?#])/.test(href))).toBe(false);
     expect(html).toContain("Linux amd64 Docker/Compose");
     expect(html).toContain("local SQLite and attachment storage");

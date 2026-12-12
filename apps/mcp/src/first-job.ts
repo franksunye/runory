@@ -151,7 +151,7 @@ export function registerFirstJobTools(server: McpServer, api: FirstJobApi) {
     inputSchema: workspace, annotations: { readOnlyHint: true },
   }, input => setup(base(input.workspaceId) + "/field-starter"));
   server.registerTool("starter.apply", {
-    description: "Apply the official Field Service starter to an existing approved workspace without examples. Requires workspace admin and extensions:manage.",
+    description: "Apply the official Field Service starter to an existing approved workspace without examples. Requires workspace admin, workspace:read and extensions:manage.",
     inputSchema: { ...workspace, id: z.literal("small-business-field-service"), version: z.literal("1.0.0") },
     annotations: { readOnlyHint: false, idempotentHint: true },
   }, ({ workspaceId, id, version }) => setup(base(workspaceId) + "/field-starter", { id, version }));

@@ -67,3 +67,28 @@ it("guards mappings, version and tenant and rolls back a failed resource write",
   expect((await edit(1)).newVersion).toBe(2);
   await expect(configureDispatch(ws, actor, "stale", actor.id, { id, expectedVersion: 1 })).rejects.toThrow(/VERSION_CONFLICT/);
 });
+
+it("keeps pinned profiles and current mappings independent on a shared table", async () => {
+  const old = await owner();
+  await installPack(old.ws, "fsm-pack");
+  // Reproduce the 1.1 metadata after the platform migrated the physical table.
+  await execute(`DELETE FROM ${TABLES.fieldDefinitions} WHERE workspace_id=? AND object_key='technician' AND field_key='aggregate_version'`, [old.ws]);
+  await execute(`DELETE FROM ${TABLES.workspaceCommandContracts} WHERE workspace_id=? AND source_id='runory.technician'`, [old.ws]);
+  await execute(`UPDATE ${TABLES.installations} SET module_version='1.1.0' WHERE workspace_id=? AND module_id='runory.technician'`, [old.ws]);
+  const profile = await createRecord(old.ws, "technician", { name: "Legacy", user_id: old.actor.id });
+  await expect(configureDispatch(old.ws, old.actor, "legacy")).rejects.toThrow();
+  const current = await owner();
+  await installPack(current.ws, "fsm-pack");
+  const linked = await configureDispatch(current.ws, current.actor, "current");
+  const resource = linked.aggregate.resource_id;
+  await execute(`UPDATE ${TABLES.resources} SET timezone='America/Denver' WHERE id=?`, [resource]);
+  const reuse = () => configureDispatch(current.ws, current.actor, "reuse-existing", current.actor.id,
+    { id: linked.aggregate.id, expectedVersion: 1 });
+  await reuse();
+  expect(await queryOne(`SELECT timezone FROM ${TABLES.resources} WHERE id=?`, [resource])).toEqual({ timezone: "America/Denver" });
+  await execute(`UPDATE ${TABLES.resources} SET active=0 WHERE id=?`, [resource]);
+  await expect(configureDispatch(current.ws, current.actor, "inactive", current.actor.id,
+    { id: linked.aggregate.id, expectedVersion: 1 })).rejects.toThrow(/inactive/);
+  expect(await queryOne(`SELECT user_id,resource_id FROM ${businessTable("technician")} WHERE id=?`, [profile.id]))
+    .toEqual({ user_id: old.actor.id, resource_id: null });
+});

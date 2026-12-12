@@ -185,7 +185,10 @@ beforeAll(async () => {
   reader = await connect((await createApiKey(workspaceId, ownerId, { name: "Read only", scopes: ["workspace:read"] })).token);
   const starter = { id: "small-business-field-service", version: "1.0.0" };
   expect((await call(writer, "starter.apply", starter)).isError).toBe(true);
-  const installer = await connect((await createApiKey(workspaceId, ownerId, { name: "Starter", scopes: ["extensions:manage"] })).token);
+  const manageOnly = await connect((await createApiKey(workspaceId, ownerId, { name: "Manage only", scopes: ["extensions:manage"] })).token);
+  expect((await call(manageOnly, "starter.apply", starter)).isError).toBe(true);
+  expect((await call(reader, "starter.readiness", {})).data.applied).toBeNull();
+  const installer = await connect((await createApiKey(workspaceId, ownerId, { name: "Starter", scopes: ["extensions:manage", "workspace:read"] })).token);
   expect((await call(installer, "starter.apply", starter)).data.configured).toBe(true);
   const setup = { idempotencyKey: "first-owner" };
   expect((await call(reader, "technician.create_dispatchable", setup)).isError).toBe(true);

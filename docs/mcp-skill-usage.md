@@ -308,6 +308,6 @@ See [Release Notes](./release-notes.md) for the version roadmap.
 ### Field Service setup in an existing authorized workspace
 
 1. Use `starter.readiness` with workspace admin access and `workspace:read`. Review the installed versions, completion bindings and technician links.
-2. With owner approval and `extensions:manage`, use `starter.apply` with `id=small-business-field-service` and `version=1.0.0`. Retry in the same workspace. This installs the FSM Pack without sample records.
+2. With owner approval, `workspace:read` and `extensions:manage`, use `starter.apply` with `id=small-business-field-service` and `version=1.0.0`. Retry in the same workspace. This installs the FSM Pack without sample records.
 3. With `records:write` and the appropriate technician permission, use `technician.create_dispatchable` for a new profile or `technician.configure_dispatch` with the existing aggregateId and expectedVersion. Retain the same idempotencyKey on retry. Omit userId only for the authorized key owner. Missing execution permissions require a human administrator.
 4. Check readiness again. A linked technician does not confirm availability. Verify the reservation after dispatch.

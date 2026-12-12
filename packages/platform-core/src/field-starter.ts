@@ -1,4 +1,5 @@
 import { satisfies } from "semver";
+import { requireApiKeyScope } from "./api-keys";
 import { requireWorkspaceAccess } from "./authorization";
 import { writeAuditEvent } from "./audit-service";
 import { resolveWorkspaceCommandPlan } from "./command-contracts";
@@ -29,6 +30,7 @@ export async function fieldReadiness(ctx: RequestContext) {
   requireWorkspaceAccess(ctx, "admin");
   const workspaceId = ctx.workspaceId!;
   const { userId } = requirePrincipal(ctx);
+  requireApiKeyScope(requirePrincipal(ctx), "workspace:read", workspaceId);
   const { template, pack, widgets } = officialPlan();
   const applied = await starterLayout(workspaceId);
   const installation = (await getInstalledPacks(workspaceId)).find(p => p.packId === pack.id);
@@ -71,6 +73,8 @@ export async function fieldReadiness(ctx: RequestContext) {
   const mappings = await Promise.all(technicians.map(async t => {
     let issue: string | null = null;
     if (!t.active || !t.member || t.member !== t.user_id) issue = "Check the active member and resource link.";
+    else if (technicians.some(other => other.id !== t.id &&
+      (other.user_id === t.user_id || other.resource_id === t.resource_id))) issue = "Review duplicate technician links.";
     else {
       try { await dispatchMember(workspaceId, t.member); }
       catch (error) {
@@ -88,6 +92,10 @@ export async function fieldReadiness(ctx: RequestContext) {
 export async function applyFieldStarter(ctx: RequestContext, id: string, version: string) {
   requireWorkspaceAccess(ctx, "admin");
   const actor = requirePrincipal(ctx);
+  // Applying returns the same member/record read-back as readiness. Check
+  // both scopes before any provisioning writes, including on retries.
+  requireApiKeyScope(actor, "extensions:manage", ctx.workspaceId!);
+  requireApiKeyScope(actor, "workspace:read", ctx.workspaceId!);
   const workspaceId = ctx.workspaceId!;
   const { template, pack, widgets } = officialPlan();
   if (id !== template.id || version !== template.version) throw new InvalidInputError("Unsupported starter or version.");
