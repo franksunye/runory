@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { computeManifestChecksum } from "./manifest-checksum";
+export { computeManifestChecksum } from "./manifest-checksum";
 import { queryAll, queryOne, execute, genId, now } from "./db";
 import { TABLES } from "./contracts";
 import {
@@ -179,26 +180,6 @@ export function parseManifest(
     throw new InvalidInputError("Manifest is not valid JSON");
   }
   return validateManifest(raw, itemType);
-}
-
-function sortKeysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortKeysDeep);
-  }
-  if (value !== null && typeof value === "object") {
-    const obj = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(obj).sort()) {
-      sorted[key] = sortKeysDeep(obj[key]);
-    }
-    return sorted;
-  }
-  return value;
-}
-
-export function computeManifestChecksum(manifest: Record<string, unknown>): string {
-  const canonical = JSON.stringify(sortKeysDeep(manifest));
-  return createHash("sha256").update(canonical).digest("hex");
 }
 
 // ── Import Catalog Candidate (docs/09 §6, §20 CR0) ──

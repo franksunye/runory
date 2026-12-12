@@ -292,9 +292,14 @@ export function writeDeviceDraft(scope: DeviceDraftScope, lease: DeviceDraftLeas
   } catch { return "unavailable"; }
 }
 
-/** Remove only the exact acknowledged copy; a slower save must not erase newer input. */
+/**
+ * Remove only the exact server-acknowledged copy; a slower save must not erase
+ * newer input. The mobile draft transport preserves checklist results/notes,
+ * including note-only entries. Pending upload files still cannot be recovered
+ * from that server draft and must keep their local recovery warning.
+ */
 export function acknowledgeDeviceDraft(scope: DeviceDraftScope, lease: DeviceDraftLease, snapshot: DeviceDraftSnapshot, storage = storageOrNull()): boolean {
-  if (!storage || snapshot.incompleteEvidence || snapshot.hasChecklistNotes) return false;
+  if (!storage || snapshot.incompleteEvidence) return false;
   try {
     if (!owns(storage, lease, scope)) return false;
     const current = parse(storage.getItem(key(scope)), Date.now());

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { db, execute, genId, now, queryAll, queryOne } from "./db";
 import { runMigrations } from "./migrations";
 import { TABLES, businessTable } from "./contracts";
-import { installPack, installModule, loadModuleManifest, loadPackManifest } from "./installer";
+import { installPack, installModule, loadModuleManifest, loadPackManifest, uninstallPack } from "./installer";
+import { installPackFormContributions } from "./pack-form-contributions";
 import { getRecords, getNavigation, getInstallations, getInstalledPacks, getRelations, getBacklinks, getFields, createRecord, updateRecord, getObject } from "./metadata";
 import {
   triageWorkOrder,
@@ -17,7 +18,7 @@ import {
   completeVisit,
   completeWorkOrder,
 } from "./fsm-commands";
-import { submitForm } from "./forms";
+import { createFormBinding, publishFormDefinition, submitForm, validateAnswers } from "./forms";
 import { moduleManifestSchema, packManifestSchema } from "@runory/contracts";
 import {
   resolveEffectiveLayout,
@@ -64,6 +65,160 @@ beforeAll(async () => {
 beforeEach(async () => {
   await resetDatabase();
   await createTestWorkspace();
+});
+
+async function formCounts() {
+  const counts: number[] = [];
+  for (const table of [TABLES.formDefinitions, TABLES.formDefinitionVersions, TABLES.formBindings, TABLES.packFormContributions]) {
+    counts.push(Number((await queryOne<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`, [workspaceId]))!.count));
+  }
+  return counts;
+}
+
+describe("maintained FSM completion configuration", () => {
+  it("installs the canonical completion form and required binding without sample records", async () => {
+    const result = await installPack(workspaceId, "fsm-pack");
+    expect(result.demoRecordsCreated).toBe(0);
+    expect(result.formConfiguration).toEqual([expect.objectContaining({
+      contributionKey: "visit-completion", formKey: "service-deliverable-checklist", status: "installed",
+    })]);
+    expect(await formCounts()).toEqual([1, 1, 1, 1]);
+    const binding = await queryOne(`SELECT usage_type, usage_key, requirement_policy, active FROM ${TABLES.formBindings} WHERE workspace_id = ?`, [workspaceId]);
+    expect(binding).toEqual({ usage_type: "service_deliverable", usage_key: "service_visit_completion", requirement_policy: "required", active: 1 });
+    for (const table of [
+      ...["company", "contact", "task", "service_site", "asset", "technician", "work_order", "service_visit", "service_report", "payment", "invoice"].map(businessTable),
+      TABLES.resources, TABLES.assignments, TABLES.scheduleEntries, TABLES.formSubmissions, TABLES.workItems, TABLES.workflowInstances, TABLES.workspaceMemberships,
+    ]) {
+      expect(Number((await queryOne<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`, [workspaceId]))!.count), table).toBe(0);
+    }
+    const schema = loadPackManifest("fsm-pack").formContributions![0].schema;
+    const answers = { work_performed: "Inspection and repair", system_status_after_service: "monitoring",
+      "cl-pre-service": { "cl-1": "pass", "cl-2": "na", "cl-3": { result: "fail", notes: "Isolated damaged cable; follow-up arranged" }, "cl-4": "pass" },
+      "evi-photos": { attachments: ["condition-photo"] } };
+    expect(() => validateAnswers(schema, answers)).not.toThrow();
+    expect(schema.blocks.find((block) => block.block_type === "evidence")).toMatchObject({ required: true, required_count: 1 });
+    expect(() => validateAnswers(schema, { ...answers, "evi-photos": { attachments: [] } })).toThrow(/requires 1 distinct attachment/);
+    expect(() => validateAnswers(schema, { ...answers, "cl-pre-service": { ...answers["cl-pre-service"], "cl-3": "fail" } })).toThrow(/requires a note/);
+    expect(schema.blocks.find((block) => block.block_type === "signature")?.required).toBe(false);
+  });
+
+  it("serializes concurrent fresh Forms installs and repeated Pack installs without duplicate versions or bindings", async () => {
+    const fresh = await Promise.all(Array.from({ length: 4 }, () => installPackFormContributions(workspaceId, loadPackManifest("fsm-pack"))));
+    expect(fresh.map(([outcome]) => outcome.status).sort()).toEqual(["installed", "unchanged", "unchanged", "unchanged"]);
+    const freshWorkspace = genId("ws");
+    await execute(`INSERT INTO ${TABLES.workspaces} (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, [freshWorkspace, "Concurrent install", freshWorkspace, now(), now()]);
+    const full = await Promise.all(Array.from({ length: 3 }, () => installPack(freshWorkspace, "fsm-pack")));
+    expect(full.map((result) => result.formConfiguration[0].status)).toEqual(["installed", "unchanged", "unchanged"]);
+    for (const table of [TABLES.formDefinitions, TABLES.formDefinitionVersions, TABLES.formBindings, TABLES.packFormContributions, TABLES.packInstallations]) {
+      expect(Number((await queryOne<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`, [freshWorkspace]))!.count)).toBe(1);
+    }
+    await installPack(workspaceId, "fsm-pack");
+    const retries = await Promise.all(Array.from({ length: 3 }, () => installPack(workspaceId, "fsm-pack")));
+    expect(retries.every((result) => result.formConfiguration[0].status === "unchanged")).toBe(true);
+    expect(await formCounts()).toEqual([1, 1, 1, 1]);
+  });
+
+  it("rolls publication and binding back when its receipt fails, then completes on retry", async () => {
+    await db.executeMultiple(`CREATE TRIGGER reject_pack_form_receipt BEFORE INSERT ON ${TABLES.packFormContributions}
+      BEGIN SELECT RAISE(ABORT, 'synthetic receipt failure'); END;`);
+    await expect(installPack(workspaceId, "fsm-pack")).rejects.toThrow(/synthetic receipt failure/);
+    expect(await formCounts()).toEqual([0, 0, 0, 0]);
+    expect(await queryOne(`SELECT id FROM ${TABLES.packInstallations} WHERE workspace_id = ?`, [workspaceId])).toBeUndefined();
+    await db.executeMultiple("DROP TRIGGER reject_pack_form_receipt;");
+    expect((await installPack(workspaceId, "fsm-pack")).formConfiguration[0].status).toBe("installed");
+    expect(await formCounts()).toEqual([1, 1, 1, 1]);
+  });
+
+  it("keeps ownership and configuration isolated by Workspace", async () => {
+    const pack = loadPackManifest("fsm-pack");
+    const [first] = await installPackFormContributions(workspaceId, pack);
+    const otherId = genId("ws");
+    await execute(`INSERT INTO ${TABLES.workspaces} (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, [otherId, "Other", otherId, now(), now()]);
+    const [other] = await installPackFormContributions(otherId, pack);
+    expect(other.status).toBe("installed");
+    expect(other.definitionId).not.toBe(first.definitionId);
+    expect(other.bindingIds[0]).not.toBe(first.bindingIds[0]);
+    expect(await formCounts()).toEqual([1, 1, 1, 1]);
+  });
+
+  it("preserves an unmanaged form-key collision without publishing or claiming it", async () => {
+    const existing = await publishFormDefinition(workspaceId, { formKey: "service-deliverable-checklist", name: "Our own form", schema: { blocks: [] } }, "workspace-owner");
+    const result = await installPack(workspaceId, "fsm-pack");
+    expect(result.formConfiguration[0]).toMatchObject({ status: "preserved", reason: "unmanaged_form_key", definitionId: existing.definitionId, versionId: existing.versionId });
+    expect(await formCounts()).toEqual([1, 1, 0, 0]);
+  });
+
+  it.each(["active", "retired", "unpublished"])("respects alternate required completion forms with %s definitions", async (state) => {
+    const alternate = await publishFormDefinition(workspaceId, { formKey: "our-completion", name: "Our completion", schema: { blocks: [] } }, "workspace-owner");
+    const binding = await createFormBinding(workspaceId, alternate.definitionId, { usageType: "service_deliverable", usageKey: "service_visit_completion", requirementPolicy: "required" });
+    if (state === "retired") await execute(`UPDATE ${TABLES.formDefinitions} SET status = 'retired' WHERE id = ?`, [alternate.definitionId]);
+    if (state === "unpublished") await execute(`UPDATE ${TABLES.formDefinitions} SET active_version_id = NULL WHERE id = ?`, [alternate.definitionId]);
+    const [outcome] = await installPackFormContributions(workspaceId, loadPackManifest("fsm-pack"));
+    expect(outcome.status).toBe(state === "active" ? "preserved" : "installed");
+    if (state === "active") expect(outcome.reason).toBe("alternate_required_binding");
+    expect(await queryOne(`SELECT active, requirement_policy FROM ${TABLES.formBindings} WHERE id = ?`, [binding.bindingId])).toEqual({ active: 1, requirement_policy: "required" });
+    expect(await formCounts()).toEqual(state === "active" ? [1, 1, 1, 0] : [2, 2, 2, 1]);
+  });
+
+  it.each(["definition", "binding", "disabled_binding"])("preserves a workspace's %s customization on retry", async (change) => {
+    const first = (await installPack(workspaceId, "fsm-pack")).formConfiguration[0];
+    if (change === "definition") {
+      await publishFormDefinition(workspaceId, { formKey: first.formKey, name: "Customized", schema: { blocks: [{ block_type: "field", id: "custom", field_key: "custom", required: true }] } }, "workspace-owner");
+    } else if (change === "binding") {
+      await createFormBinding(workspaceId, first.definitionId!, { usageType: "service_deliverable", usageKey: "service_visit_completion", requirementPolicy: "optional", labelOverride: "Our policy", timing: { postSubmissionPolicy: "allowed" } });
+    } else {
+      await execute(`UPDATE ${TABLES.formBindings} SET active = 0 WHERE id = ?`, [first.bindingIds[0]]);
+    }
+    const before = await queryOne(`SELECT * FROM ${TABLES.formDefinitions} WHERE id = ?`, [first.definitionId!]);
+    const bindingBefore = await queryOne(`SELECT * FROM ${TABLES.formBindings} WHERE id = ?`, [first.bindingIds[0]]);
+    const outcome = (await installPack(workspaceId, "fsm-pack")).formConfiguration[0];
+    expect(outcome).toMatchObject({ status: "preserved", reason: "workspace_customized" });
+    expect(await queryOne(`SELECT * FROM ${TABLES.formDefinitions} WHERE id = ?`, [first.definitionId!])).toEqual(before);
+    expect(await queryOne(`SELECT * FROM ${TABLES.formBindings} WHERE id = ?`, [first.bindingIds[0]])).toEqual(bindingBefore);
+    expect(await formCounts()).toEqual([1, change === "definition" ? 2 : 1, 1, 1]);
+  });
+
+  it("retains Forms and their receipt across uninstall/reinstall without claiming them anew", async () => {
+    const first = (await installPack(workspaceId, "fsm-pack")).formConfiguration[0];
+    await uninstallPack(workspaceId, "fsm-pack");
+    expect(await queryOne(`SELECT id FROM ${TABLES.packInstallations} WHERE workspace_id = ?`, [workspaceId])).toBeUndefined();
+    expect(await formCounts()).toEqual([1, 1, 1, 1]);
+    const repeated = (await installPack(workspaceId, "fsm-pack")).formConfiguration[0];
+    expect(repeated).toEqual({ ...first, status: "unchanged" });
+    expect(await formCounts()).toEqual([1, 1, 1, 1]);
+  });
+
+  it("does not re-enable a workspace-owned inactive usage when a later source adds it", async () => {
+    const pack = structuredClone(loadPackManifest("fsm-pack"));
+    const [first] = await installPackFormContributions(workspaceId, pack);
+    const custom = await createFormBinding(workspaceId, first.definitionId!, { usageType: "workflow_step", usageKey: "custom.step", requirementPolicy: "optional" });
+    await execute(`UPDATE ${TABLES.formBindings} SET active = 0 WHERE id = ?`, [custom.bindingId]);
+    pack.version = "1.2.0";
+    pack.formContributions![0].bindings.push({ usageType: "workflow_step", usageKey: "custom.step", requirementPolicy: "optional" });
+    expect((await installPackFormContributions(workspaceId, pack))[0]).toMatchObject({ status: "preserved", reason: "workspace_customized" });
+    expect(await queryOne(`SELECT active FROM ${TABLES.formBindings} WHERE id = ?`, [custom.bindingId])).toEqual({ active: 0 });
+    expect(await formCounts()).toEqual([1, 1, 2, 1]);
+  });
+
+  it("publishes only a forward source change and advances unchanged-source provenance without republishing", async () => {
+    const pack = structuredClone(loadPackManifest("fsm-pack"));
+    const [first] = await installPackFormContributions(workspaceId, pack);
+    const original = await queryOne(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE id = ?`, [first.versionId!]);
+    const forward = structuredClone(pack);
+    forward.version = "1.2.0";
+    forward.formContributions![0].schema.blocks.push({ block_type: "field", id: "followup", label: "Follow-up notes", required: false });
+    const [updated] = await installPackFormContributions(workspaceId, forward);
+    expect(updated).toMatchObject({ status: "updated", definitionId: first.definitionId, bindingIds: first.bindingIds });
+    expect(updated.versionId).not.toBe(first.versionId);
+    expect(await queryOne(`SELECT * FROM ${TABLES.formDefinitionVersions} WHERE id = ?`, [first.versionId!])).toEqual(original);
+    const releaseOnly = { ...forward, version: "1.4.0" };
+    expect((await installPackFormContributions(workspaceId, releaseOnly))[0].status).toBe("unchanged");
+    const intermediate = { ...pack, version: "1.3.0" };
+    expect((await installPackFormContributions(workspaceId, intermediate))[0]).toMatchObject({ status: "preserved", reason: "source_version_conflict" });
+    const rewrite = { ...pack, version: "1.4.0" };
+    expect((await installPackFormContributions(workspaceId, rewrite))[0]).toMatchObject({ status: "preserved", reason: "source_version_conflict" });
+    expect(await formCounts()).toEqual([1, 2, 1, 1]);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -849,7 +1004,7 @@ describe("FSM pack installation tracking", () => {
 
     const fsmPack = packs.find((p) => p.packId === "fsm-pack");
     expect(fsmPack).toBeDefined();
-    expect(fsmPack!.packVersion).toBe("1.0.0");
+    expect(fsmPack!.packVersion).toBe(loadPackManifest("fsm-pack").version);
     expect(fsmPack!.installedAt).toBeTruthy();
   });
 

@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { db, execute, genId, now, queryAll } from "./db";
+import { db, execute, genId, now, queryAll, queryOne } from "./db";
 import { runMigrations } from "./migrations";
 import { TABLES, businessTable } from "./contracts";
 import { installPack, loadPackDemoData, hasPackDemoData, updatePackDemoDataStatus } from "./installer";
@@ -200,7 +200,26 @@ describe("demo data status tracking (v0.3.4)", () => {
 
   it("FSM demo data includes field evidence, service-report photos, and geolocated schedule entries", async () => {
     await installPack(workspaceId, "crm-lite-pack", { includeDemoData: true });
-    await installPack(workspaceId, "fsm-pack", { includeDemoData: true });
+    const clean = await installPack(workspaceId, "fsm-pack");
+    const maintained = clean.formConfiguration[0];
+    await loadPackDemoData(workspaceId, "fsm-pack");
+    expect(await queryAll(`SELECT id FROM ${TABLES.formDefinitionVersions} WHERE workspace_id = ? AND form_definition_id = ?`, [workspaceId, maintained.definitionId!])).toHaveLength(1);
+    const bindings = await queryAll<{ id: string; usage_type: string; usage_key: string; requirement_policy: string }>(
+      `SELECT id, usage_type, usage_key, requirement_policy FROM ${TABLES.formBindings} WHERE workspace_id = ? AND form_definition_id = ? AND active = 1`,
+      [workspaceId, maintained.definitionId!],
+    );
+    expect(bindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: maintained.bindingIds[0], usage_type: "service_deliverable", usage_key: "service_visit_completion", requirement_policy: "required" }),
+      expect.objectContaining({ usage_type: "workflow_step", usage_key: "service-visit-completion.deliverable", requirement_policy: "required" }),
+    ]));
+    expect(bindings).toHaveLength(2);
+    const sample = bindings.find((binding) => binding.usage_type === "workflow_step")!;
+    await execute(`UPDATE ${TABLES.formBindings} SET label_override = 'Custom sample label' WHERE id = ?`, [sample.id]);
+    const repeated = await installPack(workspaceId, "fsm-pack", { includeDemoData: true });
+    expect(repeated.formConfiguration[0].status).toBe("unchanged");
+    expect(await queryOne(`SELECT label_override FROM ${TABLES.formBindings} WHERE id = ?`, [sample.id])).toEqual({ label_override: "Custom sample label" });
+    expect(await queryAll(`SELECT id FROM ${TABLES.formDefinitionVersions} WHERE workspace_id = ? AND form_definition_id = ?`, [workspaceId, maintained.definitionId!])).toHaveLength(1);
+    expect(await queryAll(`SELECT id FROM ${TABLES.formBindings} WHERE workspace_id = ? AND form_definition_id = ?`, [workspaceId, maintained.definitionId!])).toHaveLength(2);
 
     const evidenceSubmissions = await queryAll<{ id: string }>(
       `SELECT id FROM ${TABLES.formSubmissions}

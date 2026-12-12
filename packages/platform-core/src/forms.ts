@@ -44,6 +44,7 @@ export interface FormBlock {
     label: string;
     required: boolean;
     pass_fail_na?: boolean;
+    note_required_on_fail?: boolean;
   }>;
   // For evidence blocks:
   required_count?: number;
@@ -174,7 +175,9 @@ interface FormSubmissionRow {
  *
  * Answer conventions:
  *  - Field blocks:   answers[field_key] holds the typed value.
- *  - Checklist blocks: answers[block.id] = { [itemId]: "pass"|"fail"|"na" }.
+ *  - Checklist blocks: answers[block.id] = { [itemId]: result | { result, notes } }.
+ *    Legacy scalar results remain valid for their pinned schema; a configured
+ *    failed-item note requires the structured answer with nonblank notes.
  *  - Evidence blocks: answers[block.id] = { attachments: string[] }.
  *  - Signature blocks: answers[block.id] = { acknowledged: boolean, signedBy?: string }.
  *
@@ -202,19 +205,28 @@ export function validateAnswers(
 
       case "checklist": {
         const blockAnswers = answers[block.id] as
-          | Record<string, string>
+          | Record<string, unknown>
           | undefined;
         for (const item of block.items ?? []) {
+          // Published legacy versions use scalar results. New versions may
+          // retain an item's note beside its result (including draft nulls).
+          const answer = blockAnswers?.[item.id];
+          const structured = answer !== null && typeof answer === "object"
+            ? answer as { result?: unknown; notes?: unknown } : undefined;
+          const result = structured ? structured.result : answer;
           if (item.required) {
-            const result = blockAnswers?.[item.id];
             const validResults = item.pass_fail_na
               ? ["pass", "fail", "na"]
               : ["pass", "fail"];
-            if (!result || !validResults.includes(result)) {
+            if (typeof result !== "string" || !validResults.includes(result)) {
               missing.push(
                 `checklist item '${item.id}'${item.label ? ` (${item.label})` : ""}`
               );
             }
+          }
+          if (item.note_required_on_fail && result === "fail"
+            && (typeof structured?.notes !== "string" || !structured.notes.trim())) {
+            missing.push(`checklist item '${item.id}' requires a note for a failed result`);
           }
         }
         break;

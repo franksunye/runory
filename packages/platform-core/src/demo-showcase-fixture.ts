@@ -10,6 +10,7 @@ import { DEMO_MARKER_TABLE, DEMO_ROLE_ALIASES, getDemoSessionMetadata, isDemoDep
 import { createRecord, getRecord, getRecords, updateRecord, updateWorkspaceName } from "./metadata";
 import { arriveOnSite, completeVisit, completeWorkOrder, createVisit, startTravel, startWorkOrder, triageWorkOrder } from "./fsm-commands";
 import { submitForm } from "./forms";
+import { getDemoVisitDeliverable } from "./demo-form-configuration";
 import { completeWorkItem } from "./workflow";
 import { actOnFieldHandoff } from "./field-handoff";
 import { addQuoteLine, createQuoteDraft, submitForApproval } from "./quote-commands";
@@ -280,11 +281,7 @@ export async function seedDemoShowcase(identity: DemoShowcaseIdentity): Promise<
       visit = await freshVisit();
     }
     if (scenario.state === "active") continue;
-    const item = await queryOne<{ id: string; status: string; version: number; binding_id: string; form_definition_id: string; form_version_id: string }>(
-      `SELECT item.id,item.status,item.version,requirement.binding_id,requirement.form_definition_id,requirement.form_version_id
-       FROM ${TABLES.workItems} item JOIN ${TABLES.visitExecutionRequirements} requirement ON requirement.workspace_id=item.workspace_id AND requirement.id=item.step_id
-       WHERE item.workspace_id=? AND item.subject_id=? AND item.subject_type='service_visit'`, [ws, visitId]);
-    check(item);
+    const item = await getDemoVisitDeliverable(ws, visitId);
     let submission = await queryOne<{ id: string }>(`SELECT id FROM ${TABLES.formSubmissions} WHERE workspace_id=? AND subject_type='service_visit' AND subject_id=? AND status='submitted' ORDER BY submitted_at DESC LIMIT 1`, [ws, visitId]);
     if (!submission) {
       const result = await submitForm(ws, { formDefinitionId: item.form_definition_id, formVersionId: item.form_version_id, bindingId: item.binding_id,

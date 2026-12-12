@@ -1,7 +1,8 @@
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { parse as parseYaml } from "yaml";
-import { queryOne, queryAll, execute, genId, now, db, validateIdentifier } from "./db";
+import { queryOne, queryAll, execute, genId, now, db, validateIdentifier, runWithDatabaseTransaction } from "./db";
 import { TABLES, MODULES_DIR, PACKS_DIR, TEMPLATES_DIR, businessTable } from "./contracts";
 import { renderSqlWithPrefix, getBusinessTablePrefix, getTablePrefix } from "./platform-config";
 import { createRecord, getRecords } from "./metadata";
@@ -32,6 +33,9 @@ import {
 } from "./command-contracts";
 import { syncWorkspacePlatformServiceContracts } from "./platform-service-contracts";
 import { analyzeWorkspaceCommandContractSourceRemoval } from "./command-contract-removal-analysis";
+import { getDatabaseConnectionConfig } from "./database-connection-config";
+import { installPackFormContributions, type PackFormConfigurationOutcome } from "./pack-form-contributions";
+export type { PackFormConfigurationOutcome } from "./pack-form-contributions";
 
 // ── Manifest in-memory cache ──
 // Manifest YAML files are static at runtime (they ship with the deploy and do
@@ -209,6 +213,9 @@ interface PackDemoData {
   resources?: DemoResource[];
   assignments?: DemoAssignment[];
   formDefinitions?: DemoFormDefinition[];
+  // Sample workflow usage of a maintained Pack form; no duplicate definition
+  // or service-deliverable ownership belongs to the demo payload.
+  formBindings?: Array<NonNullable<DemoFormDefinition["bindings"]>[number] & { formKey: string }>;
   formSubmissions?: DemoFormSubmission[];
   scheduleEntries?: DemoScheduleEntry[];
   outboxMessages?: DemoOutboxMessage[];
@@ -228,6 +235,7 @@ function readPackDemoDataFile(packId: string): PackDemoData | null {
     resources: Array.isArray(raw.resources) ? raw.resources : [],
     assignments: Array.isArray(raw.assignments) ? raw.assignments : [],
     formDefinitions: Array.isArray(raw.formDefinitions) ? raw.formDefinitions : [],
+    formBindings: Array.isArray(raw.formBindings) ? raw.formBindings : [],
     formSubmissions: Array.isArray(raw.formSubmissions) ? raw.formSubmissions : [],
     scheduleEntries: Array.isArray(raw.scheduleEntries) ? raw.scheduleEntries : [],
     outboxMessages: Array.isArray(raw.outboxMessages) ? raw.outboxMessages : [],
@@ -272,6 +280,7 @@ export interface InstallResult {
   navigationItemsCreated: number;
   ddlExecuted: boolean;
   demoRecordsCreated: number;
+  formConfiguration: PackFormConfigurationOutcome[];
 }
 
 export interface InstallPackOptions {
@@ -777,6 +786,29 @@ async function seedPackDemoData(workspaceId: string, packId: string): Promise<nu
         console.error(`[installer] Demo form definition ${fd.formKey} failed:`, err);
       }
     }
+  }
+
+  for (const binding of demo.formBindings ?? []) {
+    created += await runWithDatabaseTransaction(async () => {
+      const definition = await queryOne<{ id: string }>(
+        `SELECT d.id FROM ${TABLES.formDefinitions} d
+         JOIN ${TABLES.packFormContributions} p
+           ON p.workspace_id = d.workspace_id AND p.form_definition_id = d.id
+         WHERE d.workspace_id = ? AND d.form_key = ? AND p.pack_id = ?`,
+        [workspaceId, binding.formKey, packId],
+      );
+      if (!definition) return 0;
+      // Preserve even an inactive/customized sample binding on repeated loads.
+      const existing = await queryOne<{ id: string }>(
+        `SELECT id FROM ${TABLES.formBindings}
+         WHERE workspace_id = ? AND form_definition_id = ? AND usage_type = ?
+           AND ((usage_key IS NULL AND ? IS NULL) OR usage_key = ?) LIMIT 1`,
+        [workspaceId, definition.id, binding.usageType, binding.usageKey ?? null, binding.usageKey ?? null],
+      );
+      if (existing) return 0;
+      await createFormBinding(workspaceId, definition.id, binding);
+      return 1;
+    });
   }
 
   // ── v0.5: Seed form submissions ──
@@ -1504,10 +1536,39 @@ export async function installModule(
   return { moduleId, objectsCreated, viewsCreated, navigationItemsCreated, ddlExecuted, skipped: false };
 }
 
+// Module DDL is shared across Workspaces and intentionally outside the bounded
+// Forms transaction. Serialize local-driver installer requests so file:
+// SQLite cannot busy-wait on another install's helper transaction, and fresh
+// module metadata installation cannot race itself. Durable Forms ownership is
+// still protected by its database transaction and unique receipt across clients.
+let localPackInstallationQueue = Promise.resolve();
+const localPackInstallationContext = new AsyncLocalStorage<boolean>();
+
 export async function installPack(
   workspaceId: string,
   packId: string,
   options: InstallPackOptions = {}
+): Promise<InstallResult> {
+  // Cloud workspaces do not share an in-process queue. Nested installer work
+  // must not wait behind the outer call that already owns the local slot.
+  if (getDatabaseConnectionConfig()?.isRemote || localPackInstallationContext.getStore()) {
+    return installPackNow(workspaceId, packId, options);
+  }
+  const previous = localPackInstallationQueue;
+  let release!: () => void;
+  localPackInstallationQueue = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    return await localPackInstallationContext.run(true, () => installPackNow(workspaceId, packId, options));
+  } finally {
+    release();
+  }
+}
+
+async function installPackNow(
+  workspaceId: string,
+  packId: string,
+  options: InstallPackOptions,
 ): Promise<InstallResult> {
   // Platform Service snapshots belong to Workspace provisioning/repair, not
   // to every individual Module installation within this Pack.
@@ -1537,6 +1598,10 @@ export async function installPack(
       if (result.ddlExecuted) ddlExecuted = true;
     }
   }
+
+  // Maintained configuration is independent of demo data. Publication, binding
+  // and provenance are atomic; errors propagate so a retry can finish the Pack.
+  const formConfiguration = await installPackFormContributions(workspaceId, pack);
 
   // ── Pack Installation Tracking (v0.2.3) ──
   // Record this pack installation (including terminology overlay) so the
@@ -1592,6 +1657,7 @@ export async function installPack(
     navigationItemsCreated,
     ddlExecuted,
     demoRecordsCreated,
+    formConfiguration,
   };
 }
 

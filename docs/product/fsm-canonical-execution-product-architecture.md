@@ -167,6 +167,19 @@ The default FSM template should include:
 - work summary;
 - customer acknowledgment/signature when configured.
 
+FSM Pack 1.1.0 installs this maintained template and its required completion
+binding without demo records. The default requires one condition/result photo;
+customer signature is optional until configured as required. Failed checklist
+items retain `{ result, notes }` and require a nonblank note. Older pinned schemas
+continue to accept their scalar checklist answers. A partial optional signature
+does not become an acknowledged signature in readback or service-report projection.
+
+The Pack installer uses a durable, Workspace-scoped contribution receipt to
+avoid duplicate publication and preserve administrator customization. The receipt
+survives Pack uninstall alongside Forms history and is not a readiness flag.
+See [Maintained Forms configuration](../packs-and-modules.md#maintained-forms-configuration)
+for update/collision outcomes and the matching runtime/Catalog release boundary.
+
 Completion readiness is positive:
 
 ```text

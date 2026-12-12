@@ -50,7 +50,9 @@ describe("repair starting point stays grounded in the maintained catalog", () =>
     const template = loadTemplateManifest(REPAIR_STARTING_POINT.templateId);
     expect(pack).toMatchObject({ name: REPAIR_STARTING_POINT.packName, version: REPAIR_STARTING_POINT.packVersion, defaultTemplate: template.id });
     expect(template).toMatchObject({ name: REPAIR_STARTING_POINT.templateName, version: REPAIR_STARTING_POINT.templateVersion });
-    expect(template.compatiblePacks).toContain(`${pack.id}:^${pack.version}`);
+    // Template 1.0.0 retains its compatible range when the Pack gains an
+    // additive minor release. The core Catalog suite checks SemVer resolution.
+    expect(template.compatiblePacks).toContain(`${pack.id}:^1.0.0`);
     expect(pack.terminology).toEqual(expect.arrayContaining([expect.objectContaining({ object: "company", label: "Customer" })]));
   });
 

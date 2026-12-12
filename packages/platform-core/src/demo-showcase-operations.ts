@@ -12,6 +12,7 @@ import { isDemoDeploymentConfigured } from "./demo-session";
 import { createRecord, getRecord, getRecords, updateRecord } from "./metadata";
 import { arriveOnSite, completeVisit, completeWorkOrder, createVisit, startTravel, startWorkOrder, triageWorkOrder } from "./fsm-commands";
 import { submitForm } from "./forms";
+import { getDemoVisitDeliverable } from "./demo-form-configuration";
 import { approvalDecide, completeWorkItem } from "./workflow";
 import { actOnFieldHandoff } from "./field-handoff";
 import { issueInvoiceFromWorkOrder } from "./invoice-commands";
@@ -344,10 +345,7 @@ async function addService(identity: Identity, business: Business, date: string, 
     // new records receive original business dates in the private import ledger.
     await startTravel(ws, visitId, owner, Number(visits[0].aggregate_version), commandKey(identity, `${key}:travel`));
     await arriveOnSite(ws, visitId, owner, Number((await freshVisit()).aggregate_version), commandKey(identity, `${key}:arrive`));
-    const item = await queryOne<{ id: string; version: number; binding_id: string; form_definition_id: string; form_version_id: string }>(
-      `SELECT item.id,item.version,requirement.binding_id,requirement.form_definition_id,requirement.form_version_id
-       FROM ${TABLES.workItems} item JOIN ${TABLES.visitExecutionRequirements} requirement ON requirement.workspace_id=item.workspace_id AND requirement.id=item.step_id
-       WHERE item.workspace_id=? AND item.subject_id=? AND item.subject_type='service_visit'`, [ws, visitId]); check(item);
+    const item = await getDemoVisitDeliverable(ws, visitId);
     const submission = await submitForm(ws, { formDefinitionId: item.form_definition_id, formVersionId: item.form_version_id,
       bindingId: item.binding_id, workItemId: item.id, subjectType: "service_visit", subjectId: visitId, submittedBy: owner.id,
       answers: { work_performed: `${title}. Checked the equipment condition, cleaned accessible components and completed the operating checks. ${importNotice}`,

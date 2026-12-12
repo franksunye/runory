@@ -1042,6 +1042,18 @@ export const packManifestSchema = z.object({
   // v0.5.1 — Desktop platform-surface contributions. These are resolved with
   // the current user's effective Pack audiences by the navigation API.
   workspaceSurfaces: z.array(packWorkspaceSurfaceSchema).optional(),
+  // Maintained Forms configuration installed independently of sample records.
+  formContributions: z.array(z.lazy(() => packFormContributionSchema)).optional(),
+}).superRefine((pack, ctx) => {
+  const keys = new Set<string>();
+  const formKeys = new Set<string>();
+  for (const [index, contribution] of (pack.formContributions ?? []).entries()) {
+    if (keys.has(contribution.key) || formKeys.has(contribution.formKey)) {
+      ctx.addIssue({ code: "custom", path: ["formContributions", index], message: "Pack form contribution keys and form keys must be unique" });
+    }
+    keys.add(contribution.key);
+    formKeys.add(contribution.formKey);
+  }
 });
 
 export type PackManifest = z.infer<typeof packManifestSchema>;
@@ -1805,6 +1817,7 @@ export const formBlockSchema = z.object({
     label: z.string(),
     required: z.boolean(),
     pass_fail_na: z.boolean().optional(),
+    note_required_on_fail: z.boolean().optional(),
   })).optional(),
   required_count: z.number().optional(),
   accepted_types: z.array(z.string()).optional(),
@@ -1817,11 +1830,48 @@ export const formSchemaSchema = z.object({
 });
 export type FormSchema = z.infer<typeof formSchemaSchema>;
 
+/** A partial optional signature is input, not proof of customer acknowledgment. */
+export function acknowledgedFormSigner(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const signature = value as Record<string, unknown>;
+  if (signature.acknowledged !== true) return null;
+  const signer = typeof signature.signedBy === "string" ? signature.signedBy : signature.signerLabel;
+  return typeof signer === "string" && signer.trim() ? signer.trim() : null;
+}
+
 export const formUsageTypeSchema = z.enum([
   "workflow_step", "record_action", "public_endpoint",
   "marketing_capture", "service_deliverable",
 ]);
 export type FormUsageType = z.infer<typeof formUsageTypeSchema>;
+
+export const packFormBindingSchema = z.object({
+  usageType: formUsageTypeSchema,
+  usageKey: z.string().min(1).optional(),
+  labelOverride: z.string().optional(),
+  requirementPolicy: z.enum(["optional", "required"]),
+  timing: z.record(z.string(), z.unknown()).optional(),
+  targetMapping: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const packFormContributionSchema = z.object({
+  key: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  formKey: z.string().min(1),
+  name: z.string().min(1),
+  schema: formSchemaSchema,
+  layout: z.record(z.string(), z.unknown()).optional(),
+  bindings: z.array(packFormBindingSchema).min(1),
+}).superRefine((contribution, ctx) => {
+  const identities = new Set<string>();
+  for (const [index, binding] of contribution.bindings.entries()) {
+    const identity = JSON.stringify([binding.usageType, binding.usageKey ?? null]);
+    if (identities.has(identity)) {
+      ctx.addIssue({ code: "custom", path: ["bindings", index], message: "A contribution must not repeat a binding identity" });
+    }
+    identities.add(identity);
+  }
+});
+export type PackFormContribution = z.infer<typeof packFormContributionSchema>;
 
 // ── API Response Types ──
 export interface ToolEnvelope<T> {

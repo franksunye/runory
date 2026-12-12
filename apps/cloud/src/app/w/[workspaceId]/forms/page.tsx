@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { acknowledgedFormSigner } from "@runory/contracts";
 import { useParams, useRouter } from "next/navigation";
 import {
   RefreshCw,
@@ -148,8 +149,10 @@ function summarizeAnswer(value: unknown): string {
     if (Array.isArray(record.attachments)) {
       return `${record.attachments.length} file${record.attachments.length === 1 ? "" : "s"} captured`;
     }
-    const signer = typeof record.signerLabel === "string" ? record.signerLabel : record.signedBy;
-    if (typeof signer === "string") return `Signed by ${signer}`;
+    if ("signerLabel" in record || "signedBy" in record || "acknowledged" in record) {
+      const signer = acknowledgedFormSigner(record);
+      return signer ? `Signed by ${signer}` : "Signature pending";
+    }
     const results = Object.values(record).filter((entry) => typeof entry === "string") as string[];
     if (results.length > 0) {
       const passed = results.filter((entry) => entry === "pass").length;

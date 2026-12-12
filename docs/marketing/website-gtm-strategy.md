@@ -52,7 +52,7 @@ Avoid near-identical trade pages or generic AI articles. Expand the set after ob
 The first source-backed entry uses two English-first pages:
 
 - `/en/solutions/repair-job-management` explains a small repair team's customer → site → work order → visit → evidence/review workflow, with a clearly labeled synthetic plumbing example and the office PC / field PWA roles.
-- `/en/templates/repair-work-order` explains selected fields and relationships from `small-business-field-service@1.0.0` and `fsm-pack@1.0.0`, links the maintained manifests, and provides an evaluation brief for a supported Agent. A catalog-drift check verifies the described fields, relationships, role permissions, and source versions.
+- `/en/templates/repair-work-order` explains selected fields and relationships from `small-business-field-service@1.0.0` and `fsm-pack@1.1.0`, links the maintained manifests, and provides an evaluation brief for a supported Agent. A catalog-drift check verifies the described fields, relationships, role permissions, and source versions.
 
 The homepage's primary content action and the Plumbing Repair entry on the solutions index lead into this evaluation path. The two pages offer the verified release index and `AGENT-INSTALL.md` as the currently available installation route, with the engineering-preview profile stated in a separate availability section. They do not require a pilot request or expose the protected Demo.
 
