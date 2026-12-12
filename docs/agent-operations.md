@@ -42,6 +42,14 @@ discover → plan → validate → preview → apply → verify → audit → ro
 
 These boundaries are non-negotiable. Cloud Agents and MCP/SDK Agents share the **same permission model** and the same governed APIs.
 
+## Installed capability discovery
+
+`GET /api/workspaces/[id]/capabilities` (MCP `workspace.capabilities`) requires authenticated workspace viewer access and `workspace:read` for an API key. It returns installed Module/Pack versions and the exact persisted Command Contracts, resolved provider versions and separate authorization prerequisites for the caller. It fails closed when a persisted Contract or required installed dependency cannot resolve. Responses are private and not cached.
+
+This is a read-only inventory. Contracts describe state transitions, actor types, permissions, required Modules/effects and version requirements; they do not yet provide complete input schemas for every command. A discovered key is not a new MCP execution tool or proof that a record-level action will succeed.
+
+`GET /api/workspaces/[id]/objects/[objectKey]/records/[recordId]/commands` (MCP `record.commands`) first enforces record visibility, then derives the declared command surface from the installed Contracts. API keys retain their actual actor type and `records:write` ceiling; viewer membership cannot advertise writable commands. The command runtime remains responsible for final authorization, record state, assignment and required human actions at execution time.
+
 ## The plan / preview / apply / rollback flow
 
 Runory exposes four Agent API routes per workspace. All require workspace admin context and return a request ID.

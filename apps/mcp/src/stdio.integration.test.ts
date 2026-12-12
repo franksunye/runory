@@ -4,6 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation/types.js";
 import { createRequire } from "node:module";
+import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -51,15 +52,16 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     await client.connect(transport, { timeout: 5_000 });
     childPid = transport.pid;
     expect(childPid).toBeGreaterThan(0);
-    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.5.0" });
+    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.6.0" });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
     const { tools } = await client.listTools({}, { timeout: 5_000 });
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(25);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
       "workspace.list", "workspace.inspect", "pack.install", "extension.plan",
       "extension.preview", "extension.apply", "extension.rollback", "audit.search",
       "record.create", "record.list", "record.update", "record.delete",
+      "workspace.capabilities", "record.commands",
     ]));
 
     const validator = new AjvJsonSchemaValidator();
@@ -68,6 +70,10 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
       return [tool.name, validator.getValidator(tool.inputSchema as JsonSchemaType)] as const;
     }));
     const accepts = (name: string, input: unknown) => schemas.get(name)!(input).valid;
+    expect(accepts("workspace.capabilities", {})).toBe(true);
+    expect(accepts("record.commands", { objectKey: "work_order", recordId: "job-1" })).toBe(true);
+    expect(accepts("record.commands", { objectKey: "work_order" })).toBe(false);
+    expect(accepts("record.commands", { objectKey: "", recordId: "job-1" })).toBe(false);
     expect(accepts("field_handoff.inspect", { workOrderId: "wo-1" })).toBe(true);
     expect(accepts("field_handoff.prepare", { workOrderId: "wo-1" })).toBe(false);
     expect(accepts("field_handoff.prepare", { workOrderId: "wo-1", submissionId: "evidence-1" })).toBe(true);
@@ -94,6 +100,51 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     expect(transport.pid).toBeNull();
     if (childPid !== null) {
       await expect.poll(() => processIsRunning(childPid!), { timeout: 2_000 }).toBe(false);
+    }
+  }
+}, 15_000);
+
+it("calls discovery through stdio and HTTP with the bound key, preserving access denials", async () => {
+  const requests: Array<{ method?: string; url?: string; authorization?: string }> = [];
+  const api = createHttpServer((request, response) => {
+    requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization });
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/api/workspaces/ws-bound/capabilities") {
+      response.end(JSON.stringify({ success: true, data: { workspaceId: "ws-bound", limits: { discoveryOnly: true } } }));
+    } else {
+      response.statusCode = 403;
+      response.end(JSON.stringify({ success: false, error: { code: "AUTH_FORBIDDEN", message: "Record is not visible" } }));
+    }
+  });
+  await new Promise<void>(resolve => api.listen(0, "127.0.0.1", resolve));
+  const address = api.address();
+  if (!address || typeof address === "string") throw new Error("Expected a loopback HTTP listener");
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", pathToFileURL(require.resolve("tsx")).href, fileURLToPath(new URL("./server.ts", import.meta.url))],
+    env: {
+      NODE_ENV: "test", VITEST: "",
+      RUNORY_API_BASE: `http://127.0.0.1:${address.port}`,
+      RUNORY_API_KEY: "synthetic-discovery-key", RUNORY_WORKSPACE_ID: "ws-bound",
+    },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "runory-discovery-http", version: "1.0.0" }, { capabilities: {} });
+  try {
+    await client.connect(transport, { timeout: 5_000 });
+    const capabilities = await client.callTool({ name: "workspace.capabilities", arguments: {} });
+    expect(capabilities.content).toEqual([{ type: "text", text: JSON.stringify({ workspaceId: "ws-bound", limits: { discoveryOnly: true } }, null, 2) }]);
+    const denied = await client.callTool({ name: "record.commands", arguments: { objectKey: "work_order", recordId: "private-job" } });
+    expect(denied.isError).toBe(true);
+    expect(denied.content).toEqual([{ type: "text", text: JSON.stringify({ code: "AUTH_FORBIDDEN", message: "Record is not visible" }, null, 2) }]);
+    expect(requests).toEqual([
+      { method: "GET", url: "/api/workspaces/ws-bound/capabilities", authorization: "Bearer synthetic-discovery-key" },
+      { method: "GET", url: "/api/workspaces/ws-bound/objects/work_order/records/private-job/commands", authorization: "Bearer synthetic-discovery-key" },
+    ]);
+  } finally {
+    try { await client.close(); } finally {
+      await transport.close();
+      await new Promise<void>((resolve, reject) => api.close(error => error ? reject(error) : resolve()));
     }
   }
 }, 15_000);

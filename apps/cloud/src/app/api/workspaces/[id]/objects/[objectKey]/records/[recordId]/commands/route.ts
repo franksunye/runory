@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import {
+  canAccessWorkspace,
   getRecord,
   hasBusinessPermission,
   resolveRecordCommands,
@@ -42,10 +43,14 @@ export async function GET(
       return notFound(`Record ${recordId} not found`, ctx.requestId);
     }
 
+    const actorType = ctx.principal?.authMethod === "api_key" ? "api_key" : "user";
+    const canRequestWrite = canAccessWorkspace(ctx, "write")
+      && (actorType !== "api_key" || ctx.principal?.apiKeyScopes?.includes("records:write") === true);
     const commands = await resolveRecordCommands(workspaceId, objectKey, record, {
-      hasPermission: (permission) => hasBusinessPermission(ctx, permission),
+      actorType,
+      hasPermission: (permission) => canRequestWrite ? hasBusinessPermission(ctx, permission) : Promise.resolve(false),
     });
-    return successResponse({ commands }, 200, ctx.requestId);
+    return successResponse({ commands }, 200, ctx.requestId, "private, no-store");
   } catch (e) {
     return handleError(e, requestId);
   }

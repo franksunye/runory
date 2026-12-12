@@ -24,6 +24,8 @@ import { GET as provisioningRoute } from "@/app/api/workspaces/[id]/provisioning
 import { GET as configDiffRoute } from "@/app/api/workspaces/[id]/config-diff/route";
 import { GET as diagnosticsRoute } from "@/app/api/workspaces/[id]/diagnostics/route";
 import { GET as listWorkspacesRoute } from "@/app/api/workspaces/route";
+import { GET as capabilitiesRoute } from "@/app/api/workspaces/[id]/capabilities/route";
+import { GET as recordCommandsRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/[recordId]/commands/route";
 import { POST as stripeConnectWebhook } from "@/app/api/integrations/stripe/connect-webhook/route";
 import { middleware } from "@/middleware";
 
@@ -290,6 +292,70 @@ describe("API key scope ceiling", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.data.workspaces).toMatchObject([{ workspaceId: secondWorkspaceId, workspaceRole: null, effectiveRole: "admin" }]);
+  });
+});
+
+describe("Agent capability discovery with real authorization and installed assets", () => {
+  let discoveryWorkspaceId: string;
+  let discoveryOwnerId: string;
+  let discoveryReadToken: string;
+  let discoveryWriteToken: string;
+  let discoveryFullToken: string;
+  let discoveryOrderId: string;
+
+  beforeAll(async () => {
+    const actor = { externalId: genId("discovery-owner"), email: "discovery@security.test", displayName: "Discovery owner" };
+    discoveryWorkspaceId = (await createWorkspace("Capability discovery fixture", undefined, actor)).id;
+    discoveryOwnerId = (await queryOne<{ id: string }>(`SELECT id FROM ${TABLES.users} WHERE external_id=?`, [actor.externalId]))!.id;
+    await installPack(discoveryWorkspaceId, "fsm-pack");
+    discoveryReadToken = (await createApiKey(discoveryWorkspaceId, discoveryOwnerId, { name: "Discovery read", scopes: ["workspace:read"] })).token;
+    discoveryWriteToken = (await createApiKey(discoveryWorkspaceId, discoveryOwnerId, { name: "Discovery write", scopes: ["records:write"] })).token;
+    discoveryFullToken = (await createApiKey(discoveryWorkspaceId, discoveryOwnerId, { name: "Discovery read and write", scopes: ["workspace:read", "records:write"] })).token;
+    discoveryOrderId = (await createRecord(discoveryWorkspaceId, "work_order", { title: "Synthetic repair discovery" })).id as string;
+  });
+
+  it("reads persisted FSM versions with a read key but denies missing scope, outsiders and other workspaces", async () => {
+    const path = `/api/workspaces/${discoveryWorkspaceId}/capabilities`;
+    const allowed = await capabilitiesRoute(request(path, { authorization: `Bearer ${discoveryReadToken}` }), params(discoveryWorkspaceId));
+    expect(allowed.status).toBe(200);
+    const body = await allowed.json();
+    expect(body.data.modules).toEqual(expect.arrayContaining([expect.objectContaining({ moduleId: "runory.work-order", status: "installed" })]));
+    expect(body.data.commands).toEqual(expect.arrayContaining([expect.objectContaining({
+      source: expect.objectContaining({ id: "runory.work-order" }),
+      contract: expect.objectContaining({ key: "work_order.triage", requiresExpectedVersion: true }),
+      authorizationPrerequisites: expect.objectContaining({ actorTypeAllowed: true, credentialAllowsWrite: false }),
+    })]));
+    for (const [headers, status] of [
+      [{}, 401],
+      [{ authorization: `Bearer ${discoveryWriteToken}` }, 403],
+      [{ authorization: `Bearer ${readToken}` }, 401],
+      [{ cookie: outsiderCookie }, 403],
+    ] as const) {
+      const denied = await capabilitiesRoute(request(path, headers), params(discoveryWorkspaceId));
+      expect(denied.status).toBe(status);
+      expect((await denied.json()).data).toBeUndefined();
+    }
+  });
+
+  it("uses the real contract resolver without advertising command writes to a read-only key", async () => {
+    const path = `/api/workspaces/${discoveryWorkspaceId}/objects/work_order/records/${discoveryOrderId}/commands`;
+    const routeParams = { params: Promise.resolve({ id: discoveryWorkspaceId, objectKey: "work_order", recordId: discoveryOrderId }) };
+    const readOnly = await recordCommandsRoute(request(path, { authorization: `Bearer ${discoveryReadToken}` }), routeParams);
+    expect(readOnly.status).toBe(200);
+    expect((await readOnly.json()).data.commands).toEqual([]);
+    const writer = await recordCommandsRoute(request(path, { authorization: `Bearer ${discoveryFullToken}` }), routeParams);
+    expect(writer.status).toBe(200);
+    expect((await writer.json()).data.commands).toEqual(expect.arrayContaining([expect.objectContaining({ key: "work_order.triage" })]));
+  });
+
+  it("rejects a revoked discovery credential even when another authenticated session is present", async () => {
+    const key = await createApiKey(discoveryWorkspaceId, discoveryOwnerId, { name: "Revoked discovery", scopes: ["workspace:read"] });
+    await revokeApiKey(key.id, discoveryWorkspaceId, discoveryOwnerId);
+    const response = await capabilitiesRoute(request(`/api/workspaces/${discoveryWorkspaceId}/capabilities`, {
+      authorization: `Bearer ${key.token}`, cookie: ownerCookie,
+    }), params(discoveryWorkspaceId));
+    expect(response.status).toBe(401);
+    expect((await response.json()).data).toBeUndefined();
   });
 });
 
