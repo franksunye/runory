@@ -13,7 +13,9 @@ import {
   syncPackPermissionGroups, getPackPermissionGroups, assignPackPermissionGroup, listCatalogItems, ConflictError,
 } from "@runory/platform-core";
 import * as bundledCatalog from "@/lib/self-host-catalog";
+import { GET as packDetail } from "@/app/api/workspaces/[id]/packs/[packId]/route";
 import { GET as listPacks } from "@/app/api/workspaces/[id]/packs/route";
+import { GET as auditEvents } from "@/app/api/workspaces/[id]/audit-events/route";
 import { GET as listExtensions } from "@/app/api/workspaces/[id]/extensions/route";
 import { GET as planStarter } from "@/app/api/workspaces/[id]/field-starter/plan/route";
 import { POST as planRoute } from "@/app/api/workspaces/[id]/agent/plan/route";
@@ -54,6 +56,7 @@ interface McpTransport { close(): Promise<void> }
 const mcpRequire = createRequire(new URL("../../../mcp/package.json", import.meta.url));
 const connections: Array<{ client: McpClient; transport: McpTransport }> = [];
 const droppedResponses = new Set<string>();
+const applyRequestIds = new Map<string, string | null>();
 const requests: Array<{ method: string; path: string; idempotencyKey: string | null }> = [];
 let api: Server;
 let baseUrl: string;
@@ -86,11 +89,19 @@ async function route(request: NextRequest) {
   if (parts[0] !== "api" || parts[1] !== "workspaces" || !id) return new Response(null, { status: 404 });
   const context = { params: Promise.resolve({ id }) };
   if (family === "packs" && !first && request.method === "GET") return listPacks(request, context);
+  if (family === "packs" && first && request.method === "GET") {
+    return packDetail(request, { params: Promise.resolve({ id, packId: first }) });
+  }
+  if (family === "audit-events" && request.method === "GET") return auditEvents(request, context);
   if (family === "extensions") return listExtensions(request, context);
   if (family === "field-starter" && first === "plan") return planStarter(request, context);
   if (family === "agent" && first === "plan") return planRoute(request, context);
   if (family === "agent" && first === "preview") return previewRoute(request, context);
-  if (family === "agent" && first === "apply") return applyRoute(request, context);
+  if (family === "agent" && first === "apply") {
+    const response = await applyRoute(request, context);
+    applyRequestIds.set(id, response.headers.get("x-request-id"));
+    return response;
+  }
   if (family === "field-starter") return (request.method === "GET" ? readiness : applyStarter)(request, { params: Promise.resolve({ id }) });
   if (family === "commands" && request.method === "POST") return commandRoute(request, { params: Promise.resolve({ id, commandType: first }) });
   if (family === "capabilities") return capabilitiesRoute(request, context);
@@ -281,6 +292,14 @@ it("lists only this workspace's installed packs without publishing a Catalog or 
     installed: true, updateAvailable: false, recommended: false, version: "1.2.0",
     installation: { packVersion: "1.2.0", demoDataStatus: "none" } }]);
   expect(packs[0]).not.toHaveProperty("release");
+  const { token } = await createApiKey(workspaceId, ownerId, { name: "Pack detail", scopes: ["workspace:read"] });
+  const detail = await fetch(`${baseUrl}/api/workspaces/${workspaceId}/packs/fsm-pack`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(detail.status).toBe(200);
+  expect((await detail.json()).data.installation).toMatchObject({
+    installed: true, packVersion: "1.2.0", updateAvailable: false,
+  });
   expect(await listCatalogItems({ itemType: "pack" })).toEqual([]);
 });
 
@@ -353,8 +372,28 @@ it("assembles a dispatcher handoff with a workspace field and separate field acc
   const change = await call(admin, "extension.preview", { plan });
   expect(change.data.affectedViews).toContain("work_order_form");
   expect(change.data.addedFields).toMatchObject([{ object: "work_order", fieldKey: "access_notes" }]);
+  const audit = async () => (await call(admin, "audit.search", { action: "extension.apply" })).data;
+  // The audit insert is part of the version transaction. Failing it must
+  // leave no version, field or success receipt before an identical retry.
+  await execute(`CREATE TRIGGER fail_extension_audit BEFORE INSERT ON ${TABLES.auditLogs}
+    WHEN NEW.action='extension.apply' BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`);
+  try {
+    const failed = await call(admin, "extension.apply", { plan, createdBy: "synthetic-owner" });
+    expect(failed.data.code).toBe("INTERNAL_ERROR");
+    expect(await audit()).toEqual([]);
+    expect((await call(admin, "extension.list", {})).data).toEqual([]);
+  } finally {
+    await execute("DROP TRIGGER fail_extension_audit");
+  }
   const applied = await call(admin, "extension.apply", { plan, createdBy: "synthetic-owner" });
   expect(applied.data.extensionId).toEqual(expect.any(String));
+  const requestId = applyRequestIds.get(ws);
+  expect(requestId).toMatch(/^req_/);
+  expect(await audit()).toMatchObject([{
+    workspaceId: ws, actorType: "agent", actorId: ownerId, action: "extension.apply", requestId,
+    entityType: "extension", entityId: applied.data.extensionId, extensionVersionId: applied.data.id,
+    after: { plan: JSON.parse(plan), version: 1, riskLevel: "low", changeSummary: "Dispatcher access notes" },
+  }]);
   expect((await call(admin, "extension.list", {})).data).toMatchObject([{ id: applied.data.extensionId }]);
   expect((await call(admin, "extension.plan", { plan })).data.valid).toBe(false);
 

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import {
   listCatalogItems,
   getActiveReleaseForItem,
+  isPackUpdateAvailable,
   loadPackManifest,
   getInstalledPacks,
   hasPackDemoData,
@@ -137,8 +138,9 @@ export async function GET(
         marketplace: manifest.marketplace ?? null,
         demoDataAvailable: hasPackDemoData(packId),
         installed: !!installation,
-        updateAvailable: !!installation && active?.version.version === manifest.version &&
-          installation.packVersion !== manifest.version,
+        updateAvailable: !!installation && isPackUpdateAvailable(
+          installation.packVersion, manifest.version, active?.version.version,
+        ),
         installation: installation
           ? {
               packVersion: installation.packVersion,

@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
-import { loadPackManifest, getInstalledPacks, hasPackDemoData, uninstallPack } from "@runory/platform-core";
+import {
+  loadPackManifest, getInstalledPacks, hasPackDemoData, uninstallPack,
+  getCatalogItemByName, getActiveReleaseForItem, isPackUpdateAvailable, NotFoundError,
+} from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 
@@ -19,6 +22,14 @@ export async function GET(
     const manifest = loadPackManifest(packId);
     const installedPacks = await getInstalledPacks(workspaceId);
     const installation = installedPacks.find((p) => p.packId === packId);
+
+    // A starter can install a bundled Pack before the platform publishes it.
+    // Only a missing catalog row is optional. Manifest and access failures still propagate.
+    const item = installation ? await getCatalogItemByName(packId, "pack").catch(error => {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    }) : null;
+    const stable = item?.status === "active" ? await getActiveReleaseForItem(item.id, "stable") : null;
 
     return successResponse(
       {
@@ -41,7 +52,7 @@ export async function GET(
               demoDataLoadedAt: installation.demoDataLoadedAt,
               installErrorMessage: installation.installErrorMessage,
               demoDataErrorMessage: installation.demoDataErrorMessage,
-              updateAvailable: installation.packVersion !== manifest.version,
+              updateAvailable: isPackUpdateAvailable(installation.packVersion, manifest.version, stable?.version.version),
             }
           : { installed: false },
         demoDataAvailable: hasPackDemoData(packId),
