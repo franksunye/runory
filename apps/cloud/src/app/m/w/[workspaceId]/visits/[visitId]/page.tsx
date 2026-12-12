@@ -11,27 +11,29 @@
 //   - Timeline:      /api/workspaces/{workspaceId}/timeline?subjectType=service_visit&subjectId={visitId}
 //   - My Work items:  /api/workspaces/{workspaceId}/my-work  (to find a linked work item)
 
-import { Suspense, useEffect, useState, useCallback, useMemo } from "react";
+import { Suspense, useEffect, useState, useCallback, useRef, useId, type CSSProperties, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft, Loader2, AlertTriangle, AlertCircle, RefreshCw,
-  Clock, MapPin, User, Wrench, FileText, ClipboardList,
-  ChevronRight, Calendar, Phone, Mail, Building2, History, PlayCircle,
-  CheckCircle2,
+  MapPin, FileText, ClipboardList,
+  ChevronDown, ChevronRight, Calendar, Phone, Mail, Building2, History, PlayCircle,
+  CheckCircle2, MoreHorizontal, X,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
 import { formatOperationalDate as formatDateTime, readableOperationalLabel } from "@/lib/operational-display";
 import { activityPresentation } from "@/lib/activity-display";
 import { useFields, useRecordCommands, type MyWorkItem } from "@/lib/api-hooks";
-import { commandLabel, commandPlacement, commandTone } from "@/lib/record-commands";
+import { commandLabel, commandPlacement, commandReasonPrompt, commandTone } from "@/lib/record-commands";
 import { resolveCommandIcon } from "@/lib/command-icons";
 import { recordStatusPresentation } from "@/lib/record-lifecycle";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
-import { apiFetch, apiPost } from "@/lib/api-fetch";
-import { useSWRConfig } from "swr";
+import { ApiFetchError, apiFetch, apiPost } from "@/lib/api-fetch";
+import useSWR, { useSWRConfig } from "swr";
 import { VisitFieldRecords } from "@/components/forms/VisitFieldRecords";
+import UserAvatar from "@/components/UserAvatar";
 import type { RecordCommandOption } from "@runory/platform-core";
+import styles from "./visit.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -269,6 +271,7 @@ async function loadVisitContext(
 // ── Page (Suspense wrapper) ──
 
 export default function MobileVisitDetailPageWrapper() {
+  const { workspaceId, visitId } = useParams<{ workspaceId: string; visitId: string }>();
   return (
     <Suspense
       fallback={
@@ -277,7 +280,7 @@ export default function MobileVisitDetailPageWrapper() {
         </div>
       }
     >
-      <MobileVisitDetailPage />
+      <MobileVisitDetailPage key={`${workspaceId}/${visitId}`} />
     </Suspense>
   );
 }
@@ -290,7 +293,7 @@ function MobileVisitDetailPage() {
   const { t, locale } = useI18n();
   const {mutate} = useSWRConfig();
   const { data: objectDetail } = useFields(workspaceId, "service_visit");
-  const { data: recordCommands, mutate: mutateCommands } = useRecordCommands(
+  const { data: recordCommands, error: commandsError, isLoading: commandsLoading, mutate: mutateCommands } = useRecordCommands(
     workspaceId,
     "service_visit",
     visitId
@@ -308,13 +311,41 @@ function MobileVisitDetailPage() {
     serviceReports: [],
   });
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [timelineError, setTimelineError] = useState(false);
   const [workItem, setWorkItem] = useState<MyWorkItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lifecycleExecuting, setLifecycleExecuting] = useState<string | null>(null);
+  const [lifecycleToast, setLifecycleToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [actionSheet, setActionSheet] = useState<"more" | RecordCommandOption | null>(null);
+  const [commandReason, setCommandReason] = useState("");
+  const commandInFlight = useRef(false);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [dockHeight, setDockHeight] = useState(0);
+  const mounted = useRef(true);
+  const loadSequence = useRef(0);
+  const workSequence = useRef(0);
+
+  const clearVisitState = useCallback(() => {
+    loadSequence.current += 1;
+    workSequence.current += 1;
+    setLoading(false);
+    setRefreshing(false);
+    setVisit(null);
+    setVisitContext({ workOrder: null, technician: null, customer: null, contact: null, site: null, asset: null, scheduleEntry: null, serviceReports: [] });
+    setWorkItem(null);
+    setTimeline([]);
+    setTimelineError(false);
+    setActionSheet(null);
+    setCommandReason("");
+    setLifecycleToast(null);
+  }, []);
 
   const load = useCallback(
     async (isRefresh = false) => {
+      const sequence = ++loadSequence.current;
+      const current = () => mounted.current && sequence === loadSequence.current;
       try {
         if (isRefresh) {
           setRefreshing(true);
@@ -343,30 +374,39 @@ function MobileVisitDetailPage() {
           ).catch(() => null),
         ]);
 
+        if (!current()) return;
         if (!visitJson.success) {
           throw new Error(visitJson.error?.message ?? t("mobile.errorOccurred"));
         }
         const loadedVisit = visitJson.data ?? null;
+        const context = await loadVisitContext(workspaceId, visitId, loadedVisit);
+        if (!current()) return;
         setVisit(loadedVisit);
-        setVisitContext(await loadVisitContext(workspaceId, visitId, loadedVisit));
+        setVisitContext(context);
 
-        // Timeline may fail independently without blocking the visit view.
-        if (timelineJson?.success) {
-          const data = timelineJson.data as TimelineResponse;
-          setTimeline(data?.entries ?? []);
-        }
+        // A failed history read must not supply an old appointment fallback.
+        setTimelineError(!timelineJson?.success);
+        setTimeline(timelineJson?.success ? timelineJson.data?.entries ?? [] : []);
       } catch (e) {
+        if (!current()) return;
+        setActionSheet(null);
+        setCommandReason("");
+        if (e instanceof ApiFetchError && [401, 403, 404].includes(e.status)) clearVisitState();
         setError(e instanceof Error ? e.message : t("mobile.errorOccurred"));
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (current()) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [workspaceId, visitId, t, mutate]
+    [workspaceId, visitId, t, mutate, clearVisitState]
   );
 
   // Separate fetch for the linked work item — non-blocking.
   const loadWorkItem = useCallback(async () => {
+    const sequence = ++workSequence.current;
+    const current = () => mounted.current && sequence === workSequence.current;
     try {
       const json = await apiFetch<{
         success: boolean;
@@ -375,7 +415,8 @@ function MobileVisitDetailPage() {
         `/api/workspaces/${workspaceId}/my-work`,
         { cache: "no-store" }
       );
-      if (!json.success) return;
+      if (!current()) return;
+      if (!json.success) { setWorkItem(null); return; }
       const items: MyWorkItem[] = json.data?.items ?? [];
       // Find an active work item referencing this visit as its subject.
       const linked = items.find(
@@ -387,13 +428,20 @@ function MobileVisitDetailPage() {
       );
       setWorkItem(linked ?? null);
     } catch {
-      // Non-critical — the work-item link is optional.
+      // The entry is optional, but a failed read must not retain a stale link.
+      if (current()) setWorkItem(null);
     }
   }, [workspaceId, visitId]);
 
   useEffect(() => {
+    mounted.current = true;
     void load();
     void loadWorkItem();
+    return () => {
+      mounted.current = false;
+      loadSequence.current += 1;
+      workSequence.current += 1;
+    };
   }, [load, loadWorkItem]);
 
   // ── Visit lifecycle commands (v0.5.1 Spec §4.2) ──
@@ -405,39 +453,60 @@ function MobileVisitDetailPage() {
   // The mobile UI exposes these as contextual action buttons that call the
   // unified command API at /api/workspaces/{id}/commands/{commandType}.
 
-  const [lifecycleExecuting, setLifecycleExecuting] = useState<string | null>(null);
-  const [lifecycleToast, setLifecycleToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   const executeVisitCommand = useCallback(
-    async (option: RecordCommandOption) => {
-      if (!visit) return;
+    async (option: RecordCommandOption, reason?: string) => {
+      const allowed = recordCommands.find((command) => command.key === option.key);
+      if (!mounted.current || !visit || error || commandsError || !allowed || commandInFlight.current || (allowed.requiresReason && !reason?.trim())) return;
+      commandInFlight.current = true;
       setLifecycleExecuting(option.key);
       setLifecycleToast(null);
       try {
         const json = await apiPost<{ success: boolean; error?: { message: string } }>(
-          `/api/workspaces/${workspaceId}/commands/${option.key}`,
+          `/api/workspaces/${workspaceId}/commands/${allowed.key}`,
           {
+            ...allowed.input,
             aggregateId: visitId,
             expectedVersion: visit.aggregate_version ?? 1,
+            ...(reason?.trim() ? { reason: reason.trim(), completionReason: reason.trim() } : {}),
           }
         );
         if (!json.success) {
           throw new Error(json.error?.message ?? t("mobile.actionFailed"));
         }
         notifyWorkspaceDataChanged();
+        if (!mounted.current) return;
+        setActionSheet(null);
         setLifecycleToast({ type: "success", message: t("mobile.actionSuccess") });
-        await Promise.all([load(), mutateCommands()]);
+        await Promise.all([load(true), loadWorkItem(), mutateCommands()]);
       } catch (e) {
-        setLifecycleToast({
-          type: "error",
-          message: e instanceof Error ? e.message : t("mobile.actionFailed"),
-        });
+        if (!mounted.current) return;
+        if (e instanceof ApiFetchError && [401, 403, 404].includes(e.status)) {
+          clearVisitState();
+          setError(e.message);
+          void mutateCommands();
+        }
+        setLifecycleToast({ type: "error", message: e instanceof Error ? e.message : t("mobile.actionFailed") });
       } finally {
-        setLifecycleExecuting(null);
+        commandInFlight.current = false;
+        if (mounted.current) setLifecycleExecuting(null);
       }
     },
-    [visit, workspaceId, visitId, load, mutateCommands, t]
+    [visit, error, commandsError, recordCommands, workspaceId, visitId, load, loadWorkItem, mutateCommands, clearVisitState, t]
   );
+
+  const requestVisitCommand = (option: RecordCommandOption) => {
+    const allowed = recordCommands.find((command) => command.key === option.key);
+    if (!visit || error || commandsError || commandsLoading || !allowed || commandInFlight.current) return;
+    setLifecycleToast(null);
+    setCommandReason("");
+    if (allowed.requiresReason || commandTone(allowed) === "danger") {
+      setActionSheet(allowed);
+      return;
+    }
+    setActionSheet(null);
+    void executeVisitCommand(allowed);
+  };
 
   // ── Derived display values ──
 
@@ -450,16 +519,14 @@ function MobileVisitDetailPage() {
     t
   );
 
-  // Prefer the schedule-backed My Work appointment when present. Demo visit
-  // records may carry historical scheduled_* fields, while v0.5.1 Planning/My
-  // Work are current-date-safe through schedule entries.
+  // Prefer the current schedule. A work item's due_at is a deadline, so it
+  // must never become an appointment when scheduling context is unavailable.
   const timelineSchedule = timeline.find(
     (entry) => entry.metadata?.source === "schedule" && entry.metadata?.start_at
   );
   const scheduledStart = pickFirst(
     visitContext.scheduleEntry?.startAt,
     visitContext.scheduleEntry?.start_at,
-    workItem?.due_at,
     timelineSchedule?.metadata?.start_at,
     visit?.scheduled_start
   );
@@ -480,25 +547,10 @@ function MobileVisitDetailPage() {
   // Availability comes from the Workspace Command Contracts; weight and glyph
   // follow the declared intent / icon token, so a new visit command needs no
   // change here.
-  const lifecycleButtons = useMemo(() => {
-    if (!visit) return [];
-    return recordCommands.map((option) => {
-      const primary = commandPlacement(option) === "inline"
-        && commandTone(option) !== "danger"
-        && option.advancesSpine;
-      const tone = commandTone(option);
-      return {
-        option,
-        primary,
-        icon: resolveCommandIcon(option),
-        style: primary
-          ? (tone === "primary"
-            ? "bg-indigo-600 text-white active:bg-indigo-700"
-            : "bg-slate-900 text-white active:bg-slate-800")
-          : "border border-slate-200 bg-white text-slate-500 active:bg-slate-50",
-      };
-    });
-  }, [visit, recordCommands]);
+  const primaryCommand = recordCommands.find((option) =>
+    commandPlacement(option) === "inline" && commandTone(option) === "primary"
+  );
+  const moreCommands = recordCommands.filter((option) => option !== primaryCommand);
   const actualEnd = visit ? str(visit.actual_end) : "";
   const notes = visit ? str(visit.notes) : "";
   const outcome = visit ? str(visit.outcome) : "";
@@ -547,449 +599,342 @@ function MobileVisitDetailPage() {
 
   const hasCustomerContext = Boolean(customerName || contactName || contactPhone || contactEmail);
   const hasSiteContext = Boolean(siteName || siteAddress);
-  const hasAssetContext = Boolean(assetName);
+  const technicianAvatar = pickFirst(
+    visitContext.technician?.user_id_avatar_url,
+    visitContext.technician?.avatar_url,
+    str(visitContext.technician?.resource_id) &&
+      str(visitContext.technician?.resource_id) === str(visitContext.scheduleEntry?.resourceId ?? visitContext.scheduleEntry?.resource_id)
+      ? visitContext.scheduleEntry?.resourceAvatarUrl ?? visitContext.scheduleEntry?.resource_avatar_url
+      : ""
+  );
+  const showStartWork = Boolean(workItem && !(workItem.instance_id.startsWith("visit_execution:") && workItem.form_binding_id));
+  const hasMoreActions = showStartWork || moreCommands.length > 0;
+  const showDock = Boolean(visit && !loading && !error && (commandsLoading || commandsError || primaryCommand || hasMoreActions));
+  const pendingCommand = actionSheet && actionSheet !== "more"
+    ? recordCommands.find((option) => option.key === actionSheet.key) ?? null
+    : null;
+  const reasonPrompt = pendingCommand ? commandReasonPrompt(pendingCommand, t) : null;
+  const busy = Boolean(lifecycleExecuting || refreshing);
+  const PrimaryIcon = primaryCommand ? resolveCommandIcon(primaryCommand) : null;
+  const zh = locale === "zh";
+  const hasWorkDetails = Boolean(workOrderLabel || assetName || instructions || actualStart || outcome);
+
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock || !showDock) {
+      setDockHeight(0);
+      return;
+    }
+    const update = () => setDockHeight(Math.ceil(dock.getBoundingClientRect().height));
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [showDock]);
+
+  useEffect(() => {
+    setActionSheet(null);
+    setCommandReason("");
+    setLifecycleToast(null);
+  }, [workspaceId, visitId]);
+
+  useEffect(() => {
+    if (actionSheet && (!visit || error || commandsError || (actionSheet !== "more" && !commandsLoading && !pendingCommand))) {
+      setActionSheet(null);
+      setCommandReason("");
+    }
+  }, [actionSheet, visit, error, commandsError, commandsLoading, pendingCommand]);
+
+  const refresh = () => {
+    void load(true);
+    void loadWorkItem();
+    void mutateCommands();
+  };
 
   return (
-    <div className="flex min-h-[100dvh] flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => router.back()}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-600 active:bg-slate-100"
-            aria-label={t("mobile.visitBack")}
-          >
-            <ArrowLeft size={20} />
-          </button>
-          <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              {t("mobile.visitEyebrow")}
-            </p>
-            <h1 className="mt-0.5 truncate text-base font-bold text-slate-900">
-              {title}
-            </h1>
-          </div>
-          <button
-            onClick={() => void load(true)}
-            disabled={refreshing}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 active:bg-slate-200"
-            aria-label={t("workspace.refresh")}
-          >
-            {refreshing ? (
-              <Loader2 size={18} className="animate-spin" />
-            ) : (
-              <RefreshCw size={18} />
-            )}
-          </button>
-        </div>
+    <div className={styles.page} style={{ "--visit-dock-height": `${dockHeight}px` } as CSSProperties}>
+      <header className={`sticky ${styles.header}`}>
+        <button type="button" onClick={() => {
+          if (window.history.length > 1) router.back();
+          else router.replace(`/m/w/${workspaceId}`);
+        }} className={styles.backButton} aria-label={t("mobile.visitBack")}>
+          <ArrowLeft size={19} aria-hidden />
+          <span>{t("mobile.visitBack")}</span>
+        </button>
+        <button type="button" onClick={refresh} disabled={busy} className={styles.iconButton} aria-label={t("workspace.refresh")}>
+          {refreshing ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <RefreshCw size={18} aria-hidden />}
+        </button>
       </header>
 
-      {/* Body */}
-      <div className="flex-1 px-4 py-4">
+      <div className={styles.content}>
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-20">
-            <Loader2 size={28} className="animate-spin text-slate-400" />
-            <p className="mt-3 text-xs text-slate-400">{t("mobile.loading")}</p>
+          <div className={styles.pageState} role="status">
+            <Loader2 size={28} className="animate-spin" aria-hidden />
+            <p>{t("mobile.loading")}</p>
           </div>
         ) : error ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-20">
-            <AlertTriangle size={28} className="text-red-400" />
-            <p className="text-center text-sm text-red-600">{error}</p>
-            <button
-              onClick={() => void load()}
-              className="flex min-h-[44px] items-center rounded-lg border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 active:bg-slate-100"
-            >
-              {t("mobile.retry")}
-            </button>
+          <div className={styles.pageState} role="alert">
+            <AlertTriangle size={28} aria-hidden />
+            <p>{error}</p>
+            <button type="button" onClick={() => void load()} className={styles.secondaryButton}>{t("mobile.retry")}</button>
           </div>
         ) : !visit ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-20">
-            <AlertCircle size={28} className="text-slate-400" />
-            <p className="text-sm text-slate-500">{t("mobile.visitNotFound")}</p>
-            <button
-              onClick={() => router.push(`/m/w/${workspaceId}`)}
-              className="flex min-h-[44px] items-center rounded-lg border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 active:bg-slate-100"
-            >
-              {t("mobile.tabToday")}
-            </button>
+          <div className={styles.pageState}>
+            <AlertCircle size={28} aria-hidden />
+            <p>{t("mobile.visitNotFound")}</p>
+            <Link href={`/m/w/${workspaceId}`} className={styles.secondaryButton}>{t("mobile.todayTitle")}</Link>
           </div>
         ) : (
-          <div className="space-y-4">
-            {/* Status & appointment card */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center gap-2">
-                <span className={`h-2.5 w-2.5 rounded-full ${statusPresentation.dotClass}`} />
-                <span
-                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusPresentation.badgeClass}`}
-                >
-                  {statusPresentation.label}
-                </span>
-              </div>
-
-              <dl className="mt-3 space-y-2.5">
-                {/* Appointment time */}
-                <div className="flex items-start gap-3">
-                  <dt className="flex w-28 shrink-0 items-center gap-1.5 text-xs text-slate-400">
-                    <Calendar size={12} />
-                    {t("mobile.visitAppointment")}
-                  </dt>
-                  <dd className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                    {scheduledStart ? (
-                      <>
-                        <span className="block">{formatDateLabel(scheduledStart, locale)}</span>
-                        <span className="text-slate-500">
-                          {formatTime(scheduledStart)}
-                          {scheduledEnd ? ` – ${formatTime(scheduledEnd)}` : ""}
-                        </span>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </dd>
-                </div>
-
-                {/* Actual times */}
-                {actualStart && (
-                  <div className="flex items-start gap-3">
-                    <dt className="flex w-28 shrink-0 items-center gap-1.5 text-xs text-slate-400">
-                      <Clock size={12} />
-                      {t("mobile.visitActualTime")}
-                    </dt>
-                    <dd className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                      {formatTime(actualStart)}
-                      {actualEnd ? ` – ${formatTime(actualEnd)}` : ""}
-                    </dd>
-                  </div>
-                )}
-
-                {/* Technician — never print raw resource/user IDs */}
-                {technicianName && (
-                  <div className="flex items-start gap-3">
-                    <dt className="flex w-28 shrink-0 items-center gap-1.5 text-xs text-slate-400">
-                      <User size={12} />
-                      {t("mobile.visitTechnician")}
-                    </dt>
-                    <dd className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
-                      {technicianName}
-                    </dd>
-                  </div>
-                )}
-
-                {/* Related work order — title or number only, never raw id */}
-                {workOrderLabel && (
-                  <div className="flex items-start gap-3">
-                    <dt className="flex w-28 shrink-0 items-center gap-1.5 text-xs text-slate-400">
-                      <ClipboardList size={12} />
-                      {t("mobile.visitWorkOrder")}
-                    </dt>
-                    <dd className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                      {workOrderLabel}
-                    </dd>
-                  </div>
-                )}
-              </dl>
+          <>
+            <div className={styles.eyebrow}>
+              <span>{t("mobile.visitEyebrow")}</span>
+              <span className={`${styles.status} ${statusPresentation.badgeClass}`}>
+                <span className={`${styles.statusDot} ${statusPresentation.dotClass}`} aria-hidden />
+                {statusPresentation.label}
+              </span>
             </div>
+            <h1 className={styles.title}>{title}</h1>
 
-            <VisitFieldRecords key={workspaceId + "/" + visitId} workspaceId={workspaceId} visitId={visitId} technicianUserId={str(visitContext.technician?.user_id)} />
-
-            {/* Start work execution link */}
-            {workItem && !(workItem.instance_id.startsWith("visit_execution:") && workItem.form_binding_id) && (
-              <Link
-                href={`/m/w/${workspaceId}/work/${workItem.id}`}
-                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm active:bg-indigo-700"
-              >
-                <span className="flex items-center gap-2">
-                  <PlayCircle size={18} />
-                  {t("mobile.visitStartWork")}
-                </span>
-                <ChevronRight size={18} />
-              </Link>
-            )}
-
-            {/* Visit lifecycle command buttons (v0.5.1 Spec §4.2) */}
-            {lifecycleButtons.length > 0 && (
-              <div className="space-y-2">
-                {lifecycleButtons
-                  .filter((btn) => btn.primary)
-                  .map((btn) => {
-                  const Icon = btn.icon;
-                  const isExecuting = lifecycleExecuting === btn.option.key;
-                  return (
-                    <button
-                      key={btn.option.key}
-                      onClick={() => void executeVisitCommand(btn.option)}
-                      disabled={!!lifecycleExecuting}
-                      className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold shadow-sm transition active:scale-[0.98] disabled:opacity-50 ${btn.style}`}
-                    >
-                      {isExecuting ? (
-                        <Loader2 size={18} className="animate-spin" />
-                      ) : (
-                        <Icon size={18} />
-                      )}
-                      {commandLabel(btn.option, t)}
-                    </button>
-                  );
-                })}
-                {lifecycleButtons
-                  .filter((btn) => !btn.primary)
-                  .map((btn) => {
-                  const Icon = btn.icon;
-                  const isExecuting = lifecycleExecuting === btn.option.key;
-                  return (
-                    <button
-                      key={btn.option.key}
-                      onClick={() => void executeVisitCommand(btn.option)}
-                      disabled={!!lifecycleExecuting}
-                      className={`flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition active:scale-[0.98] disabled:opacity-50 ${btn.style}`}
-                    >
-                      {isExecuting ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Icon size={14} />
-                      )}
-                      {commandLabel(btn.option, t)}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Lifecycle toast */}
-            {lifecycleToast && (
-              <div
-                className={`fixed left-1/2 top-4 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold text-white shadow-lg ${
-                  lifecycleToast.type === "success" ? "bg-green-600" : "bg-red-600"
-                }`}
-                style={{ top: "calc(env(safe-area-inset-top) + 16px)" }}
-              >
-                {lifecycleToast.type === "success" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-                {lifecycleToast.message}
-              </div>
-            )}
-
-            {/* Customer / contact context */}
-            {hasCustomerContext && (
-              <ContextCard
-                icon={Building2}
-                title={t("mobile.visitCustomerContext")}
-              >
-                {customerName && (
-                  <ContextRow label={t("mobile.visitCustomer")}>
-                    {customerName}
-                  </ContextRow>
-                )}
-                {contactName && (
-                  <ContextRow label={t("mobile.visitContact")}>
-                    {contactName}
-                  </ContextRow>
-                )}
-                {contactPhone && (
-                  <a
-                    href={`tel:${contactPhone}`}
-                    className="flex min-h-[44px] items-center gap-2 rounded-lg px-3 -mx-3 text-sm font-medium text-indigo-600 active:bg-indigo-50"
-                  >
-                    <Phone size={14} />
-                    {contactPhone}
-                  </a>
-                )}
-                {contactEmail && (
-                  <a
-                    href={`mailto:${contactEmail}`}
-                    className="flex min-h-[44px] items-center gap-2 rounded-lg px-3 -mx-3 text-sm font-medium text-indigo-600 active:bg-indigo-50"
-                  >
-                    <Mail size={14} />
-                    {contactEmail}
-                  </a>
-                )}
-              </ContextCard>
-            )}
-
-            {/* Site context */}
-            {hasSiteContext && (
-              <ContextCard
-                icon={MapPin}
-                title={t("mobile.visitSiteContext")}
-              >
-                {siteName && (
-                  <ContextRow label={t("mobile.visitSiteName")}>
-                    {siteName}
-                  </ContextRow>
+            {(hasCustomerContext || hasSiteContext) && (
+              <section className={`${styles.card} ${styles.customerCard}`} aria-label={`${t("mobile.visitCustomerContext")} · ${t("mobile.visitSiteContext")}`}>
+                {(customerName || siteName) && (
+                  <div className={styles.customerHeading}>
+                    <span className={styles.customerGlyph}><Building2 size={18} aria-hidden /></span>
+                    <div>
+                      <h2 className={styles.customerName}>{customerName || siteName}</h2>
+                      {customerName && siteName && <p className={styles.siteName}>{siteName}</p>}
+                    </div>
+                  </div>
                 )}
                 {siteAddress && (
-                  <ContextRow label={t("mobile.visitSiteAddress")}>
-                    {siteAddress}
-                  </ContextRow>
+                  <div className={styles.address}>
+                    <MapPin size={17} aria-hidden />
+                    <p>{siteAddress}</p>
+                  </div>
                 )}
-              </ContextCard>
+                {(contactName || contactPhone || contactEmail) && (
+                  <div className={styles.contact}>
+                    <div className={styles.contactIdentity}>
+                      <p className={styles.label}>{t("mobile.visitContact")}</p>
+                      {contactName && <p className={styles.contactName}>{contactName}</p>}
+                    </div>
+                    {contactPhone && <a href={`tel:${contactPhone}`} className={styles.contactAction} aria-label={`${zh ? "致电" : "Call"} ${contactName || contactPhone}: ${contactPhone}`} title={contactPhone}><Phone size={18} aria-hidden /></a>}
+                    {contactEmail && <a href={`mailto:${contactEmail}`} className={styles.contactAction} aria-label={`${zh ? "发送邮件" : "Email"} ${contactName || contactEmail}: ${contactEmail}`} title={contactEmail}><Mail size={18} aria-hidden /></a>}
+                  </div>
+                )}
+              </section>
             )}
 
-            {/* Asset context */}
-            {hasAssetContext && (
-              <ContextCard
-                icon={Wrench}
-                title={t("mobile.visitAsset")}
-              >
-                <ContextRow label={t("mobile.visitAssetName")}>
-                  {assetName}
-                </ContextRow>
-              </ContextCard>
-            )}
-
-            {/* Instructions */}
-            {instructions && (
-              <ContextCard
-                icon={FileText}
-                title={t("mobile.visitInstructions")}
-              >
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-600">
-                  {instructions}
-                </p>
-              </ContextCard>
-            )}
-
-            {/* Outcome */}
-            {outcome && (
-              <ContextCard
-                icon={CheckCircle2}
-                title={t("mobile.visitOutcome")}
-              >
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-600">
-                  {outcome}
-                </p>
-              </ContextCard>
-            )}
-
-            {/* Service reports / evidence */}
-            {visitContext.serviceReports.length > 0 && (
-              <ContextCard
-                icon={FileText}
-                title={t("workspace.nav.objectServiceReport")}
-              >
-                <div className="space-y-3">
-                  {visitContext.serviceReports.map((report) => {
-                    const photos = str(report.photos)
-                      .split(",")
-                      .map((p) => p.trim())
-                      .filter(Boolean);
-                    return (
-                      <div
-                        key={str(report.id)}
-                        className="rounded-lg border border-slate-100 bg-slate-50 p-3"
-                      >
-                        <p className="text-sm font-bold text-slate-800">
-                          {pickFirst(report.summary, t("workspace.nav.objectServiceReport"))}
-                        </p>
-                        {report.resolution && (
-                          <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-slate-600">
-                            {str(report.resolution)}
-                          </p>
-                        )}
-                        <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-500">
-                          {report.customer_signature && (
-                            <span className="rounded-full bg-white px-2 py-1">
-                              {t("mobile.visitContact")}: {str(report.customer_signature)}
-                            </span>
-                          )}
-                          {photos.length > 0 && (
-                            <span className="rounded-full bg-white px-2 py-1">
-                              {t("forms.blockEvidence")}: {photos.length}
-                            </span>
-                          )}
-                          {report.completed_at && (
-                            <span className="rounded-full bg-white px-2 py-1">
-                              {formatDateTime(str(report.completed_at), locale)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+            <section className={`${styles.card} ${styles.appointmentCard}`} aria-label={t("mobile.visitAppointment")}>
+              <div className={styles.infoRow}>
+                <span className={styles.infoIcon}><Calendar size={20} aria-hidden /></span>
+                <div className={styles.infoContent}>
+                  <p className={styles.label}>{t("mobile.visitAppointment")}</p>
+                  {scheduledStart ? (
+                    <div className={styles.appointment}>
+                      <time className={styles.infoValue} dateTime={scheduledStart}>{formatDateLabel(scheduledStart, locale)}</time>
+                      <span className={styles.appointmentTime}>
+                        {formatTime(scheduledStart)}
+                        {scheduledEnd && <> – {!sameCalendarDay(scheduledStart, scheduledEnd) && `${formatDateLabel(scheduledEnd, locale)} `}{formatTime(scheduledEnd)}</>}
+                      </span>
+                    </div>
+                  ) : <p className={styles.infoValue}>—</p>}
                 </div>
-              </ContextCard>
-            )}
-
-            {/* Service history / timeline */}
-            <div>
-              <div className="mb-3 flex items-center gap-2 px-1">
-                <History size={16} className="text-slate-400" />
-                <h2 className="text-sm font-bold text-slate-700">
-                  {t("mobile.visitServiceHistory")}
-                </h2>
               </div>
-
-              {timeline.length === 0 ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-                  <p className="text-xs text-slate-400">
-                    {t("mobile.visitNoHistory")}
-                  </p>
-                </div>
-              ) : (
-                <div className="relative">
-                  {/* Vertical line */}
-                  <div className="absolute bottom-0 left-[7px] top-2 w-0.5 bg-slate-200" />
-                  <ol className="space-y-3">
-                    {timeline.map((entry) => {
-                      const actorName = toTimelineActor(entry, visitContext.technician, technicianName, locale);
-                      const scheduleRange = toTimelineRange(entry, locale);
-                      return <li key={entry.id} className="relative pl-8">
-                        <div className="absolute left-0 top-1.5 h-4 w-4 rounded-full border-2 border-white bg-slate-300" />
-                        <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="min-w-0 flex-1 break-words text-xs font-semibold text-slate-700">
-                              {toTimelineSummary(entry, locale)}
-                            </p>
-                            <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-400">
-                              {toTimelineSourceLabel(entry)}
-                            </span>
-                          </div>
-                          {scheduleRange && (
-                            <p className="mt-1 text-xs text-slate-600">{scheduleRange}</p>
-                          )}
-                          <p className="mt-1 text-[11px] text-slate-400">
-                            {formatDateTime(entry.occurred_at, locale)}
-                            {actorName ? ` · ${actorName}` : ""}
-                          </p>
-                        </div>
-                      </li>;
-                    })}
-                  </ol>
+              {technicianName && (
+                <div className={styles.infoRow}>
+                  <span className={styles.infoIcon}><UserAvatar name={technicianName} avatarUrl={technicianAvatar} size="md" className={styles.avatar} /></span>
+                  <div className={styles.infoContent}>
+                    <p className={styles.label}>{t("mobile.visitTechnician")}</p>
+                    <p className={styles.infoValue}>{technicianName}</p>
+                  </div>
                 </div>
               )}
-            </div>
-          </div>
+            </section>
+
+            <FieldRecordsSection key={`${workspaceId}/${visitId}`} workspaceId={workspaceId} visitId={visitId} technicianUserId={str(visitContext.technician?.user_id)} />
+
+            {hasWorkDetails && (
+              <VisitSection id="visit-work-details" icon={FileText} title={zh ? "作业详情" : "Work details"} subtitle={[str(visitContext.workOrder?.work_order_number), assetName].filter(Boolean).join(" · ")}>
+                <dl className={styles.detailsList}>
+                  {workOrderLabel && (
+                    <div>
+                      <dt>{t("mobile.visitWorkOrder")}</dt>
+                      <dd>{visitContext.workOrder?.id
+                        ? <Link href={`/m/w/${encodeURIComponent(workspaceId)}/work-orders/${encodeURIComponent(str(visitContext.workOrder.id))}`}>{workOrderLabel}<ChevronRight size={14} aria-hidden /></Link>
+                        : workOrderLabel}</dd>
+                    </div>
+                  )}
+                  {assetName && <div><dt>{t("mobile.visitAsset")}</dt><dd>{assetName}</dd></div>}
+                  {instructions && <div><dt>{t("mobile.visitInstructions")}</dt><dd className={styles.bodyCopy}>{instructions}</dd></div>}
+                  {actualStart && <div><dt>{t("mobile.visitActualTime")}</dt><dd>{formatDateLabel(actualStart, locale)} · {formatTime(actualStart)}{actualEnd && <> – {!sameCalendarDay(actualStart, actualEnd) && `${formatDateLabel(actualEnd, locale)} `}{formatTime(actualEnd)}</>}</dd></div>}
+                  {outcome && <div><dt>{t("mobile.visitOutcome")}</dt><dd className={styles.bodyCopy}>{outcome}</dd></div>}
+                </dl>
+              </VisitSection>
+            )}
+
+            {visitContext.serviceReports.length > 0 && (
+              <VisitSection id="visit-service-reports" icon={FileText} title={t("workspace.nav.objectServiceReport")} subtitle={zh ? `${visitContext.serviceReports.length} 份报告` : `${visitContext.serviceReports.length} ${visitContext.serviceReports.length === 1 ? "report" : "reports"}`}>
+                <div className={styles.reports}>
+                  {visitContext.serviceReports.map((report) => {
+                    const photos = str(report.photos).split(",").map((photo) => photo.trim()).filter(Boolean);
+                    return <article key={str(report.id)} className={styles.report}>
+                      <h3>{pickFirst(report.summary, t("workspace.nav.objectServiceReport"))}</h3>
+                      {report.resolution && <p className={styles.bodyCopy}>{str(report.resolution)}</p>}
+                      <div className={styles.reportMeta}>
+                        {report.customer_signature && <span>{t("mobile.visitContact")}: {str(report.customer_signature)}</span>}
+                        {photos.length > 0 && <span>{t("forms.blockEvidence")}: {photos.length}</span>}
+                        {report.completed_at && <time dateTime={str(report.completed_at)}>{formatDateTime(str(report.completed_at), locale)}</time>}
+                      </div>
+                    </article>;
+                  })}
+                </div>
+              </VisitSection>
+            )}
+
+            <VisitSection id="visit-service-history" icon={History} title={t("mobile.visitServiceHistory")} subtitle={timelineError ? (zh ? "暂时无法读取历史" : "History could not be loaded") : timeline.length ? (zh ? `${timeline.length} 条记录` : `${timeline.length} ${timeline.length === 1 ? "event" : "events"}`) : t("mobile.visitNoHistory")}>
+              {timelineError ? <div className={styles.sectionError} role="status"><p>{zh ? "无法读取服务历史。" : "Service history could not be loaded."}</p><button type="button" onClick={refresh} disabled={busy} className={styles.secondaryButton}>{t("mobile.retry")}</button></div>
+                : timeline.length === 0 ? <p className={styles.emptyCopy}>{t("mobile.visitNoHistory")}</p>
+                : <ol className={styles.timeline}>{timeline.map((entry) => {
+                  const actorName = toTimelineActor(entry, visitContext.technician, technicianName, locale);
+                  const scheduleRange = toTimelineRange(entry, locale);
+                  return <li key={entry.id}>
+                    <span className={styles.timelineDot} aria-hidden><CheckCircle2 size={13} /></span>
+                    <div className={styles.timelineContent}>
+                      <div className={styles.timelineHeading}><p>{toTimelineSummary(entry, locale)}</p><span>{toTimelineSourceLabel(entry)}</span></div>
+                      {scheduleRange && <p className={styles.timelineRange}>{scheduleRange}</p>}
+                      <p className={styles.timelineTime}><time dateTime={entry.occurred_at}>{formatDateTime(entry.occurred_at, locale)}</time>{actorName ? ` · ${actorName}` : ""}</p>
+                    </div>
+                  </li>;
+                })}</ol>}
+            </VisitSection>
+          </>
         )}
       </div>
+
+      {showDock && (
+        <div ref={dockRef} className={styles.actionDock} role="region" aria-label={t("mobile.workItemActions")}>
+          {commandsError ? <div className={styles.dockMessage} role="status"><p>{zh ? "暂时无法读取可用操作。" : "Visit actions could not be loaded."}</p><button type="button" onClick={() => void mutateCommands()} className={styles.secondaryButton}>{t("mobile.retry")}</button></div>
+            : commandsLoading ? <p className={styles.dockLoading} role="status"><Loader2 size={18} className="animate-spin" aria-hidden />{t("mobile.loading")}</p>
+            : <>
+              {primaryCommand && PrimaryIcon && <button type="button" className={styles.primaryButton} onClick={() => requestVisitCommand(primaryCommand)} disabled={busy} data-command={primaryCommand.key}>
+                {lifecycleExecuting === primaryCommand.key ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <PrimaryIcon size={18} aria-hidden />}
+                <span>{commandLabel(primaryCommand, t)}</span>
+              </button>}
+              {hasMoreActions && <button type="button" className={primaryCommand ? styles.moreButton : styles.moreOnlyButton} onClick={() => { setLifecycleToast(null); setActionSheet("more"); }} disabled={busy} aria-label={t("workspace.moreActions")} aria-haspopup="dialog" aria-expanded={Boolean(actionSheet)}>
+                <MoreHorizontal size={21} aria-hidden />{!primaryCommand && <span>{t("workspace.moreActions")}</span>}
+              </button>}
+            </>}
+        </div>
+      )}
+
+      {lifecycleToast && !actionSheet && <div className={`${styles.feedback} ${lifecycleToast.type === "error" ? styles.feedbackError : ""}`} role={lifecycleToast.type === "error" ? "alert" : "status"}>
+        {lifecycleToast.type === "success" ? <CheckCircle2 size={17} aria-hidden /> : <AlertTriangle size={17} aria-hidden />}
+        <p>{lifecycleToast.message}</p>
+        <button type="button" onClick={() => setLifecycleToast(null)} aria-label={t("workspace.dismiss")}><X size={17} aria-hidden /></button>
+      </div>}
+
+      {actionSheet && <VisitBottomSheet title={pendingCommand ? commandLabel(pendingCommand, t) : (zh ? "上门操作" : "Visit actions")} closeLabel={zh ? "关闭" : "Close"} busy={Boolean(lifecycleExecuting)} onClose={() => { setActionSheet(null); setCommandReason(""); }}>
+        {pendingCommand ? (
+          <form onSubmit={(event) => { event.preventDefault(); void executeVisitCommand(pendingCommand, commandReason); }} className={styles.confirmForm}>
+            <p className={styles.bodyCopy}>{zh ? "请确认后继续此操作。" : "Please confirm before continuing."}</p>
+            {reasonPrompt && <div className={styles.reasonField}><label htmlFor="visit-command-reason">{reasonPrompt}</label><textarea id="visit-command-reason" value={commandReason} onChange={(event) => setCommandReason(event.target.value)} required rows={4} autoFocus disabled={Boolean(lifecycleExecuting)} /></div>}
+            {lifecycleToast?.type === "error" && <p className={styles.confirmError} role="alert">{lifecycleToast.message}</p>}
+            <div className={styles.confirmActions}>
+              <button type="button" className={styles.secondaryButton} onClick={() => { setActionSheet(null); setCommandReason(""); }} disabled={Boolean(lifecycleExecuting)}>{t("workspace.cancel")}</button>
+              <button type="submit" className={`${styles.primaryButton} ${commandTone(pendingCommand) === "danger" ? styles.dangerButton : ""}`} disabled={Boolean(lifecycleExecuting || commandsError || (pendingCommand.requiresReason && !commandReason.trim()))}>
+                {lifecycleExecuting && <Loader2 size={17} className="animate-spin" aria-hidden />}{commandLabel(pendingCommand, t)}
+              </button>
+            </div>
+          </form>
+        ) : <div className={styles.sheetActions}>
+          {showStartWork && workItem && <Link href={`/m/w/${encodeURIComponent(workspaceId)}/work/${encodeURIComponent(workItem.id)}`} className={styles.sheetAction} onClick={() => setActionSheet(null)}><PlayCircle size={18} aria-hidden /><span>{t("mobile.visitStartWork")}</span><ChevronRight size={16} aria-hidden /></Link>}
+          {moreCommands.map((option) => {
+            const Icon = resolveCommandIcon(option);
+            return <button type="button" key={option.key} onClick={() => requestVisitCommand(option)} disabled={busy || Boolean(commandsError)} className={`${styles.sheetAction} ${commandTone(option) === "danger" ? styles.dangerAction : ""}`} data-command={option.key}><Icon size={18} aria-hidden /><span>{commandLabel(option, t)}</span></button>;
+          })}
+        </div>}
+      </VisitBottomSheet>}
     </div>
   );
 }
 
-// ── Reusable context card ──
-
-interface ContextCardProps {
-  icon: typeof Building2;
-  title: string;
-  children: React.ReactNode;
+function VisitSection({ id, icon: Icon, title, subtitle, children }: {
+  id: string; icon: typeof Building2; title: string; subtitle?: string; children: ReactNode;
+}) {
+  return <details id={id} className={`${styles.card} ${styles.section}`}>
+    <summary><span className={styles.sectionGlyph}><Icon size={18} aria-hidden /></span><span className={styles.sectionHeading}><h2>{title}</h2>{subtitle && <span className={styles.sectionSubtitle}>{subtitle}</span>}</span><ChevronDown size={16} className={styles.chevron} aria-hidden /></summary>
+    <div className={styles.sectionBody}>{children}</div>
+  </details>;
 }
 
-function ContextCard({ icon: Icon, title, children }: ContextCardProps) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="mb-3 flex items-center gap-2">
-        <Icon size={16} className="text-slate-400" />
-        <h3 className="text-sm font-bold text-slate-700">{title}</h3>
-      </div>
-      <div className="space-y-2">{children}</div>
-    </div>
+function FieldRecordsSection({ workspaceId, visitId, technicianUserId }: { workspaceId: string; visitId: string; technicianUserId: string }) {
+  const { locale, t } = useI18n();
+  const zh = locale === "zh";
+  // The existing renderer uses the same SWR key, so the summary and full
+  // receipt share one permission-checked response and its loading/error state.
+  const { data, error, isLoading } = useSWR<{ requirements: { id: string }[] }>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/service-visits/${encodeURIComponent(visitId)}/execution`,
   );
+  const [expanded, setExpanded] = useState<boolean | undefined>();
+  const count = data?.requirements.length;
+  const subtitle = error ? (zh ? "暂时无法读取现场记录" : "Field record could not be loaded")
+    : isLoading || count === undefined ? t("mobile.loading")
+    : count === 0 ? (zh ? "未分派表单" : "No form assigned")
+    : zh ? `${count} 份表单` : `${count} ${count === 1 ? "form" : "forms"}`;
+  return <details id="visit-field-records" className={`${styles.card} ${styles.section}`} open={expanded ?? Boolean(error || count)} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary><span className={styles.sectionGlyph}><ClipboardList size={18} aria-hidden /></span><span className={styles.sectionHeading}><h2>{zh ? "现场记录" : "Field record"}</h2><span className={styles.sectionSubtitle}>{subtitle}</span></span><ChevronDown size={16} className={styles.chevron} aria-hidden /></summary>
+    <div className={`${styles.sectionBody} ${styles.fieldRecordContent}`}><VisitFieldRecords workspaceId={workspaceId} visitId={visitId} technicianUserId={technicianUserId} /></div>
+  </details>;
 }
 
-function ContextRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start gap-3">
-      <dt className="w-20 shrink-0 text-xs text-slate-400">{label}</dt>
-      <dd className="min-w-0 flex-1 text-sm font-medium text-slate-700">
-        {children}
-      </dd>
-    </div>
-  );
+// Reuse the native modal-dialog approach already used by Planning's
+// AppointmentDetails. Native modality makes the background inert; the local
+// keyboard loop, scroll lock and cleanup preserve mobile and keyboard focus.
+function VisitBottomSheet({ title, closeLabel, busy, onClose, children }: {
+  title: string; closeLabel: string; busy: boolean; onClose: () => void; children: ReactNode;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousFocus = document.activeElement;
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousRootOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousRootOverflow;
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, []);
+  return <dialog ref={dialogRef} className={styles.sheet} aria-labelledby={titleId} aria-busy={busy}
+    onCancel={(event) => { event.preventDefault(); if (!busy) closeRef.current(); }}
+    onClick={(event) => {
+      if (busy || event.target !== event.currentTarget) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeRef.current();
+    }}
+    onKeyDown={(event) => {
+      if (event.key !== "Tab") return;
+      const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], textarea:not(:disabled), input:not(:disabled), [tabindex="0"]')).filter((element) => element.getClientRects().length > 0);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (!first) { event.preventDefault(); return; }
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }}>
+    <div className={styles.sheetHandle} aria-hidden />
+    <header className={styles.sheetHeader}><h2 id={titleId}>{title}</h2><button type="button" onClick={onClose} disabled={busy} aria-label={closeLabel} className={styles.iconButton}><X size={19} aria-hidden /></button></header>
+    {children}
+  </dialog>;
 }

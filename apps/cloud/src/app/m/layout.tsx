@@ -5,6 +5,7 @@ import { useParams, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
   Building2,
+  BriefcaseBusiness,
   Calendar,
   Circle,
   ClipboardList,
@@ -18,6 +19,7 @@ import {
 import { useI18n } from "@/i18n/locale-provider";
 import { apiFetch } from "@/lib/api-fetch";
 import { initPerformanceMeasurement } from "@/lib/performance";
+import styles from "./layout.module.css";
 
 // Bump this when sw.js cache policy changes to force a clean update.
 const SW_PATH = "/sw.js";
@@ -195,8 +197,10 @@ export default function MobileLayout({
   // Tabs are only relevant inside a workspace context.
   // On /m (entry) and the legacy unscoped /m/account entry there is no bottom nav.
   // Workspace account settings live under /m/w/:workspaceId/account.
-  // A visit form has its own sticky submit action and a back button.
-  const showBottomNav = Boolean(workspaceId) && !/\/work\/[^/]+\/form\/?$/.test(pathname);
+  // Visit details and field forms have a focused action dock and a back entry.
+  const hasExecutionDock = /\/work\/[^/]+\/form\/?$/.test(pathname)
+    || /\/visits\/[^/]+\/?$/.test(pathname);
+  const showBottomNav = Boolean(workspaceId) && !hasExecutionDock;
 
   interface TabDef {
     key: string;
@@ -206,7 +210,12 @@ export default function MobileLayout({
     matchPrefix: string;
   }
 
-  const configuredTabs = buildMobileTabs(workspaceId, mobileNavigation);
+  const workspaceRoot = `/m/w/${workspaceId}`;
+  const configuredTabs = buildMobileTabs(workspaceId, mobileNavigation).map((tab) =>
+    tab.href === workspaceRoot
+      ? { ...tab, label: t("myWork.title"), icon: BriefcaseBusiness }
+      : tab
+  );
   const primaryTabs = configuredTabs.slice(0, 3);
   const hasExplore = configuredTabs.length > primaryTabs.length;
   const tabs: TabDef[] = [
@@ -232,7 +241,7 @@ export default function MobileLayout({
   ];
 
   return (
-    <div className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-slate-50">
+    <div className={`${styles.shell} mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col`}>
       {/* Offline banner — thin, non-intrusive bar at the top (v0.5.1 Spec §5.6) */}
       {isOffline && (
         <div
@@ -280,7 +289,9 @@ export default function MobileLayout({
         style={{
           "--runory-mobile-status-height": `${(Number(isOffline) + Number(updateAvailable)) * 34}px`,
           paddingTop: "calc(env(safe-area-inset-top) + var(--runory-mobile-status-height))",
-          paddingBottom: showBottomNav ? "calc(env(safe-area-inset-bottom) + 72px)" : "env(safe-area-inset-bottom)",
+          paddingBottom: showBottomNav ? "calc(env(safe-area-inset-bottom) + 78px)" : "env(safe-area-inset-bottom)",
+          paddingLeft: "env(safe-area-inset-left)",
+          paddingRight: "env(safe-area-inset-right)",
         } as CSSProperties}
       >
         {children}
@@ -289,44 +300,38 @@ export default function MobileLayout({
       {/* Bottom navigation — only visible inside a workspace */}
       {showBottomNav && (
         <nav
-          className="fixed bottom-0 left-1/2 z-50 w-full max-w-[480px] -translate-x-1/2 border-t border-slate-200 bg-white/95 backdrop-blur-md"
+          className={`${styles.navigation} fixed bottom-0 left-1/2 z-50 w-full max-w-[480px] -translate-x-1/2`}
           style={{
             paddingBottom: "env(safe-area-inset-bottom)",
+            paddingLeft: "env(safe-area-inset-left)",
+            paddingRight: "env(safe-area-inset-right)",
           }}
           aria-label={t("common.mobileNavigation")}
         >
           <div className="flex items-stretch justify-around">
             {tabs.map((tab) => {
               const Icon = tab.icon;
-              // Today tab is active when pathname starts with its prefix but
-              // does NOT match the more-specific schedule/work-orders prefixes.
-              const isTodayTab = tab.matchPrefix === `/m/w/${workspaceId}`;
-              const isActive = isTodayTab
-                ? pathname === tab.matchPrefix || (pathname.startsWith(`${tab.matchPrefix}/`) &&
-                    !pathname.startsWith(`/m/w/${workspaceId}/schedule`) &&
-                    !pathname.startsWith(`/m/w/${workspaceId}/work-orders`) &&
-                    !pathname.startsWith(`/m/w/${workspaceId}/visits`) &&
-                    !pathname.startsWith(`/m/w/${workspaceId}/account`))
-                : pathname === tab.matchPrefix || pathname.startsWith(`${tab.matchPrefix}`);
+              // The assigned queue must not also highlight on Customers,
+              // Quotes or Explore. Overflow destinations belong to Explore.
+              const matchesRoute = (prefix: string) =>
+                pathname === prefix || pathname.startsWith(`${prefix}/`);
+              const isMyWorkTab = tab.matchPrefix === workspaceRoot;
+              const isActive = isMyWorkTab
+                ? pathname === workspaceRoot || pathname.startsWith(`${workspaceRoot}/work/`)
+                : matchesRoute(tab.matchPrefix) || (tab.key === "explore" &&
+                    configuredTabs.slice(primaryTabs.length).some((item) => matchesRoute(item.matchPrefix)));
 
               return (
                 <Link
                   key={tab.key}
                   href={tab.href}
-                  className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-1 py-2 transition ${
-                    isActive
-                      ? "text-indigo-600"
-                      : "text-slate-400 hover:text-slate-600"
-                  }`}
+                  className={`${styles.tab} ${isActive ? styles.activeTab : ""}`}
                   aria-current={isActive ? "page" : undefined}
                 >
-                  <Icon
-                    size={22}
-                    strokeWidth={isActive ? 2.4 : 2}
-                  />
-                  <span className="text-[10px] font-semibold leading-none">
-                    {tab.label}
+                  <span className={styles.tabIcon} aria-hidden="true">
+                    <Icon size={22} strokeWidth={isActive ? 2.2 : 1.8} />
                   </span>
+                  <span className={styles.tabLabel}>{tab.label}</span>
                 </Link>
               );
             })}

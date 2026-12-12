@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { apiFetch, apiPost, apiPatch, apiDelete } from "@/lib/api-fetch";
+import { ApiFetchError, apiFetch, apiPost, apiPatch, apiDelete } from "@/lib/api-fetch";
 import { activateDeviceDraftIdentity, deviceDraftSnapshot, isDeviceDraftIdentityActive, readDeviceDraft, writeDeviceDraft, type DeviceDraftScope } from "@/lib/mobile-device-draft";
 
 // ── Helpers ──
@@ -61,6 +61,21 @@ afterEach(() => vi.unstubAllGlobals());
 // ── apiFetch ──
 
 describe("apiFetch", () => {
+  it.each([401, 403, 404])("retains HTTP %i so denied work can be cleared without parsing messages", async (status) => {
+    vi.spyOn(global, "fetch").mockResolvedValue(mockResponse(false, status, {
+      error: { message: "Workspace unavailable", code: "SCOPE_UNAVAILABLE" },
+    }));
+    const error = await apiFetch("/api/workspaces/private").catch((cause) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toBeInstanceOf(ApiFetchError);
+    expect(error).toMatchObject({ status, message: "Workspace unavailable", code: "SCOPE_UNAVAILABLE" });
+  });
+
+  it("preserves a denial status when its body is an HTML error page", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValue(mockHtmlResponse(404));
+    await expect(apiFetch("/api/workspaces/missing")).rejects.toMatchObject({ status: 404 });
+  });
+
   it("returns parsed JSON when response is ok (200)", async () => {
     const mockData = { success: true, data: { id: "123" } };
     vi.spyOn(global, "fetch").mockResolvedValue(

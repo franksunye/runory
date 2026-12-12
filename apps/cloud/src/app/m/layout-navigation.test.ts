@@ -42,4 +42,26 @@ describe("workspace mobile account navigation", () => {
     route.pathname = "/m/account";
     expect(render()).not.toContain('aria-label="common.mobileNavigation"');
   });
+
+  it("names the assigned queue My Work and keeps its root destination", () => {
+    const html = render();
+    expect(html).toContain("myWork.title");
+    const activeLinks = html.match(/<a\b[^>]*aria-current="page"[^>]*>/g) ?? [];
+    expect(activeLinks).toHaveLength(1);
+    expect(activeLinks[0]).toContain('href="/m/w/repair-one"');
+  });
+
+  it.each(["customers", "quotes", "explore"])("does not highlight My Work on %s", (path) => {
+    route.pathname = `/m/w/repair-one/${path}`;
+    const html = render();
+    const activeLinks = html.match(/<a\b[^>]*aria-current="page"[^>]*>/g) ?? [];
+    expect(activeLinks.some((link) => link.includes('href="/m/w/repair-one"'))).toBe(false);
+  });
+
+  it.each(["visits/visit-one", "work/item-one/form"])("leaves %s to its own execution dock", (path) => {
+    route.pathname = `/m/w/repair-one/${path}`;
+    const html = render();
+    expect(html).not.toContain('aria-label="common.mobileNavigation"');
+    expect(html).toContain("Field work");
+  });
 });
