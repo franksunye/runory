@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft, Building2, FileText } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import type { VisitFieldContext } from "./visit-field-record-data";
 import styles from "./mobile-field-record.module.css";
 
 export function MobileFieldRecordFrame({ backHref, backLabel, children }: {
@@ -27,13 +28,15 @@ export function MobileFieldRecordFrame({ backHref, backLabel, children }: {
   );
 }
 
-export function FieldRecordContext({ formName, visitTitle, customerName, siteName, children }: {
+export function FieldRecordContext({ formName, context, children }: {
   formName: string;
-  visitTitle?: string;
-  customerName?: string;
-  siteName?: string;
+  context: VisitFieldContext | null;
   children?: ReactNode;
 }) {
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const visitTitle = text(context?.visit.title);
+  const customerName = text(context?.visit.customer_name) || text(context?.customer?.name) || text(context?.workOrder?.company_name);
+  const siteName = text(context?.visit.site_name) || text(context?.site?.name);
   return (
     <section className={styles.context} aria-label={formName}>
       <h1 className={styles.title}>{formName}</h1>

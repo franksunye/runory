@@ -33,3 +33,15 @@ export function fieldRecordLabel(label: string, locale: string): string {
   if (locale !== "zh") return label;
   return Object.hasOwn(labels, label) ? labels[label] : fieldRecordStatus(label, locale);
 }
+
+export function submissionStatusLabel(status: string, locale: string) {
+  const zh = locale === "zh";
+  switch (status) {
+    case "submitted": return zh ? "已提交" : "Submitted";
+    case "accepted": return zh ? "已接受" : "Accepted";
+    case "returned": return zh ? "已退回" : "Returned";
+    case "void": return zh ? "已作废" : "Void";
+    case "draft": return zh ? "草稿" : "Draft";
+    default: return status;
+  }
+}

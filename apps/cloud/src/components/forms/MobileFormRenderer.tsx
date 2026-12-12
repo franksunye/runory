@@ -44,6 +44,7 @@ import {
   type DeviceDraftLease, type DeviceDraftScope, type DeviceDraftWrite,
 } from "@/lib/mobile-device-draft";
 import styles from "./mobile-form-renderer.module.css";
+import frame from "./mobile-field-record.module.css";
 
 // ── Internal answer value types ──
 
@@ -440,8 +441,9 @@ export function MobileFormRenderer({
     if (Object.keys(validationErrors).length > 0) {
       // Scroll to first error
       const firstErrorKey = Object.keys(validationErrors)[0];
-      const el = document.querySelector(`[data-error-key="${firstErrorKey}"]`);
+      const el = document.querySelector(`[data-error-key="${CSS.escape(firstErrorKey)}"]`);
       if (el) {
+        el.querySelector<HTMLElement>('input:not([type="file"]), textarea, select, button:not(:disabled)')?.focus({ preventScroll: true });
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       return;
@@ -675,6 +677,12 @@ export function MobileFormRenderer({
       const current = (answers[block.id] as EvidenceEntry[]) ?? [];
       const entry = current.find((e) => e.localId === localId);
       if (!entry || !entry.file) return;
+      setErrors(current => {
+        if (!current[block.id]) return current;
+        const next = { ...current };
+        delete next[block.id];
+        return next;
+      });
       // Idempotent retry: server dedups by sha256, so re-uploading the same
       // content either creates the attachment or returns the existing one.
       uploadFile(block.id, localId, entry.file);
@@ -760,6 +768,7 @@ export function MobileFormRenderer({
     const error = errors[key];
     const inputId = `field-${block.id}`;
     const isVisitNote = draftContext?.subjectType === "service_visit" && ["work_performed", "test_result"].includes(key);
+    const workHelp = zh ? "记录现场处理。如已试机，请写下观察到的结果。" : "Describe the work performed. If you tested the equipment, record what you observed.";
     const descriptions = [
       isVisitNote && key === "work_performed" ? `${inputId}-help` : undefined,
       error ? `${inputId}-error` : undefined,
@@ -785,13 +794,14 @@ export function MobileFormRenderer({
             <textarea
               id={inputId}
               rows={4}
+              placeholder={fieldRecord && key === "work_performed" ? workHelp : undefined}
               value={(value as string) ?? ""}
               onChange={(e) => setAnswer(key, e.target.value)}
               {...inputAccessibility}
               className={fieldRecord ? `${styles.input} ${key === "test_result" ? styles.resultInput : styles.noteInput}` : "app-input w-full resize-y leading-6"}
             />
-            {key === "work_performed" && <p id={`${inputId}-help`} className={fieldRecord ? styles.fieldHelp : "mt-1.5 text-xs leading-5 text-slate-500"}>
-              {zh ? "记录现场处理。如已试机，请写下观察到的结果。" : "Describe the work performed. If you tested the equipment, record what you observed."}
+            {key === "work_performed" && <p id={`${inputId}-help`} className={fieldRecord ? "sr-only" : "mt-1.5 text-xs leading-5 text-slate-500"}>
+              {workHelp}
             </p>}
           </>
         )}
@@ -977,9 +987,10 @@ export function MobileFormRenderer({
     const hasDuplicates = files.filter((file) => file.status === "uploaded").length > uploadedCount;
     const isUploading = files.some((f) => f.status === "uploading");
     const imagesOnly = Boolean(block.accepted_types?.length && block.accepted_types.every((type) => type.startsWith("image/")));
-    const acceptedLabels = block.accepted_types?.map((type) => ({
+    const formats: Record<string, string> = {
       "image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP", "image/heic": "HEIC", "application/pdf": "PDF", "video/mp4": "MP4",
-    }[type] ?? type)).join(", ");
+    };
+    const acceptedLabels = block.accepted_types?.map((type) => formats[type] ?? type).join(", ");
 
     // Gallery input accepts the full server whitelist unless the form author
     // restricted accepted_types. The camera input stays image-only because
@@ -1079,7 +1090,7 @@ export function MobileFormRenderer({
 
         {/* File previews */}
         {files.length > 0 && (
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className={fieldRecord ? styles.previews : "mt-3 grid grid-cols-3 gap-2"}>
             {files.map((entry) => {
               const isImage = isImageType(entry.file);
               const isVideo = isVideoType(entry.file);
@@ -1145,7 +1156,7 @@ export function MobileFormRenderer({
 
                   {/* Error overlay */}
                   {isFailed && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-red-50/90 px-1 text-center">
+                    <div className={`${fieldRecord ? styles.failure : ""} absolute inset-0 flex flex-col items-center justify-center gap-1 bg-red-50/90 px-1 text-center`}>
                       <AlertCircle size={16} className="text-red-600" />
                       <span className="line-clamp-2 text-[9px] font-medium text-red-700">
                         {entry.errorMessage ?? "Upload failed"}
@@ -1158,7 +1169,7 @@ export function MobileFormRenderer({
                         className="mt-0.5 flex items-center gap-1 rounded-md bg-red-600 px-2 py-0.5 text-[9px] font-semibold text-white active:bg-red-700"
                       >
                         <RefreshCw size={10} />
-                        Retry
+                        {zh ? "重试" : "Retry"}
                       </button>
                     </div>
                   )}
@@ -1168,8 +1179,8 @@ export function MobileFormRenderer({
                     <button
                       type="button"
                       onClick={() => removeEvidenceFile(block, entry.localId)}
-                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white active:bg-black/80"
-                      aria-label="Remove attachment"
+                      className={`${fieldRecord ? styles.remove : ""} absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white active:bg-black/80`}
+                      aria-label={zh ? "移除附件" : "Remove attachment"}
                     >
                       <X size={14} />
                     </button>
@@ -1282,8 +1293,10 @@ export function MobileFormRenderer({
       return <div key={block.id}>{renderHeader(block)}</div>;
     }
 
+
     if (fieldRecord && block.block_type === "evidence" && !block.required
       && getEvidenceFiles(block).length === 0 && !errors[block.id] && !uploadPolicyError) {
+      const photosOnly = block.accepted_types?.length && block.accepted_types.every(type => type.startsWith("image/"));
       return (
         <details key={block.id} className={styles.optionalEvidence} data-evidence-block={block.id}
           open={evidenceExpanded[block.id] ?? false}
@@ -1292,8 +1305,8 @@ export function MobileFormRenderer({
             setEvidenceExpanded((current) => current[block.id] === open ? current : { ...current, [block.id]: open });
           }}>
           <summary data-evidence-summary={block.id}>
-            <span className={styles.evidenceIcon}><Camera size={18} aria-hidden /></span>
-            <span className={styles.summaryCopy}><span className={styles.summaryTitle}>{localized(block.label)}</span><span className={styles.summaryHint}>{zh ? "选填 · 尚未添加附件" : "Optional · No attachments added"}</span></span>
+            <span className={styles.evidenceIcon}>{photosOnly ? <Camera size={18} aria-hidden /> : <Upload size={18} aria-hidden />}</span>
+            <span className={styles.summaryCopy}><span className={styles.summaryTitle}>{localized(block.label)}</span><span className={styles.summaryHint}>{photosOnly ? (zh ? "选填 · 尚未添加照片" : "Optional · No photos added") : (zh ? "选填 · 尚未添加附件" : "Optional · No attachments added")}</span></span>
             <ChevronDown size={17} className={styles.chevron} aria-hidden />
           </summary>
           <div className={styles.evidenceBody}>{renderEvidence(block, true)}</div>
@@ -1422,7 +1435,7 @@ export function MobileFormRenderer({
         {fieldRecord ? <div className={styles.formState}>
           {renderDraftIndicator()}
           {progress && progress.total > 0 && <span className={styles.requiredProgress} data-required-progress>
-            <strong>{progress.complete} {zh ? "/" : "of"} {progress.total}</strong>{zh ? " 必填已完成" : " required complete"}
+            <strong>{progress.complete} {zh ? "/" : "of"} {progress.total}</strong>{zh ? " 必填已完成" : " required filled"}
           </span>}
         </div> : renderDraftIndicator()}
         {(draftStatus === "error" || (deviceDraftInitiallyEnabled && draftStatus === "idle")) && <button type="button" disabled={submitting} onClick={() => { dirtyRef.current = true; void doSaveDraft(); }} className="min-h-11 text-sm font-semibold text-indigo-700">
@@ -1436,7 +1449,7 @@ export function MobileFormRenderer({
       {/* Sticky submit bar */}
       <div
         ref={dockRef}
-        className={fieldRecord ? styles.dock : "sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md"}
+        className={fieldRecord ? frame.dock : "sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md"}
         style={fieldRecord ? undefined : {
           paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)",
         }}
@@ -1451,7 +1464,7 @@ export function MobileFormRenderer({
           type="button"
           onClick={handleSubmit}
           disabled={submitting}
-          className={fieldRecord ? styles.submitButton : "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition active:bg-indigo-700 disabled:opacity-50"}
+          className={fieldRecord ? frame.primaryAction : "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-lg shadow-indigo-600/20 transition active:bg-indigo-700 disabled:opacity-50"}
         >
           {submitting ? (
             <Loader2 size={18} className="animate-spin" />

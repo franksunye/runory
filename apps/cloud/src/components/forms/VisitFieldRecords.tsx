@@ -2,132 +2,15 @@
 
 import Link from "next/link";
 import useSWR from "swr";
-import { Check, ClipboardPenLine, FileText, Paperclip } from "lucide-react";
-import type { FormBlock } from "@runory/contracts";
+import { Check, ClipboardPenLine, FileText } from "lucide-react";
+import { hasSubmittedOriginal, type VisitFieldRequirement } from "./visit-field-record-data";
 import { useI18n } from "@/i18n/locale-provider";
-import { fieldRecordLabel } from "./field-record-label";
-
-interface Requirement {
-  id: string;
-  label: string;
-  form_key: string;
-  form_version_id: string;
-  work_item_id: string | null;
-  work_item_status: string | null;
-  submission_id: string | null;
-  submission_status: string | null;
-  submission_revision: number | null;
-  submitted_at: string | null;
-}
-
-interface Submission {
-  id: string;
-  subject_type: string | null;
-  subject_id: string | null;
-  form_version_id: string;
-  answers_json: string;
-  status: string;
-}
+import { fieldRecordLabel, submissionStatusLabel } from "./field-record-label";
 
 interface VisitAccess {
   workspaceRole: string;
   currentUser: { userId: string };
   accessSummary: { permissions: string[] };
-}
-
-function submitted(status: string | null) {
-  return status === "submitted" || status === "accepted";
-}
-
-function receiptValues(blocks: FormBlock[], answers: Record<string, unknown>, locale: string) {
-  const rows: { key: string; label: string; text: string }[] = [];
-  const attachments = new Set<string>();
-  for (const block of blocks) {
-    if (block.block_type === "evidence") {
-      const record = answers[block.id] as { attachments?: unknown } | null;
-      if (Array.isArray(record?.attachments)) {
-        for (const id of record.attachments) {
-          if (typeof id === "string" && id) attachments.add(id);
-        }
-      }
-    }
-    if (block.block_type !== "field") continue;
-    const key = block.field_key || block.id;
-    const value = answers[key];
-    if (value == null || value === "" || typeof value === "object") continue;
-    let text = String(value);
-    if (typeof value === "boolean") {
-      text = value ? (locale === "zh" ? "是" : "Yes") : (locale === "zh" ? "否" : "No");
-    } else if (key === "system_status_after_service") {
-      text = fieldRecordLabel(text, locale);
-    }
-    rows.push({ key, label: fieldRecordLabel(block.label ?? key, locale), text });
-  }
-  return { rows, attachments: [...attachments] };
-}
-
-function FieldReceipt({ api, visitId, requirement }: { api: string; visitId: string; requirement: Requirement }) {
-  const { locale } = useI18n();
-  const zh = locale === "zh";
-  const { data: source, error: sourceError, mutate: reloadSource } = useSWR<Submission>(
-    `${api}/forms/submissions/${encodeURIComponent(requirement.submission_id!)}`,
-  );
-  const { data: form, error: formError, mutate: reloadSchema } = useSWR<{ schema: { blocks: FormBlock[] } }>(
-    `${api}/forms/definitions/${encodeURIComponent(requirement.form_key)}?versionId=${encodeURIComponent(requirement.form_version_id)}`,
-  );
-  const matchesVisit = source?.id === requirement.submission_id && source?.subject_type === "service_visit"
-    && source.subject_id === visitId && source.form_version_id === requirement.form_version_id && submitted(source.status);
-  let answers: Record<string, unknown> | null = null;
-  if (source && matchesVisit) {
-    try {
-      const parsed = JSON.parse(source.answers_json);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) answers = parsed;
-    } catch {
-      // A malformed historical record must not look like an empty submission.
-    }
-  }
-  if (sourceError || formError || (source && !answers)) {
-    return (
-      <div role="status" className="mt-3 text-sm text-slate-600">
-        {zh ? "无法读取已提交的原文。" : "The submitted record could not be read."}{" "}
-        <button type="button" className="font-medium text-indigo-700 underline" onClick={() => { void reloadSource(); void reloadSchema(); }}>
-          {zh ? "重试" : "Retry"}
-        </button>
-      </div>
-    );
-  }
-  if (!form || !answers) {
-    return <p aria-live="polite" className="mt-3 text-sm text-slate-500">{zh ? "正在读取现场记录…" : "Loading field record…"}</p>;
-  }
-
-  const { rows, attachments } = receiptValues(form.schema.blocks, answers, locale);
-  return (
-    <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
-      {rows.length > 0 && (
-        <dl className="space-y-2">
-          {rows.map((row) => (
-            <div key={row.key}>
-              <dt className="text-xs font-medium text-slate-500">{row.label}</dt>
-              <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-slate-900">{row.text}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {attachments.map((id, index) => (
-            <a key={id} href={`${api}/uploads/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer"
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-indigo-100 bg-white px-3 text-sm text-indigo-700">
-              <Paperclip size={14} aria-hidden/>{zh ? "现场附件" : "Attachment"} {index + 1}
-            </a>
-          ))}
-        </div>
-      )}
-      {!rows.length && !attachments.length && (
-        <p className="text-sm text-slate-500">{zh ? "本次提交不含文字字段或附件。" : "This submission contains no field values or attachments."}</p>
-      )}
-    </div>
-  );
 }
 
 export function VisitFieldRecords({ workspaceId, visitId, technicianUserId }: {
@@ -141,7 +24,7 @@ export function VisitFieldRecords({ workspaceId, visitId, technicianUserId }: {
   const assigned = technicianUserId === access?.currentUser?.userId;
   const canWrite = access?.workspaceRole !== "viewer" && (permissions.includes("*")
     || (assigned && permissions.includes("forms.submission.submit") && permissions.includes("visit.execute")));
-  const { data, error, isLoading, mutate } = useSWR<{requirements: Requirement[]}>(
+  const { data, error, isLoading, mutate } = useSWR<{requirements: VisitFieldRequirement[]}>(
     `${api}/service-visits/${encodeURIComponent(visitId)}/execution`,
   );
 
@@ -166,22 +49,18 @@ export function VisitFieldRecords({ workspaceId, visitId, technicianUserId }: {
       {data && !error && data.requirements.length > 0 && (
         <ul className="mt-3 space-y-3">
           {data.requirements.map((requirement) => {
-            const delivered = submitted(requirement.submission_status) && !!requirement.submission_id;
-            const draft = requirement.submission_status === "draft";
-            let stateLabel = zh ? "待填写" : "Not submitted";
-            let action = zh ? "填写现场记录" : "Fill in field record";
-            if (delivered) {
-              stateLabel = zh ? "已提交" : "Submitted";
-              action = zh ? "完成交付任务" : "Finish delivery task";
-            } else if (draft) {
-              stateLabel = zh ? "草稿" : "Draft";
-              action = zh ? "继续现场记录" : "Continue field record";
-            } else if (requirement.submission_status === "returned") {
-              stateLabel = zh ? "已退回" : "Returned";
-            }
-            const canOpen = canWrite && requirement.work_item_status !== "cancelled" && (requirement.work_item_status !== "completed" || draft);
+            const status = requirement.submission_status;
+            const delivered = (status === "submitted" || status === "accepted") && !!requirement.submission_id;
+            const original = hasSubmittedOriginal(status) && requirement.submission_id;
+            const draft = status === "draft";
+            const stateLabel = status ? submissionStatusLabel(status, locale) : (zh ? "待填写" : "Not submitted");
+            const action = delivered ? (zh ? "完成交付任务" : "Finish delivery task")
+              : draft ? (zh ? "继续现场记录" : "Continue field record")
+              : (zh ? "填写现场记录" : "Fill in field record");
+            const canOpen = canWrite && status !== "void" && requirement.work_item_status !== "cancelled"
+              && (requirement.work_item_status !== "completed" || draft);
             const date = requirement.submitted_at && new Date(requirement.submitted_at);
-            const time = delivered && date && !Number.isNaN(+date) && date.toLocaleString(zh ? "zh-CN" : "en-US", {
+            const time = original && date && !Number.isNaN(+date) && date.toLocaleString(zh ? "zh-CN" : "en-US", {
               month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
             });
             return (
@@ -193,7 +72,12 @@ export function VisitFieldRecords({ workspaceId, visitId, technicianUserId }: {
                   </span>
                 </div>
                 {time && <p className="mt-1 text-xs text-slate-500">{time}{requirement.submission_revision ? ` · v${requirement.submission_revision}` : ""}</p>}
-                {delivered && <FieldReceipt api={api} visitId={visitId} requirement={requirement} />}
+                {original && (
+                  <Link href={`/m/w/${encodeURIComponent(workspaceId)}/visits/${encodeURIComponent(visitId)}/records/${encodeURIComponent(original)}`}
+                    className="mt-1 flex min-h-11 items-center gap-2 text-sm font-semibold text-indigo-700">
+                    <FileText size={16} aria-hidden />{zh ? "查看记录" : "View record"}
+                  </Link>
+                )}
                 {canOpen && requirement.work_item_id && (
                   <Link href={`/m/w/${encodeURIComponent(workspaceId)}/work/${encodeURIComponent(requirement.work_item_id)}/form`}
                     className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg bg-indigo-700 px-4 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-indigo-600">

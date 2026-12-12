@@ -44,10 +44,10 @@
 .back:hover { background: #f2f1fb; }
 .headerTitle { font-size: 14px; font-weight: 650; }
 .glyph { display: grid; place-items: center; justify-self: end; width: 34px; height: 34px; border-radius: 11px; color: var(--field-brand); background: #eeecff; }
-.context { margin: 0 20px; padding: 24px 0 18px; border-bottom: 1px solid var(--field-line); }
+.context { margin: 0 20px; padding: 22px 0 16px; border-bottom: 1px solid var(--field-line); }
 .title { margin: 0; font-size: 25px; line-height: 1.25; font-weight: 700; letter-spacing: -.75px; overflow-wrap: anywhere; }
 .visit { margin: 8px 0 0; font-size: 13px; line-height: 20px; color: var(--field-muted); overflow-wrap: anywhere; }
-.customer { display: flex; align-items: flex-start; gap: 11px; margin-top: 20px; }
+.customer { display: flex; align-items: flex-start; gap: 11px; margin-top: 18px; }
 .customer > div { min-width: 0; }
 .customerGlyph { display: grid; place-items: center; flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px; background: #eaeaf2; color: #80859c; }
 .customerName { margin: 0; font-size: 14px; line-height: 21px; font-weight: 650; overflow-wrap: anywhere; }
@@ -57,3 +57,36 @@
   .context { margin-right: 16px; margin-left: 16px; }
   .title { font-size: 23px; }
 }
+
+.dock {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  width: min(100%, 480px);
+  margin: auto;
+  padding: 12px max(22px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+  background: #fffffff7;
+  border-top: 1px solid var(--field-line);
+  box-shadow: 0 -3px 16px #25273504;
+}
+
+.primaryAction {
+  display: flex;
+  width: 100%;
+  min-height: 51px;
+  padding: 10px 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: white;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--field-brand);
+  border-radius: 13px;
+  box-shadow: 0 3px 9px #5955d91c;
+  touch-action: manipulation;
+}
+
+.primaryAction:active { background: #4943c6; }
+.primaryAction:focus-visible { outline: 3px solid #aea9ef; outline-offset: 2px; }
+.primaryAction:disabled { opacity: .65; }

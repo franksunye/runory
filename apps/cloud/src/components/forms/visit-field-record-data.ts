@@ -128,25 +128,29 @@ export function requireReceiptContext(
   source: FieldRecordSubmission,
   requirements: VisitFieldRequirement[],
 ): VisitFieldRequirement {
-  if (source.id !== scope.submissionId || source.workspace_id !== scope.workspaceId
+  if (!recordId(scope.submissionId) || !recordId(scope.workspaceId) || !recordId(scope.visitId)
+    || !recordId(source.form_definition_id) || !recordId(source.form_version_id) || !recordId(source.binding_id)
+    || (source.return_reason != null && typeof source.return_reason !== "string")
+    || source.id !== scope.submissionId || source.workspace_id !== scope.workspaceId
     || source.subject_type !== "service_visit" || source.subject_id !== scope.visitId
     || !hasSubmittedOriginal(source.status) || !recordId(source.work_item_id)
     || !Number.isInteger(source.revision_number) || source.revision_number < 1
-    || !source.submitted_at || !Number.isFinite(Date.parse(source.submitted_at))) {
+    || typeof source.submitted_at !== "string" || !Number.isFinite(Date.parse(source.submitted_at))) {
     throw new FieldRecordReadError("The selected submission does not match this Visit.");
   }
   const requirement = requirements.find((item) => item.work_item_id === source.work_item_id
     && item.binding_id === source.binding_id
     && item.form_definition_id === source.form_definition_id
     && item.form_version_id === source.form_version_id);
-  if (!requirement?.form_key) throw new FieldRecordReadError("The dispatched form snapshot is unavailable.");
+  if (!requirement || !recordId(requirement.form_key) || (requirement.work_item_status != null && !recordId(requirement.work_item_status))) throw new FieldRecordReadError("The dispatched form snapshot is unavailable.");
   return requirement;
 }
 
 export function readFieldRecordOriginal(source: FieldRecordSubmission, form: FieldRecordForm): FieldRecordOriginalBlock[] {
-  if (form.definition?.id !== source.form_definition_id) throw new FieldRecordReadError("The form does not match this submission.");
+  if (!recordId(form.definition?.name) || form.definition?.id !== source.form_definition_id) throw new FieldRecordReadError("The form does not match this submission.");
   const schema = formSchemaSchema.safeParse(form.schema);
-  if (!schema.success) throw new FieldRecordReadError("The dispatched form snapshot could not be read.");
+  if (!schema.success || !schema.data.blocks.length || schema.data.blocks.some(block => !recordId(block.id))
+    || new Set(schema.data.blocks.map(block => block.id)).size !== schema.data.blocks.length) throw new FieldRecordReadError("The dispatched form snapshot could not be read.");
   let answers: unknown;
   try { answers = JSON.parse(source.answers_json); } catch { throw new FieldRecordReadError(); }
   if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new FieldRecordReadError();

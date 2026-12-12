@@ -87,12 +87,12 @@ async function fixture(page: Page) {
     if (url.pathname.endsWith("/work-items/draft-task/complete") && request.method() === "POST") {
       state.completions += 1;
       if (state.holdCompletion) await new Promise<void>(resolve => { state.releaseCompletion = resolve; });
-      return json({status: "completed"});
+      return json({aggregate: {id: "draft-task", status: "completed"}});
     }
     if (url.pathname === "/api/auth/verify-otp") return json({principal: {userId: state.userId}, isNewUser: false});
     if (url.pathname === "/api/auth/me") return json({authenticated: false});
     if (url.pathname === "/api/auth/request-otp") return json({delivery: "operator"});
-    if (request.method() === "GET") return json([]);
+    if (url.pathname === "/api/workspaces/draft-workspace/packs" && request.method() === "GET") return json([]);
     return route.abort("blockedbyclient");
   });
   await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
@@ -147,6 +147,7 @@ test("explicit recovery does not replay commands; server draft and final submiss
   // The successful field task now opens its focused read-only receipt. Enter
   // the original form URL again to retain the submitted-recovery closure check.
   await page.goto(path);
+  await expect(page.getByText("Final reviewed notes", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", {name: "Recover entries from this device?"})).toHaveCount(0);
   await page.clock.runFor(31_000);
   expect(state.submissions).toHaveLength(1);
