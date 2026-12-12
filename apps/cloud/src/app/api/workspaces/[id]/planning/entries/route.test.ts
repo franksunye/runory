@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getScheduleEntryPage, resolveUserResourceIds } from "@runory/platform-core";
+import { getScheduleEntryPage, resolveUserResourceIds, readPlanningBusinessContext, queryAll, type ScheduleEntry } from "@runory/platform-core";
 import { GET } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -11,6 +11,8 @@ vi.mock("@runory/platform-core", async importOriginal => ({
   getScheduleEntryPage: vi.fn(),
   resolveUserResourceIds: vi.fn(),
   hasOperationalTeamAccess: vi.fn(async () => false),
+  readPlanningBusinessContext: vi.fn(async () => new Map()),
+  queryAll: vi.fn(async () => []),
 }));
 
 afterEach(() => vi.resetAllMocks());
@@ -27,5 +29,35 @@ describe("planning entry completeness", () => {
     expect((await response.json()).data).toEqual({ entries: [], total: 0, truncated: true });
     expect(vi.mocked(getScheduleEntryPage).mock.calls.map(([, filter]) =>
       [filter.resourceId, filter.overlap, filter.limit])).toEqual([["mine-a", true, 1000], ["mine-b", true, 1000]]);
+  });
+});
+
+
+describe("Planning site and subject disclosure", () => {
+  const entry: ScheduleEntry = { id: "schedule-one", workspaceId: "ws", subjectType: "service_visit", subjectId: "visit-one", resourceId: "mine-a",
+    startAt: "2026-12-12T01:00:00Z", endAt: "2026-12-12T02:00:00Z", timezone: "Asia/Shanghai", status: "confirmed",
+    locationType: "service_site", locationId: "private-site", latitude: 37.77, longitude: -122.41,
+    conflictState: "none", version: 1, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
+  const context = { subjectName: "Inspect drain line", businessStatus: null, customerName: null, locationName: null,
+    workOrderNumber: "WO-ACME-101", address: null, locationVisible: false };
+  async function response(schedule = entry) {
+    vi.mocked(resolveUserResourceIds).mockResolvedValue(["mine-a"]);
+    vi.mocked(queryAll).mockResolvedValue([]);
+    vi.mocked(getScheduleEntryPage).mockResolvedValue({ entries: [schedule], hasMore: false });
+    const result = await GET(new NextRequest("https://example.test/api/workspaces/ws/planning/entries"), { params: Promise.resolve({ id: "ws" }) });
+    expect(result.status).toBe(200);
+    return (await result.json()).data;
+  }
+  it("redacts a denied site ID and coordinates along with its name/address", async () => {
+    vi.mocked(readPlanningBusinessContext).mockResolvedValue(new Map([[entry.id, context]]));
+    expect((await response()).entries[0]).toMatchObject({ subjectName: "Inspect drain line", locationType: null, locationId: null, latitude: null, longitude: null, locationName: null, address: null });
+  });
+  it("removes the complete schedule entry when its subject is hidden, deleted or unsupported", async () => {
+    vi.mocked(readPlanningBusinessContext).mockResolvedValue(new Map([[entry.id, null]]));
+    expect(await response()).toMatchObject({ entries: [], total: 0 });
+  });
+  it("retains independently supplied coordinates with no linked service-site record", async () => {
+    vi.mocked(readPlanningBusinessContext).mockResolvedValue(new Map([[entry.id, context]]));
+    expect((await response({ ...entry, locationType: null, locationId: null })).entries[0]).toMatchObject({ latitude: 37.77, longitude: -122.41 });
   });
 });

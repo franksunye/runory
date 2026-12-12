@@ -8,6 +8,8 @@ import { useI18n } from "@/i18n/locale-provider";
 import type { MessageKey } from "@/i18n/messages";
 import { objectKeyToRouteSegment } from "@/lib/dynamic-object";
 import { FieldDisplay } from "@/components/fields";
+import { resolveReferenceLabel } from "@/components/fields/format";
+import { moneyFieldLabel } from "@/lib/money";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import UserAvatar from "./UserAvatar";
 import { ChevronRight } from "lucide-react";
@@ -27,6 +29,8 @@ interface SchemaTableProps {
   objectKey: string;
   basePath?: string;
   embedded?: boolean;
+  /** Used by invoice line collections; never changes stored amounts. */
+  currency?: string;
   /** When true, renders a shared loading skeleton in place of the table body. */
   loading?: boolean;
   /** When true, renders a shared error state instead of the table body. */
@@ -94,7 +98,8 @@ function renderCell(
   locale: string,
   displayValue?: string | null,
   targetObject?: string,
-  workspaceId?: string
+  workspaceId?: string,
+  currency?: string,
 ): React.ReactNode {
   if (value === null || value === undefined || value === "") {
     return <span className="text-slate-400">—</span>;
@@ -125,7 +130,7 @@ function renderCell(
         locale={locale}
       />
     );
-    if (targetObject && workspaceId) {
+    if (targetObject && workspaceId && resolveReferenceLabel(value, displayValue ?? undefined)) {
       const routeSegment = objectKeyToRouteSegment(targetObject);
       const href = `/w/${workspaceId}/${routeSegment}/${value}`;
       return (
@@ -149,6 +154,7 @@ function renderCell(
       value={value}
       displayValue={displayValue ?? undefined}
       locale={locale}
+      currency={currency}
     />
   );
 }
@@ -161,9 +167,11 @@ function buildCell(
   t: TFunc,
   locale: string,
   workspaceId: string,
+  inheritedCurrency?: string,
 ): { fieldDef: FieldDefinition | undefined; label: string; content: React.ReactNode; isExtension: boolean } {
   const fieldDef = fieldMap.get(col.field);
-  const label = col.label ?? fieldDef?.label ?? col.field;
+  const rawLabel = col.label ?? fieldDef?.label ?? col.field;
+  const label = fieldDef ? moneyFieldLabel(fieldDef, rawLabel) : rawLabel;
   const isExtension = fieldDef?.ownership === "workspace_extension";
   const displayKey = `${col.field}_display`;
   const displayValue = (record as Record<string, unknown>)[displayKey] as string | null | undefined;
@@ -182,6 +190,7 @@ function buildCell(
     displayValue,
     targetObject,
     workspaceId,
+    typeof record.currency === "string" ? record.currency : inheritedCurrency,
   );
 
   // Attach avatar to the "name" column when available — same as the desktop table.
@@ -206,6 +215,7 @@ export default function SchemaTable({
   objectKey,
   basePath,
   embedded = false,
+  currency,
   loading = false,
   error = false,
   onRetry,
@@ -261,7 +271,8 @@ export default function SchemaTable({
             <tr>
               {columns.map((col) => {
                 const fieldDef = fieldMap.get(col.field);
-                const label = col.label ?? fieldDef?.label ?? col.field;
+                const rawLabel = col.label ?? fieldDef?.label ?? col.field;
+                const label = fieldDef ? moneyFieldLabel(fieldDef, rawLabel) : rawLabel;
                 const isExtension = fieldDef?.ownership === "workspace_extension";
                 return (
                   <th
@@ -291,7 +302,7 @@ export default function SchemaTable({
                   className="cursor-pointer transition hover:bg-indigo-50/40"
                 >
                   {columns.map((col, columnIndex) => {
-                    const { content, fieldDef } = buildCell(record, col, fieldMap, t, locale, workspaceId);
+                    const { content, fieldDef } = buildCell(record, col, fieldMap, t, locale, workspaceId, currency);
                     const primaryContent = columnIndex === 0 && fieldDef?.type !== "lookup"
                       ? (
                         <Link
@@ -306,7 +317,7 @@ export default function SchemaTable({
                     return (
                       <td
                         key={col.field}
-                        className="whitespace-nowrap px-4 py-2.5 text-sm text-slate-700"
+                        className={`px-4 py-3 text-sm text-slate-700 ${fieldDef?.type === "text" || fieldDef?.type === "lookup" ? "min-w-40 max-w-sm whitespace-normal break-words" : "whitespace-nowrap"}`}
                       >
                         {primaryContent}
                       </td>
@@ -324,24 +335,26 @@ export default function SchemaTable({
         {records.map((record) => {
           const href = `${linkBase}/${record.id}`;
           const cells = columns.map((col) =>
-            buildCell(record, col, fieldMap, t, locale, workspaceId),
+            buildCell(record, col, fieldMap, t, locale, workspaceId, currency),
           );
           const [titleCell, ...restCells] = cells;
 
           return (
-            <button
+            <div
               key={String(record.id)}
-              type="button"
-              onClick={() => router.push(href)}
-              className="block w-full px-4 py-3 text-left transition hover:bg-indigo-50/40"
+              className="block w-full px-4 py-3 text-left"
             >
               {/* Title row: first column value rendered prominently */}
               {titleCell && (
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">
-                    {titleCell.content}
-                  </span>
-                  <ChevronRight size={16} className="shrink-0 text-slate-300" aria-hidden="true" />
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  {titleCell.fieldDef?.type === "lookup" ? (
+                    <div className="min-w-0 flex-1 break-words text-sm font-semibold text-slate-900">{titleCell.content}</div>
+                  ) : (
+                    <Link href={href} className="min-w-0 flex-1 break-words text-sm font-semibold text-slate-900 hover:text-indigo-700">{titleCell.content}</Link>
+                  )}
+                  <Link href={href} aria-label={t("workspace.detailTitle", { title: titleCell.label })} className="shrink-0 text-slate-400 hover:text-indigo-700">
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </Link>
                 </div>
               )}
               {/* Remaining fields as label/value pairs */}
@@ -357,12 +370,12 @@ export default function SchemaTable({
                           </span>
                         )}
                       </dt>
-                      <dd className="truncate text-xs text-slate-700">{c.content}</dd>
+                      <dd className="break-words text-xs leading-5 text-slate-700">{c.content}</dd>
                     </div>
                   ))}
                 </dl>
               )}
-            </button>
+            </div>
           );
         })}
       </div>

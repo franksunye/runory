@@ -214,7 +214,7 @@ export default function TrashPage() {
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-400">
                           {record.deleted_at
-                            ? new Date(record.deleted_at as string).toLocaleString("zh-CN")
+                            ? new Date(record.deleted_at as string).toLocaleString(locale === "zh" ? "zh-CN" : "en-US")
                             : "—"}
                         </td>
                         <td className="px-4 py-3 font-mono text-xs text-slate-400">

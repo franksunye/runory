@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PlanningEntry } from "@/lib/api-hooks";
+import { useI18n } from "@/i18n/locale-provider";
 
 const OPEN_FREE_MAP_STYLE =
   process.env.NEXT_PUBLIC_MAP_STYLE_URL ?? "https://tiles.openfreemap.org/styles/liberty";
@@ -16,14 +17,18 @@ interface PlanningMapProps {
 export function PlanningMap({ entries, onSelect, loadErrorLabel }: PlanningMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [mapError, setMapError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const { locale } = useI18n();
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container || entries.length === 0) return;
 
+    setMapError(false);
     let disposed = false;
     let map: import("maplibre-gl").Map | undefined;
     let loadTimer: number | undefined;
+    let resizeObserver: ResizeObserver | undefined;
 
     void (async () => {
       try {
@@ -38,6 +43,8 @@ export function PlanningMap({ entries, onSelect, loadErrorLabel }: PlanningMapPr
           zoom: 11,
         });
         map = createdMap;
+        resizeObserver = new ResizeObserver(() => { if (!disposed) createdMap.resize(); });
+        resizeObserver.observe(container);
         createdMap.addControl(new maplibregl.NavigationControl(), "top-right");
         loadTimer = window.setTimeout(() => {
           if (!disposed) setMapError(true);
@@ -46,6 +53,7 @@ export function PlanningMap({ entries, onSelect, loadErrorLabel }: PlanningMapPr
         createdMap.on("load", () => {
           if (disposed) return;
           if (loadTimer) window.clearTimeout(loadTimer);
+          setMapError(false);
 
           if (coordinates.length > 1) {
             const bounds = new maplibregl.LngLatBounds(coordinates[0], coordinates[0]);
@@ -118,8 +126,8 @@ export function PlanningMap({ entries, onSelect, loadErrorLabel }: PlanningMapPr
             const source = createdMap.getSource("planning-entries") as import("maplibre-gl").GeoJSONSource;
             if (typeof clusterId !== "number") return;
             void source.getClusterExpansionZoom(clusterId).then((zoom) => {
-              createdMap.easeTo({ center: event.lngLat, zoom });
-            });
+              if (!disposed) createdMap.easeTo({ center: event.lngLat, zoom });
+            }).catch(() => { /* The map may have been replaced after a filter change. */ });
           });
           createdMap.on("click", "planning-entry-unclustered", (event) => {
             const entryId = event.features?.[0]?.properties?.id;
@@ -144,27 +152,19 @@ export function PlanningMap({ entries, onSelect, loadErrorLabel }: PlanningMapPr
     return () => {
       disposed = true;
       if (loadTimer) window.clearTimeout(loadTimer);
+      resizeObserver?.disconnect();
       map?.remove();
     };
-  }, [entries, onSelect]);
+  }, [entries, onSelect, attempt]);
 
   return (
-    <div className="relative h-[560px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
+    <div className="relative h-[340px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 md:h-[440px]">
       <div ref={containerRef} className="h-full w-full" />
       {mapError && (
         <div className="absolute inset-4 overflow-auto rounded-xl border border-red-200 bg-white/95 p-4 shadow-sm">
           <p className="text-sm font-medium text-red-700">{loadErrorLabel}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {entries.map((entry) => (
-              <button
-                key={entry.id}
-                onClick={() => onSelect(entry)}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300"
-              >
-                {entry.subject_name ?? "—"}
-              </button>
-            ))}
-          </div>
+          <button type="button" onClick={() => setAttempt(value => value + 1)} className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-300">{locale === "zh" ? "重试地图" : "Retry map"}</button>
+          <p className="mt-3 text-xs text-slate-500">{locale === "zh" ? "仍可从下方预约列表查看服务地点。" : "Appointment details remain available in the list below."}</p>
         </div>
       )}
     </div>

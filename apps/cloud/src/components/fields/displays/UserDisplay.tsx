@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import type { FieldDisplayProps } from "../registry";
-import { initials, resolveDisplayLabel } from "../format";
+import { initials, resolveReferenceLabel } from "../format";
 
 /**
  * Renders a user reference as a small initials avatar plus the resolved
@@ -10,7 +10,7 @@ import { initials, resolveDisplayLabel } from "../format";
  * component stays a pure, RSC-compatible primitive.
  */
 export default function UserDisplay({ value, displayValue }: FieldDisplayProps): JSX.Element {
-  const name = resolveDisplayLabel(value, displayValue);
+  const name = resolveReferenceLabel(value, displayValue);
   if (name === null) {
     return <span className="text-slate-400">—</span>;
   }

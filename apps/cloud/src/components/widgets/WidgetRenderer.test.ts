@@ -113,3 +113,40 @@ describe("dashboard relation cells", () => {
     expect(html).not.toContain(technicianId);
   });
 });
+
+describe("dashboard business values", () => {
+  it("formats governed invoice cents with currency, without displaying storage-unit labels", () => {
+    const invoiceWidget: WidgetDeclaration = { ...widget, key: "invoices", data: { kind: "recent", object: "invoice", columns: ["invoice_number", "total_minor"] } };
+    responses.set(`${base}/invoice`, { data: { fields: [
+      { objectKey: "invoice", fieldKey: "invoice_number", label: "Invoice Number", type: "text", ownership: "module_owned" },
+      { objectKey: "invoice", fieldKey: "total_minor", label: "Total (Minor Units)", type: "number", ownership: "module_owned" },
+    ] } });
+    const html = renderToStaticMarkup(createElement(WidgetRenderer, {
+      workspaceId: "workspace-one", moduleId: "runory.invoice", widgetKey: "invoices", instance: "default", zone: "lists",
+      widget: invoiceWidget, batchLoading: false,
+      batchData: { widget: invoiceWidget, data: { kind: "recent", records: [{ invoice_number: "INV-1042", total_minor: 72000, currency: "USD" }] } },
+    }));
+    expect(html).toContain("$720.00");
+    expect(html).not.toContain("72,000");
+    expect(html).not.toContain("Minor Units");
+  });
+
+  it("names actual recorded business activity and links to the complete activity page", () => {
+    const feedWidget: WidgetDeclaration = { ...widget, key: "business_activity_feed", type: "activity_feed", data: { kind: "count", object: "_audit" } };
+    const html = renderToStaticMarkup(createElement(WidgetRenderer, {
+      workspaceId: "workspace-one", moduleId: "_platform", widgetKey: feedWidget.key, instance: "default", zone: "activity",
+      widget: feedWidget, batchLoading: false,
+      batchData: { widget: feedWidget, data: { kind: "activity_feed", events: [{
+        id: "audit-1", action: "field_report.save", entityType: "field_report", entityId: "report-1",
+        createdAt: "2026-12-12T12:30:00Z", actorType: "user", actorId: "usr_unresolved",
+        afterJson: JSON.stringify({ title: "Lobby cooling service summary" }),
+      }] } },
+    }));
+    expect(html).toContain("Saved a report draft");
+    expect(html).toContain("Lobby cooling service summary");
+    expect(html).toContain('href="/w/workspace-one/activity"');
+    expect(html).not.toContain("Published");
+    expect(html).not.toContain("field_report.save");
+    expect(html).not.toContain("usr_unresolved");
+  });
+});

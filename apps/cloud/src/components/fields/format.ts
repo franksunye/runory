@@ -88,6 +88,14 @@ export function resolveDisplayLabel(
   return label;
 }
 
+/** A reference needs a resolved label; its stored identifier is not a name. */
+export function resolveReferenceLabel(value: unknown, displayValue?: string): string | null {
+  if (typeof displayValue !== "string" || !displayValue.trim()) return null;
+  const label = displayValue.trim();
+  if (label === String(value) || /^(?:usr|rec|res|wi|visit)_[a-z0-9_-]+$/i.test(label)) return null;
+  return label;
+}
+
 /** Converts a stored select value into a calm business label when metadata has no explicit label. */
 export function humanizeSelectValue(value: string): string {
   const normalized = value.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();

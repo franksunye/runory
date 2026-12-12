@@ -21,6 +21,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDateTime } from "@/lib/operational-display";
 import { useFields, useRecordCommands, type MyWorkItem } from "@/lib/api-hooks";
 import { commandLabel, commandPlacement, commandTone } from "@/lib/record-commands";
 import { resolveCommandIcon } from "@/lib/command-icons";
@@ -70,17 +71,6 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -89,11 +79,11 @@ function formatTime(iso: string | null | undefined): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function formatDateLabel(iso: string | null | undefined): string {
+function formatDateLabel(iso: string | null | undefined, locale: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -267,7 +257,7 @@ function MobileVisitDetailPage() {
   const workspaceId = params.workspaceId as string;
   const visitId = params.visitId as string;
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {mutate} = useSWRConfig();
   const { data: objectDetail } = useFields(workspaceId, "service_visit");
   const { data: recordCommands, mutate: mutateCommands } = useRecordCommands(
@@ -616,7 +606,7 @@ function MobileVisitDetailPage() {
                   <dd className="min-w-0 flex-1 text-sm font-medium text-slate-800">
                     {scheduledStart ? (
                       <>
-                        <span className="block">{formatDateLabel(scheduledStart)}</span>
+                        <span className="block">{formatDateLabel(scheduledStart, locale)}</span>
                         <span className="text-slate-500">
                           {formatTime(scheduledStart)}
                           {scheduledEnd ? ` – ${formatTime(scheduledEnd)}` : ""}
@@ -877,7 +867,7 @@ function MobileVisitDetailPage() {
                           )}
                           {report.completed_at && (
                             <span className="rounded-full bg-white px-2 py-1">
-                              {formatDateTime(str(report.completed_at))}
+                              {formatDateTime(str(report.completed_at), locale)}
                             </span>
                           )}
                         </div>
@@ -921,7 +911,7 @@ function MobileVisitDetailPage() {
                             </span>
                           </div>
                           <p className="mt-1 text-[11px] text-slate-400">
-                            {formatDateTime(entry.occurred_at)}
+                            {formatDateTime(entry.occurred_at, locale)}
                             {entry.actor_id ? ` · ${entry.actor_id}` : ""}
                           </p>
                         </div>

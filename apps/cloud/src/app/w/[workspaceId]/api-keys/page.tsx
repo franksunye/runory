@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDate } from "@/lib/operational-display";
 import { apiFetch, apiPost, apiDelete } from "@/lib/api-fetch";
 import AdministrationPageHeader from "@/components/administration/AdministrationPageHeader";
 
@@ -33,14 +34,6 @@ interface ApiKeyWithToken extends ApiKey {
   token: string;
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("zh-CN");
-  } catch {
-    return iso;
-  }
-}
 
 export default function ApiKeysPage() {
   const params = useParams();
@@ -287,8 +280,8 @@ export default function ApiKeysPage() {
                       <span className="ml-2 font-mono text-xs font-normal text-slate-400">{k.keyPrefix}…</span>
                     </p>
                     <p className="text-xs text-slate-500">
-                      {t("apiKeys.keyMeta", { created: formatDate(k.createdAt), lastUsed: formatDate(k.lastUsedAt) })}
-                      {k.expiresAt && t("apiKeys.expiresMeta", { expires: formatDate(k.expiresAt) })}
+                      {t("apiKeys.keyMeta", { created: formatDate(k.createdAt, locale, true), lastUsed: formatDate(k.lastUsedAt, locale, true) })}
+                      {k.expiresAt && t("apiKeys.expiresMeta", { expires: formatDate(k.expiresAt, locale, true) })}
                     </p>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {k.scopes.map((s) => (

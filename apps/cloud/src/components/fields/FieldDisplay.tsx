@@ -33,6 +33,7 @@ export default function FieldDisplay({
   displayValue,
   field,
   locale,
+  currency,
 }: FieldDisplayProps): JSX.Element {
   const fieldType = field.type;
 
@@ -62,6 +63,7 @@ export default function FieldDisplay({
       displayValue={displayValue}
       field={field}
       locale={locale}
+      currency={currency}
     />
   );
 }

@@ -7,6 +7,7 @@ import {
   Gavel, ListChecks, FileText, ChevronRight, Inbox,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDueDate, isOpenWork } from "@/lib/operational-display";
 import type { MessageKey } from "@/i18n/messages";
 import type { MyWorkItem } from "@/lib/api-hooks";
 import { apiFetch } from "@/lib/api-fetch";
@@ -72,13 +73,6 @@ function isOverdue(dueAt: string | null): boolean {
   return new Date(dueAt).getTime() < Date.now();
 }
 
-function formatDueDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  });
-}
 
 // ── Page ──
 
@@ -99,7 +93,7 @@ export default function MobileTodayPageWrapper() {
 function MobileTodayPage() {
   const workspaceId = useParams().workspaceId as string;
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const [items, setItems] = useState<MyWorkItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -169,7 +163,7 @@ function MobileTodayPage() {
   }, [hasMore, loadingMore, load]);
 
   const overdueCount = items.filter(
-    (i) => isOverdue(i.due_at) && i.status !== "completed"
+    (i) => isOverdue(i.due_at) && isOpenWork(i.status)
   ).length;
 
   return (
@@ -233,7 +227,7 @@ function MobileTodayPage() {
           <div className="space-y-3">
             {items.map((item) => {
               const KindIcon = KIND_ICON[item.kind] ?? ListChecks;
-              const overdue = isOverdue(item.due_at) && item.status !== "completed";
+              const overdue = isOverdue(item.due_at) && isOpenWork(item.status);
               const isOperational = item.instance_id === "operational" || Boolean(item.operational_source);
               const kindBadge = KIND_BADGE[item.kind] ?? "bg-slate-100 text-slate-600";
               const statusBadge = STATUS_BADGE[item.status] ?? "bg-slate-100 text-slate-600";
@@ -259,10 +253,12 @@ function MobileTodayPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${kindBadge}`}>
-                        {t(kindLabelKey)}
+                        {isOperational ? (locale === "zh" ? "现场上门" : "Field visit")
+                          : item.kind === "human_task" ? (locale === "zh" ? "工作流任务" : "Workflow task")
+                            : t(kindLabelKey)}
                       </span>
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadge}`}>
-                        {overdue ? t("myWork.statusOverdue") : t(statusLabelKey)}
+                        {overdue ? t("myWork.statusOverdue") : item.status === "cancelled" ? (locale === "zh" ? "已取消" : "Cancelled") : t(statusLabelKey)}
                       </span>
                       {item.subject_type && (
                         <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
@@ -294,7 +290,7 @@ function MobileTodayPage() {
                           className={`flex items-center gap-1 ${overdue ? "font-semibold text-red-600" : ""}`}
                         >
                           <Clock3 size={12} />
-                          {formatDueDate(item.due_at)}
+                          {formatDueDate(item.due_at, locale)}
                         </span>
                       )}
                       {(() => {

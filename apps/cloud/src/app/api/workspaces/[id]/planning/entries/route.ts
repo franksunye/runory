@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import {
-  getPlanningSubjectProjection,
+  readPlanningBusinessContext,
   getScheduleEntryPage,
   queryAll,
   resolveUserResourceIds,
@@ -29,17 +29,6 @@ interface ResourceRow {
   display_name: string;
   resource_type: string;
   avatar_url: string | null;
-}
-
-interface SubjectRow {
-  id: string;
-  title: string | null;
-  status: string | null;
-}
-
-interface SubjectInfo {
-  name: string | null;
-  status: string | null;
 }
 
 // GET: Query schedule entries with filters (from, to, resourceIds, subjectType, status)
@@ -150,48 +139,30 @@ export async function GET(
       resourceMap = new Map(resourceRows.map((r) => [r.id, r]));
     }
 
-    const subjectMap = new Map<string, SubjectInfo>();
-    const subjectIdsByType = new Map<string, Set<string>>();
-    for (const entry of entries) {
-      if (!getPlanningSubjectProjection(entry.subjectType) || !entry.subjectId) continue;
-      const ids = subjectIdsByType.get(entry.subjectType) ?? new Set<string>();
-      ids.add(entry.subjectId);
-      subjectIdsByType.set(entry.subjectType, ids);
-    }
+    const business = await readPlanningBusinessContext(workspaceId, entries, {
+      userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole,
+    });
 
-    for (const [entrySubjectType, subjectIds] of subjectIdsByType) {
-      const ids = [...subjectIds];
-      if (ids.length === 0) continue;
-      const projection = getPlanningSubjectProjection(entrySubjectType);
-      if (!projection) continue;
-      const placeholders = ids.map(() => "?").join(",");
-      const statusSelection = projection.statusColumn
-        ? `, ${projection.statusColumn} AS status`
-        : ", NULL AS status";
-      const rows = await queryAll<SubjectRow>(
-        `SELECT id, ${projection.titleColumn} AS title${statusSelection} FROM ${projection.table}
-         WHERE workspace_id = ? AND id IN (${placeholders})`,
-        [workspaceId, ...ids]
-      );
-      for (const row of rows) {
-        const effectiveStatus = row.status && projection.statusMap?.[row.status]
-          ? projection.statusMap[row.status]
-          : null;
-        subjectMap.set(`${entrySubjectType}:${row.id}`, { name: row.title, status: effectiveStatus });
-      }
-    }
-
-    const enriched: ScheduleEntryWithResource[] = entries.map((entry) => {
+    const enriched: ScheduleEntryWithResource[] = entries.filter(entry => business.get(entry.id) !== null).map((entry) => {
       const resource = resourceMap.get(entry.resourceId);
-      const subject = subjectMap.get(`${entry.subjectType}:${entry.subjectId}`);
+      const subject = business.get(entry.id);
+      const locationVisible = entry.locationType !== "service_site" || subject?.locationVisible === true;
       return {
         ...entry,
-        status: subject?.status ?? entry.status,
+        locationType: locationVisible ? entry.locationType : null,
+        locationId: locationVisible ? entry.locationId : null,
+        latitude: locationVisible ? entry.latitude : null,
+        longitude: locationVisible ? entry.longitude : null,
+        status: subject?.businessStatus ?? entry.status,
         scheduleStatus: entry.status,
         resourceName: resource?.display_name ?? null,
         resourceType: resource?.resource_type ?? null,
         resourceAvatarUrl: resource?.avatar_url ?? null,
-        subjectName: subject?.name ?? null,
+        subjectName: subject?.subjectName ?? null,
+        customerName: subject?.customerName ?? null,
+        locationName: subject?.locationName ?? null,
+        workOrderNumber: subject?.workOrderNumber ?? null,
+        address: subject?.address ?? null,
       };
     });
 

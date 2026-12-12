@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import type { FieldDisplayProps } from "../registry";
-import { resolveDisplayLabel } from "../format";
+import { resolveReferenceLabel } from "../format";
 
 /**
  * Renders the resolved display value of a lookup reference as plain text.
@@ -11,7 +11,7 @@ import { resolveDisplayLabel } from "../format";
  * authorized internal route is available.
  */
 export default function LookupDisplay({ value, displayValue }: FieldDisplayProps): JSX.Element {
-  const label = resolveDisplayLabel(value, displayValue);
+  const label = resolveReferenceLabel(value, displayValue);
   if (label === null) {
     return <span className="text-slate-400">—</span>;
   }

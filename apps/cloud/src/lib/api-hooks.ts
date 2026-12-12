@@ -589,6 +589,10 @@ export interface PlanningEntry {
   resource_name?: string;
   resource_type?: string;
   subject_name?: string;
+  customer_name?: string | null;
+  location_name?: string | null;
+  work_order_number?: string | null;
+  address?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   locationType?: string | null;

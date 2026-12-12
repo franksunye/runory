@@ -18,6 +18,7 @@ import {
   Plus,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDate } from "@/lib/operational-display";
 import type { MessageKey } from "@/i18n/messages";
 import type {
   FormDefinition,
@@ -86,19 +87,6 @@ const USAGE_TYPE_COLOR: Record<string, string> = {
   service_deliverable: "bg-cyan-50 text-cyan-700",
 };
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("zh-CN", {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
 
 function safeParseJson(raw: string): unknown {
   try {
@@ -196,7 +184,7 @@ export default function FormsPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const [tab, setTab] = useState<TabKey>("definitions");
 
@@ -495,7 +483,7 @@ export default function FormsPage() {
                         </p>
                       </div>
                       <span className="hidden text-xs text-slate-400 sm:block">
-                        {formatDate(def.created_at)}
+                        {formatDate(def.created_at, locale)}
                       </span>
                       <ArrowRight
                         size={15}
@@ -661,7 +649,7 @@ export default function FormsPage() {
                       {b.active ? "Active" : "Inactive"}
                     </span>
                     <span className="hidden text-xs text-slate-400 sm:block">
-                      {formatDate(b.created_at)}
+                      {formatDate(b.created_at, locale)}
                     </span>
                     <button
                       type="button"
@@ -792,7 +780,7 @@ export default function FormsPage() {
                               {sub.submitted_by ?? "—"}
                             </span>
                             <span className="text-slate-300">·</span>
-                            <span>{formatDate(sub.submitted_at)}</span>
+                            <span>{formatDate(sub.submitted_at, locale)}</span>
                             {sub.return_reason && (
                               <>
                                 <span className="text-slate-300">·</span>
@@ -845,7 +833,7 @@ export default function FormsPage() {
                                           </span>
                                         </span>
                                         <span className="mt-1 block text-xs text-slate-500">
-                                          {revision.submitted_by ?? "—"} · {formatDate(revision.submitted_at ?? revision.updated_at)}
+                                          {revision.submitted_by ?? "—"} · {formatDate(revision.submitted_at ?? revision.updated_at, locale)}
                                         </span>
                                         {revision.return_reason && (
                                           <span className="mt-1 block text-xs text-amber-700">Reason: {revision.return_reason}</span>

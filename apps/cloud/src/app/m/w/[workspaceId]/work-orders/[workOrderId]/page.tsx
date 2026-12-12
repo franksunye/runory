@@ -22,6 +22,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useI18n } from "@/i18n/locale-provider";
+import { formatOperationalDate as formatDateTime } from "@/lib/operational-display";
 import { useFields } from "@/lib/api-hooks";
 import { recordStatusPresentation } from "@/lib/record-lifecycle";
 import { apiFetch } from "@/lib/api-fetch";
@@ -68,18 +69,6 @@ function titleize(value: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function formatDateTime(iso: unknown): string {
-  const value = str(iso);
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 async function fetchRecordOrNull(
   workspaceId: string,
@@ -170,7 +159,7 @@ export default function MobileWorkOrderDetailPageWrapper() {
 function MobileWorkOrderDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const workspaceId = params.workspaceId as string;
   const workOrderId = params.workOrderId as string;
   const { data: objectDetail } = useFields(workspaceId, "work_order");
@@ -308,7 +297,7 @@ function MobileWorkOrderDetailPage() {
               <dl className="mt-4 grid gap-3 text-sm">
                 <div className="flex items-center gap-2 text-slate-600">
                   <Calendar size={16} className="text-slate-400" />
-                  <span>{formatDateTime(workOrder.scheduled_start ?? workOrder.requested_at ?? workOrder.sla_due_at)}</span>
+                  <span>{formatDateTime(str(workOrder.scheduled_start ?? workOrder.requested_at ?? workOrder.sla_due_at), locale)}</span>
                 </div>
                 {technicianName && (
                   <div className="flex items-center gap-2 text-slate-600">
@@ -382,7 +371,7 @@ function MobileWorkOrderDetailPage() {
                       >
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-slate-800">{visitTitle}</p>
-                          <p className="text-xs text-slate-400">{formatDateTime(visit.scheduled_start)}</p>
+                          <p className="text-xs text-slate-400">{formatDateTime(str(visit.scheduled_start), locale)}</p>
                         </div>
                         <ChevronRight size={16} className="text-slate-300" />
                       </Link>
@@ -405,7 +394,7 @@ function MobileWorkOrderDetailPage() {
                     return (
                       <article key={reportId} className="rounded-xl bg-slate-50 px-3 py-3">
                         <p className="text-sm font-semibold text-slate-800">{summary}</p>
-                        <p className="mt-1 text-xs text-slate-400">{formatDateTime(report.completed_at)}</p>
+                        <p className="mt-1 text-xs text-slate-400">{formatDateTime(str(report.completed_at), locale)}</p>
                       </article>
                     );
                   })}
