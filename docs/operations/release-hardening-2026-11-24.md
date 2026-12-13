@@ -59,7 +59,7 @@ node --import tsx scripts/verify-connect-http.mts --report=../../artifacts/conne
 
 `verify:release:local` 要求已提交、工作区干净且没有 dotenv 文件；生成新的本地 fixture，不复用其他服务。证据保存在 `apps/cloud/test-results/release/`，包括 API、Connect、恢复及带 commit 的汇总，浏览器报告位于 `apps/cloud/test-results/e2e/browser-report.json`。CI 同时保留隔离 fixture 的服务日志与浏览器 trace、截图和视频，包含重试前的失败记录；这些证据可能包含临时本地会话，只适用于不带真实 Provider 凭据或客户数据的隔离运行，不保存数据库备份。浏览器错误实时输出，重试仍失败后立即阻止发布；剩余未运行用例不视为通过。最终结果必须绑定同一干净 commit；本清单不预填测试数量或 SHA。
 
-CI 为每个主线提交单独排队，PR 更新可以取消同一 PR 的旧检查。桌面和手机各按历史耗时分成 6 组。每组使用独立的服务、数据库和上传目录，运行完整的 Connect HTTP、G1 和恢复演练，再运行分配的浏览器场景。最终的 Release Gate 要求全部组和原有检查均成功。目标是从触发工作流到最终检查通过少于 10 分钟，计时包括排队，不通过缩短超时或略过测试达标。
+CI 为每个主线提交单独排队，PR 更新可以取消同一 PR 的旧检查。桌面和手机各按历史耗时分成 7 组。每组使用独立的 Next.js 开发服务器（Turbopack）、数据库和上传目录，运行完整的 Connect HTTP、G1 和恢复演练，再运行分配的浏览器场景。软件包测试逐个运行，核心测试最多同时运行两组，为耗时更长的浏览器测试预留并发名额。生产构建保持原有配置。最终的 Release Gate 要求全部组和原有检查均成功。目标是从触发工作流到最终检查通过少于 10 分钟，计时包括排队，不通过缩短超时或略过测试达标。
 
 本地不设置分组变量时，`corepack pnpm verify:release:local` 仍运行完整套件。单组复现示例为 `RUNORY_BROWSER_PROJECT=desktop-chromium RUNORY_BROWSER_GROUP=invoice-access corepack pnpm verify:release:local`。每组产物 `local-release-evidence-<browser>-<group>` 包含同一设备的完整分组清单 `journey-plan.json` 和该组的实际报告。排查时比较测试 ID，重试记录在原 ID 下。任何缺失、重复、跳过或未通过的场景都会阻止发布。
 

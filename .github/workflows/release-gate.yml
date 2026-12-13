@@ -24,6 +24,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # Save runner slots for the longer browser jobs. All four packages
+      # still run in fresh checkouts, even if one of them fails.
+      max-parallel: 1
       matrix:
         package: [contracts, cloud, mcp, sdk-testing]
     steps:
@@ -44,6 +47,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     steps:

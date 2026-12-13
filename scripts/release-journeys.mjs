@@ -19,7 +19,7 @@ const files = {
   "g2-s4-customer-access.pw.ts": ["customer", 1],
   "g2-s1-quote-commercial-loop.pw.ts": ["sales", 1],
   "g2-s5-role-denial.pw.ts": ["sales", 3],
-  "g2-s2-call-dispatch-continuity.pw.ts": ["dispatch", 1],
+  "g2-s2-call-dispatch-continuity.pw.ts": ["calls", 1],
   "g2-s2-dispatch-field-completion.pw.ts": ["dispatch", 1],
   "g2-s3-invoice-sandbox-pay.pw.ts": ["billing", 1],
 };

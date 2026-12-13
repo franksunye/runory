@@ -83,7 +83,7 @@ await new Promise((resolve, reject) => {
 const serverLog = createWriteStream(path.join(artifacts, "server.log"), { mode: 0o600 });
 const nextCli = require.resolve("next/dist/bin/next", { paths: [cloud] });
 const playwrightCli = path.join(path.dirname(require.resolve("@playwright/test/package.json", { paths: [cloud] })), "cli.js");
-const server = spawn(process.execPath, [nextCli, "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
+const server = spawn(process.execPath, [nextCli, "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
   cwd: cloud, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
 });
 server.stdout.pipe(serverLog);
