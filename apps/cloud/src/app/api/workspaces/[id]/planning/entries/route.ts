@@ -20,6 +20,7 @@ interface ScheduleEntryWithResource extends Omit<ScheduleEntry, "status"> {
   status: string;
   /** Original schedule lifecycle retained for audit/reschedule operations. */
   scheduleStatus: ScheduleEntry["status"];
+  subjectStatus: string | null;
   resourceName: string | null;
   resourceType: string | null;
   resourceAvatarUrl: string | null;
@@ -159,6 +160,7 @@ export async function GET(
         longitude: locationVisible ? entry.longitude : null,
         status: subject?.businessStatus ?? entry.status,
         scheduleStatus: entry.status,
+        subjectStatus: subject?.subjectStatus ?? null,
         resourceName: resource?.display_name ?? null,
         resourceType: resource?.resource_type ?? null,
         resourceAvatarUrl: resource?.avatar_url ?? demoPortraits.get(entry.resourceId)?.avatarUrl ?? null,

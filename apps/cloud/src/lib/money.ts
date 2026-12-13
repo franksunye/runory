@@ -91,3 +91,27 @@ export function formatMoneyField(field: MoneyField, value: unknown, currency: st
 export function moneyFieldLabel(field: MoneyField, label: string): string {
   return isMinorMoneyField(field) ? label.replace(/\s*\(Minor Units\)/i, "") : label;
 }
+
+// Quote fields are server-calculated major units. Never apply invoice scaling,
+// silently substitute a currency or turn an absent total into zero.
+export function quoteCurrency(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const code = value.trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) return null;
+  if (typeof Intl.supportedValuesOf === "function" && !Intl.supportedValuesOf("currency").includes(code)) return null;
+  return code;
+}
+
+export function formatQuoteAmount(amount: unknown, currency: unknown, locale = "en-US"): string {
+  const code = quoteCurrency(currency);
+  if (!code || (typeof amount !== "number" &&
+    !(typeof amount === "string" && /^-?\d+(?:\.\d+)?$/.test(amount.trim())))) return "—";
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return "—";
+  const money = new Intl.NumberFormat(locale, {style: "currency", currency: code});
+  // Preserve a stored fractional amount even for normally zero-decimal currencies.
+  if (money.resolvedOptions().maximumFractionDigits === 0 && !Number.isInteger(n)) {
+    return new Intl.NumberFormat(locale, {style:"currency", currency:code, maximumFractionDigits:2}).format(n);
+  }
+  return money.format(n);
+}

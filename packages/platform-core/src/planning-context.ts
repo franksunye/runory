@@ -9,6 +9,8 @@ type Row = Record<string, unknown> & { id: string };
 export interface PlanningBusinessContext {
   subjectName: string | null;
   businessStatus: string | null;
+  /** Source status for authorized subjects, independent of the planning bucket. */
+  subjectStatus: string | null;
   customerName: string | null;
   locationName: string | null;
   workOrderNumber: string | null;
@@ -89,6 +91,7 @@ export async function readPlanningBusinessContext(
       const cityAlreadyIncluded = street?.split(",").at(-1)?.trim().toLowerCase() === city?.toLowerCase();
       result.set(entry.id, {
         subjectName: text(subject[projection.titleColumn]),
+        subjectStatus: status,
         businessStatus: status ? projection.statusMap?.[status] ?? null : null,
         customerName: text(customer?.name), locationName: text(site?.name),
         workOrderNumber: numberField ? text(work?.[numberField]) : null,
