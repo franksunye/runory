@@ -24,6 +24,7 @@ import { join } from "node:path";
 
 import { db, execute, genId, now, queryOne, queryAll } from "./db";
 import { runMigrations } from "./migrations";
+import { visitPhotoPair } from "./test/visit-attachment";
 import { TABLES, businessTable } from "./contracts";
 import { installPack } from "./installer";
 import {
@@ -794,7 +795,7 @@ describe("v0.5 Commercial FSM Journey", () => {
         work_performed: "HVAC system repaired and tested",
         system_status_after_service: "operational",
         "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-        "evi-photos": { attachments: ["photo-001", "photo-002"] },
+        "evi-photos": { attachments: await visitPhotoPair(workspaceId, technician.id) },
         "sig-customer": { acknowledged: true, signedBy: "John Customer" },
       },
       submittedBy: technician.id,

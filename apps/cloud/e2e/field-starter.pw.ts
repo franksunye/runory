@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { switchPersona } from "./_helpers";
+import {
+  assertListUrl, chooseLookup, fillField, saveFormAndWaitForCreate, selectField, switchPersona,
+} from "./_helpers";
 
 test("repair entry to a clean owner-dispatched visit", async ({ page }) => {
   test.setTimeout(240_000);
@@ -28,16 +30,38 @@ test("repair entry to a clean owner-dispatched visit", async ({ page }) => {
   }
   const { data } = await (await page.request.get(base + "/field-starter")).json();
   expect(data.mappings).toHaveLength(1);
-  const company = await post("/objects/company/records", { name: "Customer " + title });
-  const site = await post("/objects/service_site/records", { name: "Main", company_id: company.id, address: "1 Main St" });
-  const order = await post("/objects/work_order/records", { title, company_id: company.id, service_site_id: site.id });
-  await post("/commands/work_order.triage", { aggregateId: order.id, expectedVersion: 1 });
-  await post("/commands/work_order.create_visit", { aggregateId: order.id, expectedVersion: 2,
+  const starter = `/w/${slug}/dashboard?starter=repair`;
+  const company = "Customer " + title;
+  const site = "Site " + title;
+  await page.getByRole("link", { name: "1 · Add customer" }).click();
+  await fillField(page, "name", company);
+  await selectField(page, "lifecycle_stage", "customer");
+  await saveFormAndWaitForCreate(page, "company");
+  await expect(page).toHaveURL(starter);
+
+  await page.getByRole("link", { name: "2 · Add site" }).click();
+  await fillField(page, "name", site);
+  await fillField(page, "address", "1 Main St");
+  await chooseLookup(page, "company_id", company);
+  await selectField(page, "status", "active");
+  await saveFormAndWaitForCreate(page, "service_site");
+  await expect(page).toHaveURL(starter);
+
+  await page.getByRole("link", { name: "3 · Create work order" }).click();
+  await fillField(page, "title", title);
+  await selectField(page, "status", "new");
+  await chooseLookup(page, "company_id", company);
+  await chooseLookup(page, "service_site_id", site);
+  const orderId = await saveFormAndWaitForCreate(page, "work_order");
+  await assertListUrl(page, slug, "work-orders");
+
+  await post("/commands/work_order.triage", { aggregateId: orderId, expectedVersion: 1 });
+  await post("/commands/work_order.create_visit", { aggregateId: orderId, expectedVersion: 2,
     technicianId: data.mappings[0].id, title, scheduledStart: "2030-07-20T10:00:00Z", scheduledEnd: "2030-07-20T11:00:00Z" });
   const visits = await (await page.request.get(base + "/objects/service_visit/records")).json();
   expect(visits.data).toHaveLength(1);
   const visit = visits.data[0];
-  expect(visit.work_order_id).toBe(order.id);
+  expect(visit.work_order_id).toBe(orderId);
   expect(visit.schedule_entry_id).toBeTruthy();
   for (const path of [`/w/${slug}/service-visits/${visit.id}`, `/m/w/${slug}/visits/${visit.id}`]) {
     const detail = await page.context().newPage();

@@ -30,6 +30,12 @@ const SELECT_ATTACHMENT = `SELECT id, workspace_id, file_name, content_type, siz
   storage_path, uploaded_by, work_item_id, form_submission_id, created_at
   FROM ${TABLES.attachments}`;
 
+// The same bytes may be used on multiple Visits. Only an upload with the
+// same evidence binding can serve as a retry, including after an insert race.
+const MATCHING_UPLOAD = `workspace_id = ? AND sha256 = ? AND deleted_at IS NULL
+  AND uploaded_by IS ? AND work_item_id IS ? AND form_submission_id IS ? AND content_type = ?
+  AND owner_type = 'evidence_block' AND owner_id = COALESCE(form_submission_id, work_item_id, id)`;
+
 function toAttachmentResponse(row: AttachmentRow) {
   return {
     attachmentId: row.id,
@@ -112,10 +118,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     // A configured scanner must attest to these exact bytes. Errors fail closed.
     const scanStatus = await scanAttachment(bytes, contentType, sha256);
-    const existing = await queryOne<AttachmentRow>(
-      `${SELECT_ATTACHMENT} WHERE workspace_id = ? AND sha256 = ? AND deleted_at IS NULL LIMIT 1`,
-      [workspaceId, sha256],
+    const uploadedBy = ctx.principal?.userId ?? null;
+    const matchArgs = [workspaceId, sha256, uploadedBy, workItemId, formSubmissionId, contentType];
+    const findExisting = () => queryOne<AttachmentRow>(
+      `${SELECT_ATTACHMENT} WHERE ${MATCHING_UPLOAD} LIMIT 1`, matchArgs,
     );
+    const existing = await findExisting();
     if (existing) {
       await verifyExistingContent(storage, workspaceId, existing);
       return successResponse(toAttachmentResponse(existing), 200, ctx.requestId);
@@ -135,7 +143,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const row: AttachmentRow = {
       id: attachmentId, workspace_id: workspaceId, file_name: file.name,
       content_type: contentType, size_bytes: file.size, storage_path: stored.reference,
-      uploaded_by: ctx.principal?.userId ?? null,
+      uploaded_by: uploadedBy,
       work_item_id: workItemId, form_submission_id: formSubmissionId, created_at: now(),
     };
     let outcome: { row: AttachmentRow; created: boolean };
@@ -149,21 +157,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
              uploaded_by, work_item_id, form_submission_id, created_at,
              owner_type, owner_id, storage_key, byte_size, sha256, deleted_at)
             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL
-            WHERE NOT EXISTS (SELECT 1 FROM ${TABLES.attachments}
-              WHERE workspace_id = ? AND sha256 = ? AND deleted_at IS NULL)
+            WHERE NOT EXISTS (SELECT 1 FROM ${TABLES.attachments} WHERE ${MATCHING_UPLOAD})
             RETURNING id`,
           [row.id, workspaceId, row.file_name, contentType, file.size, stored.reference,
             row.uploaded_by, workItemId, formSubmissionId, row.created_at,
             "evidence_block", formSubmissionId ?? workItemId ?? row.id,
-            stored.reference, file.size, sha256, workspaceId, sha256],
+            stored.reference, file.size, sha256, ...matchArgs],
       );
       if (inserted) {
         outcome = { row, created: true };
       } else {
-        const duplicate = await queryOne<AttachmentRow>(
-          `${SELECT_ATTACHMENT} WHERE workspace_id = ? AND sha256 = ? AND deleted_at IS NULL LIMIT 1`,
-          [workspaceId, sha256],
-        );
+        const duplicate = await findExisting();
         if (!duplicate) throw new Error("Attachment metadata changed during upload; retry the upload");
         outcome = { row: duplicate, created: false };
       }

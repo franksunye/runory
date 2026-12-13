@@ -141,13 +141,14 @@ async function api(path, method = "GET", body, options = {}) {
   const { useCookies = true, headers: extraHeaders = {} } = options;
   const headers = { ...extraHeaders };
   if (useCookies && cookieHeader) headers["Cookie"] = cookieHeader;
-  if (body) headers["Content-Type"] = "application/json";
+  const multipart = body instanceof FormData;
+  if (body && !multipart) headers["Content-Type"] = "application/json";
   headers["X-Requested-With"] = "XMLHttpRequest";
 
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: multipart ? body : body ? JSON.stringify(body) : undefined,
     redirect: "manual",
   });
 

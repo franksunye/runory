@@ -6,7 +6,7 @@ import type { FormBlock } from "@runory/contracts";
 vi.mock("@/i18n/locale-provider", () => ({
   useI18n: () => ({ locale: "en", t: (key: string) => key }),
 }));
-import { MobileFormRenderer } from "./MobileFormRenderer";
+import { evidenceUploadBody, MobileFormRenderer } from "./MobileFormRenderer";
 
 beforeEach(() => vi.stubGlobal("React", React));
 afterEach(() => vi.unstubAllGlobals());
@@ -23,6 +23,16 @@ describe("mobile form configured controls", () => {
       { id: "safety", label: "Safety", required: true, pass_fail_na: true, note_required_on_fail: true },
     ],
   };
+
+  it("binds Visit uploads to the current task without changing other forms", () => {
+    const file = new File(["evidence"], "photo.jpg", { type: "image/jpeg" });
+    const draft = { formDefinitionId: "form", subjectType: "service_visit", subjectId: "visit", workItemId: "task" };
+    const body = evidenceUploadBody(file, draft);
+    expect(body.get("file")).toBe(file);
+    expect(body.get("workItemId")).toBe("task");
+    expect(evidenceUploadBody(file, { ...draft, subjectType: "work_order" }).has("workItemId")).toBe(false);
+    expect(evidenceUploadBody(file).has("workItemId")).toBe(false);
+  });
 
   it("shows the failure-note requirement and restores the failed result with its notes", () => {
     const html = render([checklist], { checks: { safety: { result: "fail", notes: "Damaged guard" } } });

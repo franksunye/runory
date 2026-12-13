@@ -11,6 +11,7 @@ import { join } from "node:path";
 
 import { db, execute, genId, now, queryOne } from "./db";
 import { runMigrations } from "./migrations";
+import { visitPhotoPair } from "./test/visit-attachment";
 import { TABLES, businessTable } from "./contracts";
 import { installPack } from "./installer";
 import { repairWorkspaceCommandContracts } from "./command-contract-repair";
@@ -217,7 +218,7 @@ describe("v0.5 SMB dependency closure", () => {
         work_performed: "Command-only closure verification",
         system_status_after_service: "operational",
         "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-        "evi-photos": { attachments: ["before", "after"] },
+        "evi-photos": { attachments: await visitPhotoPair(workspaceId, technicianActor.id, requirement!.work_item_id) },
         "sig-customer": { acknowledged: true, signedBy: "Test customer" },
       },
       submittedBy: technicianActor.id,

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TABLES, businessTable } from "./contracts";
+import { visitAttachment, visitPhotoPair } from "./test/visit-attachment";
 import { db, execute, genId, now, queryOne } from "./db";
 import { runMigrations } from "./migrations";
 import { installPack, loadPackManifest } from "./installer";
@@ -8,7 +9,7 @@ import { createRecord, _clearSoftDeleteColumnCache } from "./metadata";
 import { arriveOnSite, cancelVisit, completeVisit, createVisit, startTravel, triageWorkOrder, type CommandActor } from "./fsm-commands";
 import {
   acceptFormSubmission, getFormSubmission, getFormSubmissions, publishFormDefinition, returnFormSubmission,
-  saveFormDraft, submitForm, validateAnswers,
+  saveFormDraft, submitForm, submitFormHandler, validateAnswers,
 } from "./forms";
 import { getUserPermissionGroups } from "./permission-groups";
 import { completeWorkItem, completeWorkItemHandler } from "./workflow";
@@ -78,8 +79,8 @@ async function createDeliverable(wsId = workspaceId): Promise<Deliverable> {
   return item!;
 }
 
-async function submitDeliverable(item: Deliverable, wsId = workspaceId, submittedBy = technician.id) {
-  return submitForm(wsId, {
+function deliverableInput(item: Deliverable, attachments: unknown[], submittedBy = technician.id) {
+  return {
     formDefinitionId: item.form_definition_id,
     formVersionId: item.form_version_id,
     bindingId: item.binding_id,
@@ -90,11 +91,16 @@ async function submitDeliverable(item: Deliverable, wsId = workspaceId, submitte
       work_performed: "Synthetic permission regression",
       system_status_after_service: "operational",
       "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-      "evi-photos": { attachments: ["synthetic-before", "synthetic-after"] },
+      "evi-photos": { attachments },
       "sig-customer": { acknowledged: true, signedBy: "Synthetic customer" },
     },
     submittedBy,
-  });
+  };
+}
+
+async function submitDeliverable(item: Deliverable, wsId = workspaceId, submittedBy = technician.id) {
+  const photos = await visitPhotoPair(wsId, submittedBy, item.id);
+  return submitForm(wsId, deliverableInput(item, photos, submittedBy));
 }
 
 async function expectReady(item: Deliverable, wsId = workspaceId): Promise<void> {
@@ -164,6 +170,83 @@ describe("assigned visit deliverable completion authorization", () => {
   });
   afterAll(resetDatabase);
 
+  it("validates every dispatched evidence reference against the pinned form and active upload", async () => {
+    const item = await createDeliverable();
+    const own = await visitAttachment(workspaceId, technician.id);
+    const other = await createDeliverable();
+    const invalid = [
+      genId("att"), 42, " ",
+      await visitAttachment(otherWorkspaceId, technician.id),
+      await visitAttachment(workspaceId, technician.id, { deleted: true }),
+      await visitAttachment(workspaceId, technician.id, { contentType: "application/pdf" }),
+      await visitAttachment(workspaceId, dispatcher.id),
+      await visitAttachment(workspaceId, technician.id, { workItemId: other.id }),
+      await visitAttachment(workspaceId, technician.id, { workItemId: item.id, submissionId: genId("fsub") }),
+    ];
+    for (const id of invalid) {
+      await expect(submitForm(workspaceId, deliverableInput(item, [own, id]))).rejects.toThrow(/evidence/i);
+    }
+    expect(await getFormSubmissions(workspaceId, { subjectId: item.subject_id })).toEqual([]);
+    await expectReady(item);
+    const taskPhoto = await visitAttachment(workspaceId, dispatcher.id, { workItemId: item.id });
+    const params = deliverableInput(item, [own, taskPhoto]);
+    const commandId = genId("cmd");
+    const saved = await submitForm(workspaceId, params, commandId);
+    expect(await submitForm(workspaceId, params, commandId)).toEqual(saved);
+  });
+
+  it("rolls back a submission if an upload is deleted before the command commits", async () => {
+    const item = await createDeliverable();
+    const photo = await visitAttachment(workspaceId, technician.id);
+    const params = deliverableInput(item, [photo]);
+    const prepared = await submitFormHandler(workspaceId, params);
+    await execute(`UPDATE ${TABLES.attachments} SET deleted_at = ? WHERE workspace_id = ? AND id = ?`,
+      [now(), workspaceId, photo]);
+    await expect(executeCommand({
+      commandId: genId("cmd"), workspaceId, commandType: "form_submission.submit", aggregateType: "form_submission",
+      aggregateId: params.formDefinitionId, actor: technician, expectedVersion: null, input: params, occurredAt: now(),
+    }, async () => prepared)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    expect(await getFormSubmissions(workspaceId, { subjectId: item.subject_id })).toEqual([]);
+  });
+
+  it("checks evidence for a matching dispatch snapshot even without a task ID", async () => {
+    const item = await createDeliverable();
+    const params = { ...deliverableInput(item, [genId("att")]), workItemId: undefined };
+    await expect(submitForm(workspaceId, params)).rejects.toThrow(/evidence/i);
+  });
+
+  it("rechecks evidence when promoting initial drafts and returned corrections", async () => {
+    const item = await createDeliverable();
+    const bad = deliverableInput(item, [genId("att")]);
+    await expect(saveFormDraft(workspaceId, bad)).rejects.toThrow(/evidence/i);
+    const draft = await saveFormDraft(workspaceId, { ...bad, answers: {} });
+    for (const params of [bad, { ...bad, workItemId: undefined, bindingId: undefined }]) {
+      await expect(saveFormDraft(workspaceId, params)).rejects.toThrow(/evidence/i);
+      await expect(submitForm(workspaceId, { ...params, draftSubmissionId: draft.submissionId })).rejects.toThrow(/evidence/i);
+    }
+    const original = await visitAttachment(workspaceId, technician.id, { submissionId: draft.submissionId });
+    const unused = await visitAttachment(workspaceId, technician.id, { submissionId: draft.submissionId });
+    const taskPhoto = await visitAttachment(workspaceId, technician.id, { workItemId: item.id });
+    const initial = { ...deliverableInput(item, [original, taskPhoto]), draftSubmissionId: draft.submissionId,
+      workItemId: undefined, bindingId: undefined };
+    await submitForm(workspaceId, initial);
+    await completeWorkItem(workspaceId, item.id, technician, 1);
+    const reviewer = await queryOne<{ id: string }>(
+      `SELECT id FROM ${TABLES.users} WHERE external_id = 'persona:supervisor'`,
+    );
+    const { newSubmissionId } = await returnFormSubmission(workspaceId, draft.submissionId, reviewer!.id, "Correct reading");
+    const correction = await getFormSubmission(workspaceId, newSubmissionId);
+    const invalid = { ...deliverableInput(item, [unused]), draftSubmissionId: newSubmissionId };
+    await expect(saveFormDraft(workspaceId, invalid)).rejects.toThrow(/evidence/i);
+    await expect(submitForm(workspaceId, invalid)).rejects.toThrow(/evidence/i);
+    expect(await getFormSubmission(workspaceId, newSubmissionId)).toEqual(correction);
+    const amended = await visitAttachment(workspaceId, technician.id, { submissionId: newSubmissionId });
+    const valid = { ...deliverableInput(item, [original, amended]), draftSubmissionId: newSubmissionId };
+    await saveFormDraft(workspaceId, valid);
+    expect(await submitForm(workspaceId, valid)).toEqual({ submissionId: newSubmissionId, revisionNumber: 2 });
+    expect(JSON.parse((await getFormSubmission(workspaceId, draft.submissionId)).answers_json)).toEqual(initial.answers);
+  });
+
   it.each(["reassigned", "released", "cancelled"])("blocks obsolete corrections after a Visit is %s", async change => {
     const item = await createDeliverable();
     const { submissionId } = await submitDeliverable(item);
@@ -208,15 +291,7 @@ describe("assigned visit deliverable completion authorization", () => {
       bindingId: item.binding_id, formDefinitionId: item.form_definition_id,
       formVersionId: item.form_version_id, submittedBy: technician.id,
     };
-    const before = genId("att"), after = genId("att");
-    for (const id of [before, after]) {
-      await execute(
-        `INSERT INTO ${TABLES.attachments}
-           (id, workspace_id, owner_type, owner_id, storage_key, file_name, content_type, uploaded_by, created_at)
-         VALUES (?, ?, 'evidence_block', ?, ?, ?, 'image/jpeg', ?, ?)`,
-        [id, workspaceId, id, id, id + ".jpg", technician.id, now()],
-      );
-    }
+    const [before, after] = await visitPhotoPair(workspaceId, technician.id);
     const evidence = {
       work_performed: "Inspected seal", system_status_after_service: "needs_followup",
       "cl-pre-service": {
@@ -343,7 +418,7 @@ describe("assigned visit deliverable completion authorization", () => {
       const final = await submitForm(workspaceId, {...context, draftSubmissionId: draft.submissionId, answers: {
         work_performed: "Field work", system_status_after_service: "monitoring",
         "cl-pre-service": {"cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass"},
-        "evi-photos": {attachments: ["before", "after"]}, "sig-customer": {acknowledged: true, signedBy: "Customer"},
+        "evi-photos": {attachments: await visitPhotoPair(workspaceId, technician.id, item.id)}, "sig-customer": {acknowledged: true, signedBy: "Customer"},
       }});
       expect(final.submissionId).toBe(draft.submissionId);
     } finally {
@@ -379,7 +454,7 @@ describe("assigned visit deliverable completion authorization", () => {
     expect(JSON.parse((await getFormSubmission(workspaceId, draft.submissionId)).answers_json)).toEqual(partial);
     const answers = { work_performed: "Inspected and isolated equipment", system_status_after_service: "needs_followup",
       "cl-pre-service": { "cl-1": { result: "fail", notes: "Access restricted; supervisor notified" }, "cl-2": "na", "cl-3": "pass", "cl-4": "pass" },
-      "evi-photos": { attachments: ["condition"] } };
+      "evi-photos": { attachments: [await visitAttachment(workspaceId, technician.id)] } };
     const submitted = await submitForm(workspaceId, { ...context, draftSubmissionId: draft.submissionId, answers });
     expect(JSON.parse((await getFormSubmission(workspaceId, submitted.submissionId)).answers_json)).toEqual(answers);
   });

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import webpush from "web-push";
+import { visitPhotoPair } from "./test/visit-attachment";
 import { TABLES, businessTable } from "./contracts";
 import { execute, genId, now, queryOne, ensureSchema } from "./db";
 import { installPack } from "./installer";
@@ -185,7 +186,7 @@ async function returnFieldSubmission() {
     subjectId: record.id, submittedBy: technician.actor.id, answers: {
       work_performed: "Private repair notes", system_status_after_service: "operational",
       "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-      "evi-photos": { attachments: ["synthetic-before", "synthetic-after"] },
+      "evi-photos": { attachments: await visitPhotoPair(workspaceId, technician.actor.id, requirement!.task_id) },
       "sig-customer": { acknowledged: true, signedBy: "Private signature" },
     },
   });

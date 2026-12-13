@@ -152,6 +152,68 @@ test("session verification fails closed and retries without launching the wrong 
   expect(state.unexpected).toEqual([]);
 });
 
+test("a retained device can be disabled when the server stops offering push", async ({ page }) => {
+  const state = await sessions(page, true);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: async () => ({
+      pushManager: { getSubscription: async () => ({ endpoint: "https://push.example.invalid/device" }) },
+    }) });
+  });
+  let config: { configured: boolean; publicKey: string | null } = { configured: true, publicKey: "fixture" };
+  let registered = true;
+  await page.route("**/api/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const ok = (data: unknown) => route.fulfill({ json: { success: true, data } });
+    if (url.pathname === "/api/workspaces/repair") return ok({ id: "w", slug: "repair", name: "Field Crew" });
+    if (url.pathname === "/api/workspaces/repair/packs") return ok([]);
+    if (url.pathname === "/api/push/config") return ok(config);
+    if (url.pathname === "/api/push/status") {
+      expect(req.method()).toBe("POST");
+      expect(url.searchParams.get("w")).toBe("repair");
+      expect(req.postDataJSON()).toEqual({ endpoint: "https://push.example.invalid/device" });
+      return ok({
+        subscriptions: registered ? [{ id: "device", status: "active" }] : [],
+        currentSubscriptionId: registered ? "device" : null,
+        preferences: { globalEnabled: true, approvalReadyEnabled: true },
+      });
+    }
+    if (url.pathname === "/api/push/unsubscribe") {
+      expect(req.method()).toBe("DELETE");
+      expect(url.searchParams.get("w")).toBe("repair");
+      expect(req.postDataJSON()).toEqual({ subscriptionId: "device" });
+      registered = false;
+      return ok({ disabled: true });
+    }
+    return route.fallback();
+  });
+
+  const send = page.getByRole("button", { name: "Send Test Notification" });
+  const disable = page.getByRole("button", { name: "Disable Push" });
+  await page.goto("/m/w/repair/account");
+  await expect(page.getByText("Push notifications are enabled")).toBeVisible();
+  await expect(send).toBeEnabled();
+  for (const unavailable of [
+    { configured: true, publicKey: null },
+    { configured: false, publicKey: "fixture" },
+    { configured: false, publicKey: null },
+  ]) {
+    config = unavailable;
+    await page.reload();
+    await expect(page.getByText("Push notifications are not available on this server")).toBeVisible();
+    await expect(page.getByText("Push notifications are not enabled")).toBeVisible();
+    await expect(send).toHaveCount(0);
+    await expect(disable).toBeEnabled();
+  }
+  await disable.click();
+  await expect(page.getByRole("button", { name: "Enable Push" })).toBeDisabled();
+  expect(registered).toBe(false);
+  expect(state.writes).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
 test.describe("installed shell resources", () => {
   test.use({ serviceWorkers: "allow" });
   test("the served root manifest, icons and actual worker use the launch contract", async ({ page, baseURL }) => {

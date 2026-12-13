@@ -13,6 +13,8 @@ export default function FieldSetup({ workspaceId }: { workspaceId: string }) {
   const [error, setError] = useState("");
   const [selection, setSelection] = useState("");
   const base = `/api/workspaces/${workspaceId}`;
+  const starter = `/w/${workspaceId}/dashboard?starter=repair`;
+  const returnQuery = new URLSearchParams({ returnTo: starter });
   const load = useCallback(async () => {
     const result = await apiFetch<ApiResult<Status>>(`${base}/field-starter`, { cache: "no-store" });
     if (!result.success) throw new Error(result.error?.message ?? "Could not check setup.");
@@ -33,7 +35,7 @@ export default function FieldSetup({ workspaceId }: { workspaceId: string }) {
         const result = await apiPost<ApiResult<Status>>(`${base}/field-starter`, { id: "small-business-field-service", version: "1.0.0" });
         if (!result.success) throw new Error(result.error?.message ?? "Could not apply starter.");
         // Refresh both the workspace shell and its navigation cache.
-        window.location.assign(`/w/${workspaceId}/dashboard?starter=repair`);
+        window.location.assign(starter);
         return;
       }
       const command = target ? "technician.configure_dispatch" : "technician.create_dispatchable";
@@ -72,10 +74,10 @@ export default function FieldSetup({ workspaceId }: { workspaceId: string }) {
       {busy ? "Saving…" : !state ? "Refresh" : !state.configured ? "Apply Field Service starter" : "Use me as technician"}
     </button>}
     {state?.ready && <div className="flex flex-wrap gap-3">
-      {["companies", "service-sites", "work-orders", "planning"].map((route, index) =>
-        <Link key={route} className="app-button-secondary" href={`/w/${workspaceId}/${route}${index < 3 ? "/new" : ""}`}>
-          {["1 · Add customer", "2 · Add site", "3 · Create work order", "View planning"][index]}
-        </Link>)}
+      <Link className="app-button-secondary" href={`/w/${workspaceId}/companies/new?${returnQuery}`}>1 · Add customer</Link>
+      <Link className="app-button-secondary" href={`/w/${workspaceId}/service-sites/new?${returnQuery}`}>2 · Add site</Link>
+      <Link className="app-button-secondary" href={`/w/${workspaceId}/work-orders/new`}>3 · Create work order</Link>
+      <Link className="app-button-secondary" href={`/w/${workspaceId}/planning`}>View planning</Link>
     </div>}
   </section>;
 }

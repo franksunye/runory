@@ -125,6 +125,15 @@ export interface MobileFormRendererProps {
 
 // ── Helpers ──
 
+export function evidenceUploadBody(file: File, draft?: DraftContext): FormData {
+  const body = new FormData();
+  body.append("file", file);
+  if (draft?.subjectType === "service_visit" && draft.workItemId) {
+    body.append("workItemId", draft.workItemId);
+  }
+  return body;
+}
+
 function fieldAnswerKey(block: FormBlock): string {
   return block.field_key ?? block.id;
 }
@@ -695,8 +704,6 @@ export function MobileFormRenderer({
         });
       };
 
-      const formData = new FormData();
-      formData.append("file", file);
       xhr.open("POST", `/api/workspaces/${workspaceId}/uploads`);
       xhr.timeout = 90_000;
       xhr.ontimeout = () => {
@@ -706,9 +713,9 @@ export function MobileFormRenderer({
           status: "error", errorMessage: zh ? "上传超时，请重试。" : "Upload timed out. Please retry.",
         });
       };
-      xhr.send(formData);
+      xhr.send(evidenceUploadBody(file, draftContext));
     },
-    [workspaceId, patchEvidenceEntry, uploadPolicy, zh]
+    [workspaceId, draftContext, patchEvidenceEntry, uploadPolicy, zh]
   );
 
   const handleFilesSelected = useCallback(

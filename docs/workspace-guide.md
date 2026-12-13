@@ -31,6 +31,8 @@ The dashboard is composed from the installed pack's widget layout. Each pack dec
 
 When no pack is installed the dashboard shows empty-state guidance and next-step prompts. After loading demo data, the dashboard reflects the sample records immediately.
 
+In the Field Service starter, **Add customer** and **Add site** return you to the setup steps when you save or cancel. Save your first work order, then open it from the work order list to plan a visit.
+
 ## Navigation
 
 The workspace navigation shell reads its entries from the navigation API. Only installed pack objects appear — there are no legacy array fallbacks. Pack terminology overlays can relabel navigation entries (for example showing "Customers" instead of "Companies" in an FSM workspace).

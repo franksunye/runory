@@ -26,6 +26,7 @@ import { join } from "node:path";
 
 import { db, execute, genId, now, queryOne, queryAll } from "./db";
 import { runMigrations } from "./migrations";
+import { visitPhotoPair } from "./test/visit-attachment";
 import { TABLES, businessTable } from "./contracts";
 import { installPack } from "./installer";
 import {
@@ -137,7 +138,7 @@ async function submitVisitCompletionForm(
       work_performed: "Data integrity test work performed",
       system_status_after_service: "operational",
       "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-      "evi-photos": { attachments: ["photo-di-001", "photo-di-002"] },
+      "evi-photos": { attachments: await visitPhotoPair(workspaceId, submittedBy) },
       "sig-customer": { acknowledged: true, signedBy: "DI Test Customer" },
     },
     submittedBy,
