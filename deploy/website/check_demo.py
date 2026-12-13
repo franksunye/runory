@@ -16,6 +16,15 @@ PRIVATE = re.compile(
     re.I,
 )
 
+# Keep the viewer disconnected from all workspace APIs. Check the complete
+# policy including default restrictions and the exceptions for opt-in GA4.
+VIEWER_POLICY = (
+    "default-src 'none'; script-src 'self' https://www.googletagmanager.com; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' https://www.googletagmanager.com https://*.google-analytics.com; "
+    "connect-src https://www.googletagmanager.com https://*.google-analytics.com https://www.google.com; "
+    "base-uri 'none'; form-action 'none'"
+)
+
 
 class DemoPage(HTMLParser):
     def __init__(self, site, path):
@@ -24,6 +33,7 @@ class DemoPage(HTMLParser):
         self.links = []
         self.language = ""
         self.noindex = False
+        self.policies = []
         self.heading = ""
         self.in_heading = False
         self.feed((site / path.lstrip("/") / "index.html").read_text(encoding="utf-8"))
@@ -37,6 +47,8 @@ class DemoPage(HTMLParser):
             self.links.append(urljoin(self.url, a["href"]))
         if tag == "meta" and a.get("name", "").lower() == "robots":
             self.noindex = "noindex" in re.split(r"[,\s]+", a.get("content", "").lower())
+        if tag == "meta" and a.get("http-equiv", "").lower() == "content-security-policy":
+            self.policies.append(a.get("content"))
         if tag == "h1":
             self.in_heading = True
 
@@ -51,8 +63,11 @@ class DemoPage(HTMLParser):
 
 def verify_demo(site: Path):
     discovery = (site / "sitemap.xml", site / "llms.txt")
-    for file in (*discovery, site / "_redirects", *site.rglob("*.html"), *(site / "marketing").rglob("*.js")):
+    for file in (*discovery, site / "_redirects", *site.rglob("*.html"), *site.rglob("*.js")):
         text = unquote(unescape(file.read_text(encoding="utf-8")))
+        if file == site / "runory-analytics.js":
+            # The shared consent script also recognizes the public Cloud host.
+            text = text.replace('"https://runory.vercel.app"', '""').replace('"runory.vercel.app"', '""')
         if PRIVATE.search(text) or "demo.getrunory.com" in text.lower() or "vercel" in text.lower():
             raise ValueError(f"Unexpected protected Demo, hosting URL or credential in {file}")
         if file in discovery and re.search(r"/demo(?=[/?#<)\s]|$)", text, re.I):
@@ -62,6 +77,8 @@ def verify_demo(site: Path):
         entry = f"/{lang}/demo/"
         for suffix in ("", "tour/"):
             page = DemoPage(site, entry + suffix)
+            if not suffix and page.policies != [VIEWER_POLICY]:
+                raise ValueError(f"Invalid read-only workspace policy at {entry}")
             if not page.noindex or not page.heading.strip() or page.language != UI[lang]["lang"]:
                 raise ValueError(f"Invalid language, heading or robots directive at {page.url}")
             if f"{ORIGIN}/{other}/demo/{suffix}" not in page.links:
@@ -70,7 +87,7 @@ def verify_demo(site: Path):
             if ORIGIN + entry + counterpart not in page.links:
                 raise ValueError(f"Missing workspace or tour at {page.url}")
         viewer = (site / lang / "demo/index.html").read_text(encoding="utf-8")
-        if "connect-src 'none'" not in viewer or "-workspace.js" not in viewer:
+        if "-workspace.js" not in viewer:
             raise ValueError(f"Invalid read-only workspace at {entry}")
         for file in (site / lang).rglob("index.html"):
             path = "/" + str(file.parent.relative_to(site)) + "/"

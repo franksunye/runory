@@ -15,6 +15,9 @@ for (const card of document.querySelectorAll(".prompts article")) {
       selection.removeAllRanges();
       selection.addRange(range);
       message.textContent = zh ? "请手动复制所选指令" : "Copy the selected text manually.";
+      return;
     }
+    const role = card.id === "owner-brief" ? "owner" : "dispatcher";
+    window.runoryTrack?.("copy_agent_prompt", { prompt_role: role });
   });
 }

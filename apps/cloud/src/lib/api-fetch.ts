@@ -1,3 +1,4 @@
+import { fetchWithMilestone } from "@/lib/cloud-measurement-client";
 import { clearDeviceDrafts, clearWorkspaceDeviceDrafts, suspendDeviceDrafts } from "./mobile-device-draft";
 
 /**
@@ -42,7 +43,7 @@ export async function apiFetch<T = unknown>(
   url: string,
   init?: RequestInit
 ): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetchWithMilestone(url, init);
 
   if (res.headers.get("X-Runory-Clear-UI-State") === "true"
     || (res.ok && init?.method?.toUpperCase() === "POST" && ["/api/auth/logout", "/api/auth/sessions"].includes(url))) {

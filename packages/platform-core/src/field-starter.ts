@@ -83,6 +83,12 @@ export async function fieldReadiness(ctx: RequestContext) {
 }
 
 export async function applyFieldStarter(ctx: RequestContext, id: string, version: string) {
+  return (await applyFieldStarterWithOutcome(ctx, id, version)).readiness;
+}
+
+// Report the winner of the existing application transaction without modifying
+// the readiness contract or confusing repeated installs with new applications.
+export async function applyFieldStarterWithOutcome(ctx: RequestContext, id: string, version: string) {
   requireWorkspaceAccess(ctx, "admin");
   const actor = requirePrincipal(ctx);
   // Applying returns the same member/record read-back as readiness. Check
@@ -101,11 +107,11 @@ export async function applyFieldStarter(ctx: RequestContext, id: string, version
   }, { externalId: actor.userId, displayName: actor.displayName }, { existingWorkspaceId: workspaceId });
   if (result.status !== "success") throw new ConflictError("Retry setup in this workspace. Failed: " +
     result.steps.filter(s => s.status === "failed").map(s => s.step).join(", "));
-  await runWithDatabaseTransaction(async () => {
+  const appliedNow = await runWithDatabaseTransaction(async () => {
     const applied = await starterLayout(workspaceId);
     if (applied) {
       if (applied.id !== id || applied.version !== version) throw new ConflictError("Review the existing starter.");
-      return;
+      return false;
     }
     await execute(`UPDATE ${TABLES.workspaces} SET template_id=?, updated_at=? WHERE id=? AND (template_id IS NULL OR template_id=?)`,
       [id, now(), workspaceId, id]);
@@ -115,6 +121,7 @@ export async function applyFieldStarter(ctx: RequestContext, id: string, version
     await writeAuditEvent({ workspaceId, actorType: actor.authMethod === "api_key" ? "api_key" : "user",
       actorId: actor.userId, action: "workspace.apply_starter", entityType: "workspace", entityId: workspaceId,
       after: { id, version, packVersion: pack.version }, requestId: ctx.requestId });
+    return true;
   });
-  return fieldReadiness(ctx);
+  return { appliedNow, readiness: await fieldReadiness(ctx) };
 }

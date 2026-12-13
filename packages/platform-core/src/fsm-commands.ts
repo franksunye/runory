@@ -254,7 +254,13 @@ export async function triageWorkOrder(
  * Creates a service visit linked to the work order. Optionally assigns a
  * technician and plans a schedule entry.
  */
-export async function createVisit(
+export async function createVisit(...args: Parameters<typeof createVisitWithOutcome>) {
+  return (await createVisitWithOutcome(...args)).result;
+}
+
+// Keep the stored CommandResult identical on retry. Only a newly executed
+// handler can report a fresh commit once executeCommand resolves successfully.
+export async function createVisitWithOutcome(
   workspaceId: string,
   workOrderId: string,
   actor: CommandActor,
@@ -268,7 +274,8 @@ export async function createVisit(
   },
   commandId?: string
 ) {
-  return executeCommand(
+  let createdNow = false;
+  const result = await executeCommand(
     {
       commandId: commandId ?? genId("cmd"),
       workspaceId,
@@ -281,6 +288,7 @@ export async function createVisit(
       occurredAt: now(),
     },
     async (envelope) => {
+      createdNow = true;
       const wo = await readWorkOrder(workspaceId, workOrderId);
       checkOptimisticLock(wo.aggregate_version, expectedVersion);
 
@@ -464,6 +472,7 @@ export async function createVisit(
       } as CommandHandlerResult<Partial<WorkOrderRecord>>;
     }
   );
+  return { result, createdNow };
 }
 
 /**

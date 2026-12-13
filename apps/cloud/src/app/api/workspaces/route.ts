@@ -1,3 +1,4 @@
+import { accountMilestone } from "@/lib/cloud-measurement-server";
 import { NextRequest } from "next/server";
 import { createWorkspace, listUserWorkspaces, enforceQuota, resolveApiKey, requireApiKeyScope, AuthenticationError } from "@runory/platform-core";
 import { getRequestActor, requirePrincipal, requestApiKeyToken } from "@/lib/auth";
@@ -35,8 +36,12 @@ export async function POST(request: NextRequest) {
       return invalidInput("name is required", requestId);
     }
     if (body.organizationId) await enforceQuota(body.organizationId, "workspaces");
-    const workspace = await createWorkspace(body.name, body.templateId, await getRequestActor(request));
-    return successResponse(workspace, 201, requestId);
+    const actor = await getRequestActor(request);
+    const workspace = await createWorkspace(body.name, body.templateId, actor);
+    const response = successResponse(workspace, 201, requestId);
+    // The automatic default workspace belongs to sign_up, not this explicit action.
+    accountMilestone(request, response, actor.email, "workspace_created");
+    return response;
   } catch (e) {
     return handleError(e, requestId);
   }

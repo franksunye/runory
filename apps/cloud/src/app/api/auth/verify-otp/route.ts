@@ -1,3 +1,4 @@
+import { accountMilestone } from "@/lib/cloud-measurement-server";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyOtp, isValidEmail, SESSION_COOKIE_NAME, sessionCookieOptions, isLocalDevelopmentRuntime } from "@runory/platform-core";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
@@ -48,6 +49,7 @@ export async function POST(request: NextRequest) {
       maxAge: 0,
     });
 
+    accountMilestone(request, response, result.principal.email, result.isNewUser ? "sign_up" : "login");
     return response;
   } catch (e) {
     return handleError(e, requestId);

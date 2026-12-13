@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchWithMilestone } from "@/lib/cloud-measurement-client";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, LogOut, Monitor, Plus, ShieldCheck, User } from "lucide-react";
@@ -86,7 +87,7 @@ export default function DashboardPage() {
     setCreating(true);
     setError(null);
     try {
-      const res = await fetch("/api/workspaces", {
+      const res = await fetchWithMilestone("/api/workspaces", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
         body: JSON.stringify({ name: newName.trim(), templateId: repair ? "small-business-field-service" : undefined }),

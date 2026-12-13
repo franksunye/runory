@@ -6,7 +6,7 @@ This directory owns the bilingual marketing site served by the existing Cloudfla
 
 All public pages link directly to the read-only Acme workspace at `/en/demo/` or `/zh/demo/`. Both the authenticated Demo and the offline visitor entry use the Cloud navigation shell, demo banner, locale provider, styles and complete Planning, Dashboard, dynamic object list and detail pages. Keep page markup and behavior in `apps/cloud`. The guest entry supplies a limited set of visible modules and local adapters for routing, permissions, queries and synthetic data. It has no map coordinates or live integrations. No second page implementation or guest-specific representation of a product feature belongs here.
 
-List navigation uses URL fragments. Reset or 30 minutes of inactivity returns the visitor to Planning. No guest accounts, server calls, outbound actions or credentials are needed. The browser policy blocks connections to APIs. The optional `/demo/tour/` under each language simulates a single repair on the page and remains readable without JavaScript. Both experiences stay out of the sitemap and discovery file.
+List navigation uses URL fragments. Reset or 30 minutes of inactivity returns the visitor to Planning. No guest accounts, workspace requests, outbound business actions or credentials are needed. The browser policy blocks connections to workspace APIs and permits a limited set of Google analytics endpoints. The optional `/demo/tour/` under each language simulates a single repair on the page and remains readable without JavaScript. Both experiences stay out of the sitemap and discovery file.
 
 Keep the internal [role selector](../../docs/operations/demo-environment.md) protected and separate. Do not link public visitors to it, embed an authenticated URL or proxy its sessions.
 
@@ -26,6 +26,29 @@ The optional last step uses Python Playwright and its Chromium browser, or an ex
 Edit the English and Chinese solution and template in `repair_copy.py` and the setup guide in `repair_guide.py`. The renderer in `repairs.py` adds all six pages to the static export, sitemap, redirects and `llms.txt`. The homepage links live in `explore.py`. Keep the prompts usable without JavaScript.
 
 Run the normal build to check language alternates, homepage links, redirects, unique descriptions, structured data and both role-specific prompts. After a production build, verify the deployed Worker revision and check both locales on [getrunory.com](https://getrunory.com/en/).
+
+## Optional website analytics
+
+The website and Cloud use [one consent and measurement script](../../apps/cloud/public/runory-analytics.js). The website build loads it once on each localized page and skips the root and error fallbacks. Google Analytics loads only after opt-in on the production origin. Visitors can reopen Analytics settings in the footer or the Privacy control in the public workspace. A visitor who declines can still use the entire sample.
+
+The website sends fixed event names. Never send free text, prompt contents, record IDs, query strings or URL fragments. Keep automatic page views and enhanced measurement disabled in the Google tag configuration. The shared script supplies the sanitized page view.
+
+| Events | Meaning |
+| --- | --- |
+| `view_solution`, `view_template`, `view_guide` | A detail page was open with consent. |
+| `select_template`, `demo_click` | A visitor followed a template or workspace link. |
+| `copy_agent_prompt` | Clipboard write succeeded. The prompt role is `owner` or `dispatcher`. |
+| `demo_start`, `demo_view_work_order` | The sample workspace mounted or a valid synthetic work order appeared. Hash navigation does not add document page views. |
+| `demo_tour_start`, `demo_complete` | The separate guided tour opened or the visitor reached its final approval screen. |
+| `view_release`, `download_release` | A click through to GitHub releases or a direct asset link. The current asset is the installation guide. Neither event proves installation or a completed download. |
+
+Worker builds may receive this directory alone. Edit the shared script in Cloud and copy the release artifact into this directory in the same PR. Repository builds reject a differing copy. From the repository root, run the following checks with Python Playwright and Chromium installed. The analytics test intercepts traffic locally.
+
+```sh
+cp apps/cloud/public/runory-analytics.js deploy/website/static/runory-analytics.js
+python3 -B deploy/website/build.py
+python3 -B deploy/website/test_analytics.py
+```
 
 ## Build and publish
 

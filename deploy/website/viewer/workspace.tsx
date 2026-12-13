@@ -8,11 +8,27 @@ import List from '@/app/w/[workspaceId]/[objectKey]/page';
 import Detail from '@/app/w/[workspaceId]/[objectKey]/[id]/page';
 import { locale, say } from './adapters';
 import { useParams, usePathname } from './navigation';
+import { useRecord } from './record-hooks';
 import Shell from './Shell';
+
+// Measure only a mounted screen and a resolved synthetic record. The shared
+// consent handler can become ready before or after the React commit.
+function onView(name: 'demo_start' | 'demo_view_work_order') {
+  const track = () => {
+    const analytics = window as Window & { runoryTrack?: (event: string) => boolean };
+    return analytics.runoryTrack?.(name);
+  };
+  if (track()) return;
+  window.addEventListener('runory:analytics-enabled', track, { once: true });
+  return () => window.removeEventListener('runory:analytics-enabled', track);
+}
 
 function Workspace() {
   const { objectKey, id } = useParams();
   const path = usePathname();
+  const order = useRecord('acme', 'work_order', id, objectKey === 'work-orders' && Boolean(id)).data;
+  useEffect(() => onView('demo_start'), []);
+  useEffect(() => order ? onView('demo_view_work_order') : undefined, [order]);
   useEffect(() => { window.scrollTo(0,0); },[path]);
   const Page = objectKey === 'planning' ? Planning : objectKey === 'dashboard' ? Dashboard : id ? Detail : List;
   const [session, setSession] = useState(0);

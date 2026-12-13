@@ -60,6 +60,8 @@ h1, h2, p, figure { margin: 0; }
 footer { border-top: 1px solid var(--line); }
 .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding-block: 18px; }
 .footer-inner nav { gap: 0 clamp(16px, 1.85vw, 28px); flex-wrap: wrap; font-size: 14px; }
+.footer-inner [data-runory-privacy] { border: 0; padding: 0; min-height: 44px; text-align: start; }
+.footer-inner [data-runory-privacy]:hover { text-decoration: underline; text-underline-offset: .25em; }
 html:lang(zh) .hero h1, html:lang(zh) .closing h2 { font-family: var(--serif); line-height: 1.15; letter-spacing: -.055em; }
 html:lang(zh) .hero h1 { font-size: clamp(41px, 5.95vw, 82px); }
 html:lang(zh) .hero-aside p { line-height: 1.68; }

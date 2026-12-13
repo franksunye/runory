@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchWithMilestone } from "@/lib/cloud-measurement-client";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Mail, ShieldCheck, Sparkles } from "lucide-react";
@@ -76,7 +77,7 @@ export default function LoginPage() {
     setVerifying(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/verify-otp", {
+      const res = await fetchWithMilestone("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
         body: JSON.stringify({ email: email.trim(), code: code.trim() }),

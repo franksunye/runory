@@ -94,6 +94,23 @@ For Agent discovery, repeat the same three neutral search-enabled tasks before a
 
 Review weekly and at each delivery exit. Low exposure calls for crawl/intent investigation; exposure without evaluation calls for promise and usability review; failed activation points to #36; weak repeat use points to #32. No indexing, ranking, citation, or conversion guarantee is made.
 
+### Runory Web measurement
+
+Use one GA4 web stream for the public site and the hosted product. The [shared client](../../apps/cloud/public/runory-analytics.js) only enables Google Analytics after a local opt-in on each origin. Keep enhanced measurement, advertising features and Google signals off. Check the consent control, policy and the [website events](../../deploy/website/README.md#optional-website-analytics) whenever a new entry page ships. The separate protected Demo, preview and customer installations stay outside this stream.
+
+Start with landing page, hostname and session source / medium. Referrers are limited to known origins. The tag drops raw URLs, query strings, fragments, record keys and customer content. Treat absent attribution as unknown. A visit from an AI domain is evidence of a referral only. With separate consent and cookies, a shared stream alone cannot connect a particular website visitor to a Cloud organization.
+
+| Report | Interpretation |
+| --- | --- |
+| Discovery | Compare Search Console Web clicks to consented landing sessions by page, language and date. Keep the reporting time zone consistent. |
+| Evaluation | Segment visitors who reach a template, copy an Agent brief, open the public workspace and view a sample order. The guided tour is optional. |
+| Cloud onboarding | Use an open funnel from `sign_up` through `template_installed` to `first_visit_scheduled`. Returning OTP sessions emit `login`. The default workspace comes with registration, so `workspace_created` only measures an additional manual creation. |
+| Repeat use | Compare returning activity with authorized aggregate business evidence in #32. Neither sign-in nor a GA returning browser establishes continued work by a company. |
+
+The Cloud browser reports a fixed milestone only after a successful matching server response. Count the owner’s initial Field Service starter and the workspace’s first conflict-free dispatch if that dispatch qualifies. Require a linked customer, matching site, scheduled service visit, technician and confirmed reservation. Exclude workspaces with sample packs, identified tests, replays and key-based actions. An earlier ineligible conflict-free dispatch can suppress a later signal. Lost responses, nonconsenting browsers and content blockers also cause undercounting. Never infer an organic or unassisted activation from this signal alone.
+
+Use a fresh tab with `#runory-analytics-check` on the initial homepage URL for authorized smoke checks. Opt in on that tab. Verify `debug_mode` and `traffic_type=internal` before evaluating results. Keep internal traffic out of growth reports. Do not submit sample bookings to a live customer workspace. For rollback, restore the prior website and Cloud releases independently. Leave observations in the Runory property and record the affected time window.
+
 ## Presentation
 
 Keep the established warm ivory, near-black typography, orange accent, and restrained product imagery. Explain one practical workflow before architecture. Use real PC and mobile PWA surfaces, concise labels, and an explicit supported next action. Keep deeper implementation and release detail in linked resources and contracts.

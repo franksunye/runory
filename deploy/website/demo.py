@@ -92,7 +92,7 @@ def render(lang, assets):
     return f'''<!doctype html>
 <html lang="{UI[lang]['lang']}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://www.googletagmanager.com https://*.google-analytics.com; connect-src https://www.googletagmanager.com https://*.google-analytics.com https://www.google.com; base-uri 'none'; form-action 'none'">
 <title>{title}</title><meta name="description" content="{intro}">
 <meta name="robots" content="noindex, follow">
 <link rel="canonical" href="https://getrunory.com/{lang}/demo/">

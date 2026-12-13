@@ -1,3 +1,4 @@
+import { starterMilestone } from "@/lib/cloud-measurement-server";
 import { NextRequest } from "next/server";
 import {
   submitForApproval,
@@ -20,7 +21,7 @@ import {
   configureDispatch,
   InvalidInputError,
   triageWorkOrder,
-  createVisit,
+  createVisitWithOutcome,
   startWorkOrder,
   blockWorkOrder,
   unblockWorkOrder,
@@ -189,6 +190,7 @@ export async function POST(
     };
 
     let result;
+    let newVisitEvent: string | undefined;
 
     switch (commandType) {
       case "technician.configure_dispatch":
@@ -337,8 +339,8 @@ export async function POST(
         );
         break;
 
-      case "work_order.create_visit":
-        result = await createVisit(
+      case "work_order.create_visit": {
+        const visit = await createVisitWithOutcome(
           workspaceId,
           body.aggregateId,
           actor,
@@ -352,7 +354,10 @@ export async function POST(
           },
           idempotencyKey
         );
+        result = visit.result;
+        if (visit.createdNow && result.status === "succeeded") newVisitEvent = result.eventIds[0];
         break;
+      }
 
       case "work_order.start":
         result = await startWorkOrder(
@@ -758,7 +763,11 @@ export async function POST(
       });
       if (outcome.errors.length) console.warn("[push] enqueue failed", commandType);
     }
-    return successResponse(result, 200, ctx.requestId);
+    const response = successResponse(result, 200, ctx.requestId);
+    if (newVisitEvent) {
+      await starterMilestone(request, response, ctx, { event: "first_visit_scheduled", eventId: newVisitEvent });
+    }
+    return response;
   } catch (e) {
     return handleError(e, requestId);
   }
