@@ -1,17 +1,22 @@
-name: Public preview trial (one-off)
+name: Public archive to a persistent booking (isolated trial)
 on:
   push:
-    branches: ["verify/public-install-636149a"]
+    branches: ["verify/plg-first-booking-636149a"]
 
 permissions:
   contents: read
 
 jobs:
   trial:
-    if: github.repository == 'franksunye/runory' && github.ref == 'refs/heads/verify/public-install-636149a'
+    if: github.repository == 'franksunye/runory' && github.ref == 'refs/heads/verify/plg-first-booking-636149a'
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [desktop, phone]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
+      TRIAL_PROFILE: ${{ matrix.profile }}
       SOURCE: 636149ae839975e97141e68f48febe20a89b53ec
       ARCHIVE_SHA256: 3247641cba4f9e9798201cb9e065f560275a096133eae2272954ad106fec7a59
     steps:

@@ -24,9 +24,13 @@ function toolPayload(result) {
 }
 try {
   assert(bundle && process.env.SOURCE==="636149ae839975e97141e68f48febe20a89b53ec","missing_release_context");
+  const phone = process.env.TRIAL_PROFILE === "phone";
+  assert(phone || process.env.TRIAL_PROFILE === "desktop","unknown_profile");
   browser = await chromium.launch({headless:true});
   const context = await browser.newContext({
     ...devices["Desktop Chrome"],
+    viewport:phone?{width:430,height:932}:{width:1440,height:900},
+    isMobile:phone, hasTouch:phone,
     locale:"en-US",
   });
   // No external images, analytics or other provider requests in the browser.
@@ -170,11 +174,21 @@ try {
   assert(receipt?.visitId&&receipt?.workOrderId&&receipt?.reservationId,"incomplete_receipt");
   pass("same_input_dispatch_replay");
 
+  // Stop and start only this ephemeral runner's verified public bundle.
+  // All keys have been revoked. A new read must resolve the persisted booking.
+  stage="restart-installed-preview";
+  for (const operation of ["stop", "start", "doctor"]) {
+    execFileSync("bash", ["runory.sh",operation], {
+      cwd:bundle, timeout:180000, stdio:"ignore"
+    });
+  }
+  pass("verified_bundle_restarted_before_readback");
   stage="owner-readback";
   const records=object=>request(ws+"/objects/"+object+"/records?limit=2");
   const query=new URLSearchParams({subjectType:"service_visit",overlap:"true",
     from:"2030-08-20T00:00:00.000Z",to:"2030-08-21T00:00:00.000Z"});
   const customers=await records("company");
+  const sites=await records("service_site");
   const orders=await records("work_order");
   const visits=await records("service_visit");
   const calendar=await request(ws+"/planning/entries?"+query);
@@ -185,6 +199,9 @@ try {
   assert(customers.length===1&&customers[0].name===companyName&&orders.length===1&&
     orders[0].company_id===customers[0].id&&orders[0].id===receipt.workOrderId&&
     orders[0].status==="planned","customer_and_order");
+  assert(sites.length===1 && sites[0].company_id===customers[0].id &&
+    orders[0].service_site_id===sites[0].id, "customer_site_and_order");
+  pass("persistent_site_links");
   assert(visits.length===1&&visits[0].id===receipt.visitId&&visits[0].work_order_id===receipt.workOrderId&&
     visits[0].technician_id===technician.id&&visits[0].status==="scheduled"&&
     visits[0].schedule_entry_id===receipt.reservationId,"visit_assignment");
