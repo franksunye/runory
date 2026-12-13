@@ -26,7 +26,12 @@ function localeFromPathname(pathname: string | null): Locale | null {
     : null;
 }
 
-export function LocaleProvider({ initialLocale, children }: { initialLocale: Locale; children: React.ReactNode }) {
+export function LocaleProvider({ initialLocale, children, fixedLocale = false }: {
+  initialLocale: Locale;
+  children: React.ReactNode;
+  /** A standalone localized entry has no account preference to persist. */
+  fixedLocale?: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [locale, updateLocale] = useState(initialLocale);
@@ -42,7 +47,7 @@ export function LocaleProvider({ initialLocale, children }: { initialLocale: Loc
   // read the locale cookie on the client and update state. App pages show
   // loading states, so the brief English→locale switch is invisible.
   useEffect(() => {
-    if (localeFromPathname(pathname)) return; // locale comes from URL
+    if (fixedLocale || localeFromPathname(pathname)) return; // locale comes from URL
     const match = document.cookie.match(new RegExp(`${LOCALE_COOKIE}=(zh|en)`));
     if (match && match[1] !== locale) {
       updateLocale(match[1] as Locale);
@@ -58,6 +63,7 @@ export function LocaleProvider({ initialLocale, children }: { initialLocale: Loc
   const value = useMemo<LocaleContextValue>(() => ({
     locale,
     setLocale(nextLocale) {
+      if (fixedLocale) return;
       updateLocale(nextLocale);
       const secure = window.location.protocol === "https:" ? "; Secure" : "";
       document.cookie = `${LOCALE_COOKIE}=${nextLocale}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
@@ -82,7 +88,7 @@ export function LocaleProvider({ initialLocale, children }: { initialLocale: Loc
       }
       return str;
     },
-  }), [locale, router, pathname]);
+  }), [locale, router, pathname, fixedLocale]);
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }

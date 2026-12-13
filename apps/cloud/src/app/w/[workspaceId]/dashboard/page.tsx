@@ -59,6 +59,7 @@ export default function DashboardPage() {
   const [repair, setRepair] = useState(false);
   useEffect(() => { setRepair(new URLSearchParams(window.location.search).get("starter") === "repair"); }, []);
   const hasPack = (navigationData?.packs.length ?? 0) > 0;
+  const visitor = navigationData && "visitor" in navigationData && navigationData.visitor === true;
   const [installing, setInstalling] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -364,9 +365,11 @@ export default function DashboardPage() {
               >
                 <RefreshCw size={16} />
               </button>
-              <button onClick={() => setEditMode(true)} className="app-button-secondary">
-                <Settings2 size={16} />{t("dashboard.editDashboard")}
-              </button>
+              {!visitor && (
+                <button onClick={() => setEditMode(true)} className="app-button-secondary">
+                  <Settings2 size={16} />{t("dashboard.editDashboard")}
+                </button>
+              )}
             </>
           )}
         </div>

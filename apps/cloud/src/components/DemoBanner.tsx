@@ -12,14 +12,14 @@ import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 type Freshness = { status: "current" | "refreshing" | "stale"; businessDate: string; timeZone: string; lastUpdatedAt: string | null };
 type DemoMetadata = { workspaceId: string; workspaceSlug: string; freshness?: Freshness };
 
-/** Only mounted by the server in a configured, isolated Demo deployment. */
-export default function DemoBanner() {
+/** The offline guest entry supplies safe navigation in place of the role selector. */
+export default function DemoBanner({ visitorActions }: { visitorActions?: React.ReactNode } = {}) {
   const { locale } = useI18n();
   const zh = locale === "zh";
   const banner = useRef<HTMLElement>(null);
   const pathname = usePathname();
   const workspaceReference = pathname?.match(/^\/(?:m\/)?w\/([^/]+)/)?.[1];
-  const workspacePath = workspaceReference ? `/w/${workspaceReference}` : undefined;
+  const workspacePath = workspaceReference && !visitorActions ? `/w/${workspaceReference}` : undefined;
   const { mutate } = useSWRConfig();
   const [freshness, setFreshness] = useState<Freshness | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -90,9 +90,9 @@ export default function DemoBanner() {
   return (
     <aside ref={banner} aria-label={zh ? "演示环境" : "Demo environment"} className="sticky top-0 z-[70] flex min-h-9 items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950 sm:px-6">
       <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><strong className="font-semibold">Runory Demo</strong><span className="text-amber-400">·</span><span>{zh ? "合成示例数据" : "Synthetic sample data"}</span>{workspacePath && freshness && <span aria-live="polite" className="text-amber-800/75">{refreshing ? (zh ? "正在更新示例业务…" : "Updating sample activity…") : freshness.status === "current" ? (zh ? "今日已更新" : "Updated today") : (zh ? "已保留现有业务" : "Existing work preserved")}</span>}</p>
-      <Link href="/demo" className="inline-flex shrink-0 items-center gap-1.5 font-medium underline-offset-4 hover:underline">
+      {visitorActions ?? <Link href="/demo" className="inline-flex shrink-0 items-center gap-1.5 font-medium underline-offset-4 hover:underline">
         <ArrowRightLeft size={13} aria-hidden="true" />{zh ? "切换角色" : "Switch role"}
-      </Link>
+      </Link>}
     </aside>
   );
 }
