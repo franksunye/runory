@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getAuditEvents } from "@runory/platform-core";
+import { getAuditEvents, workspaceReadScope } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (entityType) options.entityType = entityType;
     if (limit) options.limit = parseInt(limit, 10);
     if (offset) options.offset = parseInt(offset, 10);
-    const events = await getAuditEvents(workspaceId, options);
+    const events = await getAuditEvents(workspaceId, { ...options, visibility: await workspaceReadScope(workspaceId, ctx) });
     return successResponse(events, 200, ctx.requestId);
   } catch (e) { return handleError(e, requestId); }
 }

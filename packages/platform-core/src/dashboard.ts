@@ -13,7 +13,9 @@ import { queryAll, queryOne, query, validateIdentifier } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { getInstallations } from "./metadata";
 import { loadModuleManifest, loadPackManifest } from "./installer";
-import { InvalidInputError } from "./context";
+import { AuthorizationError, InvalidInputError } from "./context";
+import { getAuditEvents } from "./audit-service";
+import type { WorkspaceReadScope } from "./visibility";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Platform-built-in widgets (module = "_platform")
@@ -71,7 +73,7 @@ export const PLATFORM_OBJECT_FIELDS: Record<string, Set<string>> = {
 
 /** True when `objectKey` names a platform runtime object (resources/assignments/schedule_entries). */
 export function isPlatformObject(objectKey: string): boolean {
-  return objectKey in PLATFORM_OBJECT_TABLES;
+  return Object.hasOwn(PLATFORM_OBJECT_TABLES, objectKey);
 }
 
 /**
@@ -80,7 +82,7 @@ export function isPlatformObject(objectKey: string): boolean {
  * treated as a module-owned business object via the business-table prefix.
  */
 export function resolveWidgetTable(objectKey: string): string {
-  return PLATFORM_OBJECT_TABLES[objectKey] ?? businessTable(objectKey);
+  return isPlatformObject(objectKey) ? PLATFORM_OBJECT_TABLES[objectKey] : businessTable(objectKey);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -369,6 +371,32 @@ export interface WidgetDataResult {
   series?: Array<{ date: string; count: number }>;
 }
 
+// All widget queries, including joined names, start from a workspace-scoped
+// source. Apply row policy before aggregation, sorting or limiting the result.
+async function widgetSource(workspaceId: string, objectKey: string, visibility?: WorkspaceReadScope) {
+  const conditions = ["t.workspace_id = ?"];
+  const args: unknown[] = [workspaceId];
+  if (visibility) {
+    if (visibility.workspaceId !== workspaceId) throw new AuthorizationError();
+    if (isPlatformObject(objectKey)) {
+      if (!visibility.team) {
+        if (!visibility.resources.length) return null;
+        const field = objectKey === "resources" ? "id" : "resource_id";
+        conditions.push(`t.${field} IN (${visibility.resources.map(() => "?").join(",")})`);
+        args.push(...visibility.resources);
+      }
+    } else {
+      const record = await visibility.record(objectKey);
+      if (!record.canRead) return null;
+      if (record.rowFilterSql) {
+        conditions.push(`(${record.rowFilterSql})`);
+        args.push(...record.rowFilterArgs);
+      }
+    }
+  }
+  return { sql: `${resolveWidgetTable(objectKey)} t WHERE ${conditions.join(" AND ")}`, args };
+}
+
 /**
  * Resolve a widget data intent into actual data.
  * The caller must have already validated that `intent.object` belongs to the
@@ -376,14 +404,25 @@ export interface WidgetDataResult {
  */
 export async function resolveWidgetData(
   workspaceId: string,
-  intent: WidgetDataIntent
+  intent: WidgetDataIntent,
+  visibility?: WorkspaceReadScope,
 ): Promise<WidgetDataResult> {
-  const table = resolveWidgetTable(intent.object);
+  const source = await widgetSource(workspaceId, intent.object, visibility);
+  if (!source) {
+    switch (intent.kind) {
+      case "count": return { kind: "count", count: 0 };
+      case "group_count": return { kind: "group_count", groups: [] };
+      case "recent": return { kind: "recent", records: [] };
+      case "timeseries": return { kind: "timeseries", series: [] };
+    }
+    throw new InvalidInputError("Unknown widget data kind");
+  }
   const whereClauses = parseWhereExpression(intent.where ?? "");
   const { sql: whereSql, args: whereArgs } = whereToSql(whereClauses);
 
-  const whereFragment = whereSql ? `WHERE workspace_id = ? AND ${whereSql}` : `WHERE workspace_id = ?`;
-  const baseArgs = [workspaceId, ...whereArgs];
+  const table = source.sql;
+  const whereFragment = whereSql ? `AND ${whereSql}` : "";
+  const baseArgs = [...source.args, ...whereArgs];
 
   switch (intent.kind) {
     case "count": {
@@ -428,12 +467,13 @@ export async function resolveWidgetData(
 
         const names = new Map<string, string | null>();
         for (const [subjectType, idsSet] of idsByType) {
+          const subject = await widgetSource(workspaceId, subjectType, visibility);
+          if (!subject) continue;
           const ids = [...idsSet];
           const placeholders = ids.map(() => "?").join(",");
           const rowsForType = await queryAll<{ id: string; title: string | null }>(
-            `SELECT id, title FROM ${businessTable(subjectType)}
-             WHERE workspace_id = ? AND id IN (${placeholders})`,
-            [workspaceId, ...ids]
+            `SELECT id, title FROM ${subject.sql} AND id IN (${placeholders})`,
+            [...subject.args, ...ids]
           );
           for (const subject of rowsForType) {
             names.set(`${subjectType}:${subject.id}`, subject.title);
@@ -451,7 +491,8 @@ export async function resolveWidgetData(
       // inside a derived table so where/order clauses never need alias
       // qualification and stay unambiguous.
       if (intent.join) {
-        const joinTable = resolveWidgetTable(intent.join.object);
+        const join = await widgetSource(workspaceId, intent.join.object, visibility);
+        if (!join) return { kind: "recent", records: [] };
         const joinOn = validateIdentifier(intent.join.on);
         const joinSelect = validateIdentifier(intent.join.select);
         const joinAs = validateIdentifier(intent.join.as);
@@ -464,8 +505,8 @@ export async function resolveWidgetData(
         const rows = await queryAll<Record<string, unknown>>(
           `SELECT ${colSql}
            FROM (SELECT * FROM ${table} ${whereFragment} ORDER BY ${orderSql} LIMIT ?) b
-           LEFT JOIN ${joinTable} j ON j.id = b.${joinOn}`,
-          [...baseArgs, limit]
+           LEFT JOIN (SELECT * FROM ${join.sql}) j ON j.id = b.${joinOn}`,
+          [...baseArgs, limit, ...join.args]
         );
         return { kind: "recent", records: await attachScheduleSubjectNames(rows) };
       }
@@ -519,6 +560,7 @@ export async function resolveActivityFeed(
   workspaceId: string,
   limit = 10,
   scope: "all" | "business" = "all",
+  visibility?: WorkspaceReadScope,
 ): Promise<Array<{
   id: string;
   action: string;
@@ -529,21 +571,13 @@ export async function resolveActivityFeed(
   actorId: string;
   afterJson: string | null;
 }>> {
-  const rows = await queryAll<{
-    id: string; action: string; entity_type: string; entity_id: string;
-    created_at: string; actor_type: string; actor_id: string; after_json: string | null;
-  }>(
-    `SELECT id, action, entity_type, entity_id, created_at, actor_type, actor_id, after_json
-     FROM ${TABLES.auditLogs}
-     WHERE workspace_id = ? ${scope === "business" ? "AND action NOT LIKE 'demo.session.%' AND action != 'demo.profile.initialize' AND action NOT LIKE 'session.%' AND action NOT LIKE 'auth.%'" : ""}
-     ORDER BY created_at DESC
-     LIMIT ?`,
-    [workspaceId, Math.min(Math.max(limit, 1), 50)]
-  );
+  const rows = await getAuditEvents(workspaceId, {
+    limit: Math.min(Math.max(limit, 1), 50), businessOnly: scope === "business", visibility,
+  });
   return rows.map((r) => ({
-    id: r.id, action: r.action, entityType: r.entity_type, entityId: r.entity_id,
-    createdAt: r.created_at, actorType: r.actor_type, actorId: r.actor_id,
-    afterJson: r.after_json,
+    id: r.id, action: r.action, entityType: r.entityType, entityId: r.entityId,
+    createdAt: r.createdAt, actorType: r.actorType, actorId: r.actorId,
+    afterJson: r.after ? JSON.stringify(r.after) : null,
   }));
 }
 
@@ -586,8 +620,10 @@ export interface WidgetBatchResult {
  */
 export async function resolveWidgetsBatch(
   workspaceId: string,
-  items: WidgetBatchRequestItem[]
+  items: WidgetBatchRequestItem[],
+  visibility: WorkspaceReadScope,
 ): Promise<WidgetBatchResult[]> {
+  if (visibility?.workspaceId !== workspaceId) throw new AuthorizationError();
   if (items.length === 0) return [];
 
   // Shared lookups — run once for the whole batch.
@@ -622,18 +658,18 @@ export async function resolveWidgetsBatch(
 
         // Activity feed is platform-owned, resolved from the audit log.
         if (effectiveWidget.type === "activity_feed") {
-          const activity = await resolveActivityFeed(workspaceId, 10, "business");
+          const activity = await resolveActivityFeed(workspaceId, 10, "business", visibility);
           return {
             key, ok: true, widget: effectiveWidget,
             events: activity,
           };
         }
 
-        const data = await resolveWidgetData(workspaceId, effectiveWidget.data);
+        const data = await resolveWidgetData(workspaceId, effectiveWidget.data, visibility);
 
         let subData: { count: number; label: string } | null = null;
         if (effectiveWidget.type === "metric_card" && effectiveWidget.sub) {
-          const subResult = await resolveWidgetData(workspaceId, effectiveWidget.sub);
+          const subResult = await resolveWidgetData(workspaceId, effectiveWidget.sub, visibility);
           const subCount = subResult.count ?? 0;
           const template = effectiveWidget.sub.template ?? "{count}";
           subData = {

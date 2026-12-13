@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Plus, Search, PackageOpen, Settings, Save, RotateCcw, Check, MoreHorizontal } from "lucide-react";
 import SchemaTable from "./SchemaTable";
-import type { FieldDefinition } from "@runory/platform-core";
+import { isLegacyDispatchField } from "./record-form-policy";
 import {
   useInstallations,
   useFields,
@@ -57,10 +57,12 @@ export default function ObjectListPage({
   const effectiveSearchPlaceholder = searchPlaceholder ?? t("workspace.search");
   const effectiveCreateLabel = createLabel ?? t("workspace.addRecord");
   const { data: installations = [], isLoading: loadingInst } = useInstallations(workspaceId);
-  const { data: workspaceAccess } = useWorkspaceAccess(workspaceId);
+  const { data: workspaceAccess, error: accessError } = useWorkspaceAccess(workspaceId);
   const { data: objDetail, isLoading: loadingObj } = useFields(workspaceId, objectKey);
   const { data: views = [], isLoading: loadingViews, error: viewError, mutate: mutateViews } = useViews(workspaceId, objectKey);
-  const fields: FieldDefinition[] = objDetail?.fields ?? [];
+  const fields = useMemo(() => (objDetail?.fields ?? []).filter(
+    field => !isLegacyDispatchField(objectKey, field.fieldKey)
+  ), [objDetail, objectKey]);
 
   // Resolve the view definition for preference lookup
   const viewDef = views.find((v) => v.viewKey === viewKey);
@@ -125,8 +127,11 @@ export default function ObjectListPage({
   const viewConfig = viewDef?.config ?? null;
   const viewColumns = useMemo(() => {
     if (!viewConfig || !Array.isArray(viewConfig.columns)) return [];
-    return viewConfig.columns as Array<{ field: string; label?: string; width?: "sm" | "md" | "lg" }>;
-  }, [viewConfig]);
+    const columns = viewConfig.columns as Array<{ field: string; label?: string; width?: "sm" | "md" | "lg" }>;
+    const current = columns.filter(column => !isLegacyDispatchField(objectKey, column.field));
+    // A saved custom view may have selected only retired dispatch fields.
+    return columns.length && !current.length ? [{ field: "title" }] : current;
+  }, [viewConfig, objectKey]);
 
   // Sorting is metadata-driven: every installed or dynamically-created field
   // becomes available without adding object-specific UI code. Keep the visible
@@ -205,6 +210,11 @@ export default function ObjectListPage({
 
   const hasPack = installations.length > 0;
   const permissions = new Set(workspaceAccess?.accessSummary?.permissions ?? []);
+  // This link describes a collection, never a count, a chosen Visit, or a
+  // confirmed appointment. The target applies row visibility on every read.
+  const showVisits = objectKey === "work_order" && !accessError
+    && installations.some(item => item.moduleId === "runory.service-visit" && item.status === "installed")
+    && (permissions.has("*") || permissions.has("service_visit.read") || permissions.has("visit.execute"));
   const commandOnlyObject = new Set([
     "invoice",
     "invoice_line",
@@ -662,6 +672,9 @@ export default function ObjectListPage({
               <SchemaTable
                 fields={fields}
                 viewConfig={effectiveViewConfig}
+                relatedList={showVisits ? {
+                  objectKey: "service_visit", foreignKey: "work_order_id", label: t("workspace.table.viewVisits"),
+                } : undefined}
                 records={visibleRecords}
                 workspaceId={workspaceId}
                 objectKey={objectKey}

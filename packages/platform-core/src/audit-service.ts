@@ -1,5 +1,6 @@
 import { queryAll, queryOne, execute, genId, now, type Transaction } from "./db";
-import { TABLES } from "./contracts";
+import { TABLES, businessTable } from "./contracts";
+import type { WorkspaceReadScope } from "./visibility";
 import {
   type Principal,
   type RequestContext,
@@ -205,10 +206,36 @@ export async function getAuditEvents(
     offset?: number;
     startDate?: string;
     endDate?: string;
+    visibility?: WorkspaceReadScope;
+    businessOnly?: boolean;
   }
 ): Promise<AuditEvent[]> {
   const conditions = ["workspace_id = ?"];
   const args: unknown[] = [workspaceId];
+
+  const visibility = options?.visibility;
+  if (visibility && visibility.workspaceId !== workspaceId) throw new AuthorizationError();
+  if (options?.businessOnly) {
+    conditions.push("action NOT LIKE 'demo.session.%' AND action != 'demo.profile.initialize' AND action NOT LIKE 'session.%' AND action NOT LIKE 'auth.%'");
+  }
+  // Members see only events attached to business records they can still read.
+  // Filter before pagination, including when a client requests one entity type.
+  const restricted = visibility && !visibility.admin;
+  if (restricted) {
+    const allowed: string[] = [];
+    const keys = options?.entityType ? [options.entityType] : [...visibility.keys];
+    const filters = await Promise.all(keys.map(key => visibility.record(key)));
+    filters.forEach(({ canRead, rowFilterSql, rowFilterArgs }, index) => {
+      if (!canRead) return;
+      const key = keys[index];
+      allowed.push(`(entity_type = ? AND EXISTS (
+        SELECT 1 FROM ${businessTable(key)} t WHERE t.workspace_id = ? AND t.id = ${TABLES.auditLogs}.entity_id
+        ${rowFilterSql ? `AND (${rowFilterSql})` : ""}))`);
+      args.push(key, workspaceId, ...rowFilterArgs);
+    });
+    if (!allowed.length) return [];
+    conditions.push(`(${allowed.join(" OR ")})`);
+  }
 
   if (options?.action) {
     conditions.push("action = ?");
@@ -247,7 +274,11 @@ export async function getAuditEvents(
     before_json: string | null; after_json: string | null;
     extension_version_id: string | null; request_id: string | null; created_at: string;
   }>(
-    `SELECT * FROM ${TABLES.auditLogs} WHERE ${conditions.join(" AND ")}
+    `SELECT id, workspace_id, actor_type, actor_id, action, entity_type, entity_id, created_at,
+       ${restricted
+         ? "NULL AS before_json, NULL AS after_json, NULL AS extension_version_id, NULL AS request_id"
+         : "before_json, after_json, extension_version_id, request_id"}
+     FROM ${TABLES.auditLogs} WHERE ${conditions.join(" AND ")}
      ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     args
   );

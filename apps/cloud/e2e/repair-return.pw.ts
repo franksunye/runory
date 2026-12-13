@@ -148,9 +148,28 @@ test("a new owner books a repair, signs out and finds the same visit after email
     const schedule = (await (await page.request.get(base + "/planning/entries?" + query)).json()).data;
     expect(schedule.entries).toMatchObject([{ id: visit.schedule_entry_id, subjectId: visit.id,
       scheduleStatus: "confirmed", conflictState: "none" }]);
+    // Return through the list as an owner would. A work order can have multiple
+    // visits, so a blank legacy assignment must not stand in for the schedule.
+    await page.goto(`/w/${slug}/work-orders`);
+    const visitsLink = page.getByRole("link", { name: "View visits", exact: true });
+    await expect(visitsLink).toHaveAttribute("href", `/w/${slug}/service-visits?filter.work_order_id=${workOrderId}`);
+    await visitsLink.click();
+    await expect(page).toHaveURL(`/w/${slug}/service-visits?filter.work_order_id=${workOrderId}`);
+    const [startClock, endClock] = await page.evaluate(([start, end]) =>
+      [start, end].map(iso => new Date(iso).toLocaleTimeString("en-US", {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short",
+      })), [visit.scheduled_start, visit.scheduled_end]);
+    const visitLink = page.getByRole("link", { name: title, exact: true }).and(
+      page.locator(`a[href$="/service-visits/${visit.id}"]`));
+    await expect(visitLink).toBeVisible();
+    await visitLink.click();
+    await expect(page).toHaveURL(`/w/${slug}/service-visits/${visit.id}`);
+    await expect(page.getByText(startClock).first()).toBeVisible();
+    await expect(page.getByText(endClock).first()).toBeVisible();
     await page.goto("/m/w/" + slug + "/visits/" + visit.id);
     await page.reload();
     await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(endClock).first()).toBeVisible();
   });
 });
 

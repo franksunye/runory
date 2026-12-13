@@ -29,6 +29,8 @@ interface SchemaTableProps {
   objectKey: string;
   basePath?: string;
   embedded?: boolean;
+  /** Open the permission-filtered child list without fetching it for every row. */
+  relatedList?: { objectKey: string; foreignKey: string; label: string };
   /** Used by invoice line collections; never changes stored amounts. */
   currency?: string;
   /** When true, renders a shared loading skeleton in place of the table body. */
@@ -215,6 +217,7 @@ export default function SchemaTable({
   objectKey,
   basePath,
   embedded = false,
+  relatedList,
   currency,
   loading = false,
   error = false,
@@ -258,6 +261,22 @@ export default function SchemaTable({
     );
   }
 
+  function relatedLink(record: RecordData) {
+    if (!relatedList || !record.id) return null;
+    const path = objectKeyToRouteSegment(relatedList.objectKey);
+    const filter = new URLSearchParams({ [`filter.${relatedList.foreignKey}`]: String(record.id) });
+    return (
+      <Link
+        href={`/w/${encodeURIComponent(workspaceId)}/${path}?${filter}`}
+        prefetch={false}
+        onClick={event => event.stopPropagation()}
+        className="inline-flex min-h-11 items-center gap-1 whitespace-nowrap text-sm font-semibold text-indigo-600 hover:text-indigo-800 sm:min-h-8"
+      >
+        {relatedList.label}<ChevronRight size={15} aria-hidden="true" />
+      </Link>
+    );
+  }
+
   const containerClass = embedded
     ? "overflow-hidden border-t border-slate-100"
     : "overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,.03)]";
@@ -290,6 +309,11 @@ export default function SchemaTable({
                   </th>
                 );
               })}
+              {relatedList && (
+                <th className="px-4 py-2.5 text-right text-[11px] font-bold uppercase tracking-[.08em] text-slate-500">
+                  {t("workspace.table.actions")}
+                </th>
+              )}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 bg-white">
@@ -323,6 +347,7 @@ export default function SchemaTable({
                       </td>
                     );
                   })}
+                  {relatedList && <td className="px-4 py-2 text-right">{relatedLink(record)}</td>}
                 </tr>
               );
             })}
@@ -375,6 +400,7 @@ export default function SchemaTable({
                   ))}
                 </dl>
               )}
+              {relatedList && <div className="mt-1 text-right">{relatedLink(record)}</div>}
             </div>
           );
         })}

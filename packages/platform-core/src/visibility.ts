@@ -14,6 +14,7 @@
 import { queryAll, queryOne } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { getUserPermissionGroups } from "./permission-groups";
+import { AuthorizationError, requirePrincipal, type RequestContext } from "./context";
 
 // ── Types ──
 
@@ -167,7 +168,7 @@ export function canReadObject(
   // Check for explicit {objectKey}.read
   if (permissions.has(`${objectKey}.read`)) return true;
   // Check against the permission mapping
-  const allowed = OBJECT_READ_PERMISSIONS[objectKey];
+  const allowed = Object.hasOwn(OBJECT_READ_PERMISSIONS, objectKey) && OBJECT_READ_PERMISSIONS[objectKey];
   if (allowed) {
     return allowed.some((p) => permissions.has(p));
   }
@@ -277,6 +278,49 @@ export async function resolveRecordVisibility(
 
   // Resolve permissions
   const permissions = await resolveUserPermissions(workspaceId, scope.userId);
+  return visibilityFromGrants(workspaceId, objectKey, permissions, () => resolveUserResourceIds(workspaceId, scope.userId));
+}
+
+// Resolve permissions and resource IDs once per request, even when a Dashboard
+// includes many metrics, joins and an activity feed. Never cache across users.
+export async function workspaceReadScope(workspaceId: string, ctx: RequestContext) {
+  const { userId } = requirePrincipal(ctx);
+  if (!userId || ctx.workspaceId !== workspaceId) throw new AuthorizationError();
+  const { getObjects, checkSoftDeleteColumns } = await import("./metadata");
+  const [summary, objects] = await Promise.all([
+    getVisibilitySummary(workspaceId, { userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole }),
+    getObjects(workspaceId),
+  ]);
+  const permissions = new Set(summary.permissions);
+  const keys = new Set(objects.map(o => o.objectKey));
+  const filters = new Map<string, Promise<RecordVisibilityResult>>();
+  async function filter(key: string): Promise<RecordVisibilityResult> {
+    if (!keys.has(key) || (key.startsWith("invoice") && !permissions.has("*") && !permissions.has("invoice.read"))) {
+      return { canRead: false, rowFilterSql: null, rowFilterArgs: [] };
+    }
+    const access = await visibilityFromGrants(workspaceId, key, permissions, async () => summary.resourceIds);
+    if (!access.canRead || !(await checkSoftDeleteColumns(businessTable(key))).deletedAt) return access;
+    const rowFilterSql = access.rowFilterSql ? `t.deleted_at IS NULL AND (${access.rowFilterSql})` : "t.deleted_at IS NULL";
+    return { ...access, rowFilterSql };
+  }
+  return {
+    workspaceId,
+    admin: ctx.workspaceRole === "admin",
+    team: summary.recordScope === "all",
+    resources: permissions.size ? summary.resourceIds : [],
+    keys,
+    record(key: string) {
+      if (!filters.has(key)) filters.set(key, filter(key));
+      return filters.get(key)!;
+    },
+  };
+}
+
+export type WorkspaceReadScope = Awaited<ReturnType<typeof workspaceReadScope>>;
+
+async function visibilityFromGrants(
+  workspaceId: string, objectKey: string, permissions: Set<string>, resources: () => Promise<string[]>,
+): Promise<RecordVisibilityResult> {
 
   // Object-level check
   if (!canReadObject(permissions, objectKey)) {
@@ -293,7 +337,7 @@ export async function resolveRecordVisibility(
     if (hasOperationalTeamScope(permissions)) {
       return { canRead: true, rowFilterSql: null, rowFilterArgs: [] };
     }
-    const resourceIds = await resolveUserResourceIds(workspaceId, scope.userId);
+    const resourceIds = await resources();
 
     if (resourceIds.length === 0) {
       // User has no resource records and no operational team scope.

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getAuditEventsWithSummaries } from "@runory/platform-core";
+import { getAuditEventsWithSummaries, workspaceReadScope } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 
@@ -29,6 +29,7 @@ export async function GET(
     else startDate = sp.get("startDate") ?? undefined;
 
     const events = await getAuditEventsWithSummaries(workspaceId, {
+      visibility: await workspaceReadScope(workspaceId, ctx),
       limit,
       offset,
       startDate,

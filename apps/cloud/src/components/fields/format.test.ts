@@ -3,6 +3,7 @@ import {
   intlLocale,
   parseDate,
   formatDateValue,
+  formatVisitTimeRange,
   formatNumberValue,
   formatBooleanLabel,
   initials,
@@ -80,6 +81,50 @@ describe("formatDateValue", () => {
 
   it("returns the raw string for invalid dates", () => {
     expect(formatDateValue("not-a-date", "en")).toBe("not-a-date");
+  });
+});
+
+describe("Service Visit times", () => {
+  const visit = { objectKey: "service_visit", fieldKey: "scheduled_start" };
+  const start = new Date(2026, 11, 14, 10, 15);
+  const end = new Date(2026, 11, 14, 11, 45);
+  const nextDay = new Date(2026, 11, 15, 0, 30);
+
+  it.each(["en", "zh"])("keeps local date, minute and Planning zone in %s lists and details", locale => {
+    const zone = new Intl.DateTimeFormat(intlLocale(locale), { timeZoneName: "short" })
+      .formatToParts(start).find(part => part.type === "timeZoneName")!.value;
+    for (const fieldKey of ["scheduled_start", "scheduled_end", "actual_start", "actual_end"]) {
+      const date = fieldKey.endsWith("start") ? start : end;
+      const label = formatDateValue(date.toISOString(), locale, { ...visit, fieldKey });
+      expect(label).toContain(locale === "zh" ? "2026年12月14日" : "Dec 14, 2026");
+      expect(label).toContain(date === start ? "10:15" : "11:45");
+      expect(label).toContain(zone);
+    }
+    const range = formatVisitTimeRange(start.toISOString(), end.toISOString(), locale);
+    expect(range).toMatch(/10:15.*–.*11:45/);
+    expect(range).toContain(zone);
+    const open = formatVisitTimeRange(start.toISOString(), "", locale);
+    expect(open).toContain("10:15");
+    expect(open).toContain(zone);
+    const overnight = formatVisitTimeRange(start.toISOString(), nextDay.toISOString(), locale);
+    expect(overnight).toContain(locale === "zh" ? "12月15日" : "Dec 15");
+    expect(overnight).toContain("00:30");
+    expect(overnight).toContain(zone);
+  });
+
+  it("preserves an offset-qualified instant and leaves unrelated dates alone", () => {
+    const instant = "2026-12-14T10:15:00+05:45";
+    expect(formatDateValue(instant, "en", visit)).toBe(formatDateValue("2026-12-14T04:30:00Z", "en", visit));
+    for (const field of [{ ...visit, objectKey: "work_order" }, { ...visit, fieldKey: "warranty_date" }]) {
+      expect(formatDateValue(instant, "en", field)).toBe(formatDateValue(instant, "en"));
+      expect(formatDateValue(instant, "en", field)).not.toContain(":");
+    }
+    expect(formatDateValue("2026-12-14", "en", visit)).toBe("Dec 14, 2026");
+    expect(formatDateValue("2026-12-14T10:15", "en", visit)).toBe("2026-12-14T10:15");
+    expect(formatVisitTimeRange("2026-12-14", "", "en")).toBe("");
+    expect(formatVisitTimeRange("2026-12-14T10:15", "", "en")).toBe("10:15");
+    expect(formatDateValue("invalid", "en", visit)).toBe("invalid");
+    expect(formatDateValue(null, "en", visit)).toBeNull();
   });
 });
 

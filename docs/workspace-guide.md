@@ -29,11 +29,15 @@ The dashboard is composed from the installed pack's widget layout. Each pack dec
 - **lists** — record lists (recent companies, today's schedule, pending approvals).
 - **activity** — the platform business activity feed.
 
+Dashboard totals and activity reflect your business permissions and record access. If no customers are visible, check **My Work** for assigned visits or ask your workspace administrator to review your role.
+
 When no pack is installed the dashboard shows empty-state guidance and next-step prompts. After loading demo data, the dashboard reflects the sample records immediately.
 
 In the Field Service starter, **Add customer** and **Add site** return you to setup when you save. You can also choose **Cancel** or **Back** from any step to return to setup without saving.
 
 Select **Create work order** and save the request. The new order opens automatically. Select **Accept for planning**, then **Plan & dispatch**. Choose a technician and appointment window, select **Dispatch visit**, and check that the schedule is confirmed. If you start from the work order list, saving returns you to that list.
+
+To check the booking later, open **Work Order** and select **View visits** on the order. Each visit has its own technician and appointment window. Open the visit to see the start and end in your device’s local time, including the time zone. Check **Planning** for confirmation and conflicts.
 
 ## Navigation
 

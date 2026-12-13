@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import useSWR from "swr";
 import SchemaForm from "./SchemaForm";
-import { GOVERNED_FIELD_KEYS } from "./record-form-policy";
+import { GOVERNED_FIELD_KEYS, isLegacyDispatchField } from "./record-form-policy";
 import SchemaTable from "./SchemaTable";
 import UserAvatar from "./UserAvatar";
 import RecordWorkflowPanel from "./RecordWorkflowPanel";
@@ -197,14 +197,6 @@ const DISPLAY_FIELD_CANDIDATES = [
 // spill into the overflow menu. Chosen so a full approval decision set (approve
 // / decline / return) still reads as one row.
 const MAX_INLINE_COMMANDS = 3;
-
-// Work Order assignment/schedule scalar fields are retained only for legacy
-// data compatibility. New FSM work is represented by Service Visit +
-// Assignment + Schedule Entry, so showing empty legacy values beside the real
-// Visit is actively misleading.
-const CANONICAL_DETAIL_HIDDEN_FIELDS: Record<string, Set<string>> = {
-  work_order: new Set(["assigned_to", "scheduled_start", "scheduled_end"]),
-};
 
 function getDisplayField(fields: FieldDefinition[], preferred?: string): string {
   if (preferred && fields.some((field) => field.fieldKey === preferred)) return preferred;
@@ -1954,7 +1946,7 @@ export default function ObjectDetailPage({
           .filter((field): field is FieldDefinition => (
             Boolean(field)
             && !fkFieldKeys.has(field!.fieldKey)
-            && !CANONICAL_DETAIL_HIDDEN_FIELDS[objectKey]?.has(field!.fieldKey)
+            && !isLegacyDispatchField(objectKey, field!.fieldKey)
           ));
         if (sectionFields.length === 0) return null;
         return (

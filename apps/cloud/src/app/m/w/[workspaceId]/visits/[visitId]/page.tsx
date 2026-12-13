@@ -30,6 +30,7 @@ import { recordStatusPresentation } from "@/lib/record-lifecycle";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { ApiFetchError, apiFetch, apiPost } from "@/lib/api-fetch";
 import useSWR, { useSWRConfig } from "swr";
+import { formatVisitTimeRange, parseDate } from "@/components/fields/format";
 import { VisitFieldRecords } from "@/components/forms/VisitFieldRecords";
 import UserAvatar from "@/components/UserAvatar";
 import type { RecordCommandOption } from "@runory/platform-core";
@@ -71,38 +72,15 @@ interface VisitContext {
 
 // ── Helpers ──
 
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-
-function formatTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 function formatDateLabel(iso: string | null | undefined, locale: string): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
+  const d = parseDate(iso);
+  if (!d) return String(iso);
   return d.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
   });
-}
-
-function sameCalendarDay(a: string, b: string): boolean {
-  const da = new Date(a);
-  const db = new Date(b);
-  if (Number.isNaN(da.getTime()) || Number.isNaN(db.getTime())) return false;
-  return (
-    da.getFullYear() === db.getFullYear() &&
-    da.getMonth() === db.getMonth() &&
-    da.getDate() === db.getDate()
-  );
 }
 
 function str(val: unknown): string {
@@ -532,17 +510,13 @@ function MobileVisitDetailPage() {
     timelineSchedule?.metadata?.start_at,
     visit?.scheduled_start
   );
-  const rawScheduledEnd = visit ? str(visit.scheduled_end) : "";
-  const contextScheduledEnd = pickFirst(
+  // If Planning is unavailable, an overnight Visit still has a valid end.
+  // Do not mix an old Visit end with a newly rescheduled start.
+  const scheduledEnd = pickFirst(
     visitContext.scheduleEntry?.endAt,
     visitContext.scheduleEntry?.end_at,
-    timelineSchedule?.metadata?.end_at
-  );
-  const scheduledEnd = pickFirst(
-    contextScheduledEnd,
-    scheduledStart && rawScheduledEnd && sameCalendarDay(scheduledStart, rawScheduledEnd)
-      ? rawScheduledEnd
-      : ""
+    Date.parse(scheduledStart) === Date.parse(str(timelineSchedule?.metadata?.start_at)) ? timelineSchedule?.metadata?.end_at : "",
+    Date.parse(scheduledStart) === Date.parse(str(visit?.scheduled_start)) ? visit?.scheduled_end : ""
   );
   const actualStart = visit ? str(visit.actual_start) : "";
 
@@ -742,8 +716,7 @@ function MobileVisitDetailPage() {
                     <div className={styles.appointment}>
                       <time className={styles.infoValue} dateTime={scheduledStart}>{formatDateLabel(scheduledStart, locale)}</time>
                       <span className={styles.appointmentTime}>
-                        {formatTime(scheduledStart)}
-                        {scheduledEnd && <> – {!sameCalendarDay(scheduledStart, scheduledEnd) && `${formatDateLabel(scheduledEnd, locale)} `}{formatTime(scheduledEnd)}</>}
+                        {formatVisitTimeRange(scheduledStart, scheduledEnd, locale)}
                       </span>
                     </div>
                   ) : <p className={styles.infoValue}>—</p>}
@@ -775,7 +748,7 @@ function MobileVisitDetailPage() {
                   )}
                   {assetName && <div><dt>{t("mobile.visitAsset")}</dt><dd>{assetName}</dd></div>}
                   {instructions && <div><dt>{t("mobile.visitInstructions")}</dt><dd className={styles.bodyCopy}>{instructions}</dd></div>}
-                  {actualStart && <div><dt>{t("mobile.visitActualTime")}</dt><dd>{formatDateLabel(actualStart, locale)} · {formatTime(actualStart)}{actualEnd && <> – {!sameCalendarDay(actualStart, actualEnd) && `${formatDateLabel(actualEnd, locale)} `}{formatTime(actualEnd)}</>}</dd></div>}
+                  {actualStart && <div><dt>{t("mobile.visitActualTime")}</dt><dd>{formatDateLabel(actualStart, locale)} · {formatVisitTimeRange(actualStart, actualEnd, locale)}</dd></div>}
                   {outcome && <div><dt>{t("mobile.visitOutcome")}</dt><dd className={styles.bodyCopy}>{outcome}</dd></div>}
                 </dl>
               </VisitSection>
