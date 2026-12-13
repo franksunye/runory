@@ -241,7 +241,7 @@ Exit gate:
 - conflicting retry or consumed slot creates no double booking;
 - failure does not leave a falsely confirmed appointment.
 
-#### [#30](https://github.com/franksunye/runory/issues/30) · Proposed availability and confirmation checks
+#### [#30](https://github.com/franksunye/runory/issues/30) · Availability and confirmation checks
 
 **Observed on 5f4b39a, 2026-12-13.** An isolated SQLite probe installed FSM and Voice Intake with zero technicians or resources. [Voice Intake](../../packages/platform-core/src/voice-intake.ts) offered three-hour windows at 09:00 and 13:00 UTC. A single selection returned `visit_scheduled` without an assignment, calendar entry or execution item. Two concurrent selections for the same call and token produced the following results in separate fresh databases. Timing can change the failure mode.
 
@@ -250,7 +250,16 @@ Exit gate:
 | Same | 1 | 2 | Duplicate replay key |
 | Different | 2 | 1 | SQLite writer busy |
 
-**Proposed implementation order**
+**Configure an isolated workspace**
+
+Automatic scheduling starts disabled. The server accepts one workspace and one active, unambiguous Retell agent mapping. In the server environment set `RUNORY_VOICE_DISPATCH_POLICY` to the JSON shape in [the example configuration](../../apps/cloud/.env.example). Use the workspace's IANA time zone, a list of local weekdays (Sunday is 0), one daily opening and closing time (`HH:mm`), and per-category duration (15–480 minutes) and required skill. The skill must match an entire comma-separated entry in the technician's Skills field. Use a separate server-only `RUNORY_VOICE_DISPATCH_KEY` issued by the workspace with `workspace:read` and `records:write`. Never put this credential in the agent prompt, tool arguments or provider settings. The key owner must have both triage and visit creation authority. Revoking the key blocks further confirmations.
+
+1. Preview the complete caller-confirmed intake. Supply the same facts to `available-slots` and `create-and-schedule`, including the call ID, phone, confirmed fields and service category. Only the server selects the resource. Use `selectedSlotId` for the caller's choice and one stable idempotency key per operation.
+2. The search starts at the later of the requested instant and now. It covers seven local dates, skips ambiguous daylight-saving times and excludes confirmed and tentative reservations. It offers two distinct windows by default (1–10 on request). Offers expire after 15 minutes or at the appointment start, whichever comes first.
+3. An empty list or `VOICE_SLOT_UNAVAILABLE` means no appointment was confirmed. Tell the caller a team member will follow up. Check the Calls review queue before creating additional work. An already booked call keeps its original outcome. A changed appointment returns `VOICE_BOOKING_CHANGED` on replay. Check the current calendar before communicating a new time.
+4. To disable automatic scheduling remove the dispatch credential. No migration is required. Pre-change slot tokens and unbound operation receipts cannot authorize a new booking. Preserve existing records and verify them before retrying a legacy operation.
+
+**Implementation checks**
 
 1. Require an authorized workspace policy for time zone, working hours, service duration and qualified technicians. Check active resource mappings and the complete calendar through [Scheduling](../../packages/platform-core/src/schedule.ts). Return only valid local-time offers with opaque tokens. When authorization, policy or availability is uncertain, route to a single actionable follow-up and withhold confirmation.
 2. Bind each offer to workspace, principal, call, confirmed intake, resource, interval and expiry. Reject unbound legacy tokens. Check replay against the operation and normalized input. Identical authorized retries return the original identifiers. Changed input cannot reuse a key. A second key or sibling offer cannot book the same intake twice.
@@ -258,6 +267,8 @@ Exit gate:
 4. Confirm only after matching the Visit, assignment, resource and interval to a `confirmed` calendar entry with `conflict_state=none`. A `scheduled` Visit can have a tentative reservation. Keep conflicts unconfirmed and surface them for review.
 
 **Acceptance** — Test local time boundaries, daylight-saving changes, adjacent and overlapping windows, missing qualifications, stale or expired tokens, a revoked principal and failed writes. Race independent connections for the same token, sibling tokens and different calls targeting the same technician. Include a dispatcher taking the slot between offer and selection. With synthetic callbacks and delivery disabled, verify one matching outcome across Calls, Work Order, Visit, Planning, My Work, audit and replay. Real provider acceptance remains under [#31](https://github.com/franksunye/runory/issues/31).
+
+**Repeatable local verification** — Run `ROUNDS=12 pnpm --filter @runory/cloud exec node --import tsx ../../scripts/verify-voice-concurrency.mjs` after installing dependencies. Two independent Node processes share a temporary SQLite file and use synthetic callbacks. The check counts linked records, reservations, receipts, tokens, delivery intents and follow-ups. A run on 2026-12-13 observed 48 overlapping pairs, one reservation per pair, 12 follow-ups for competing calls and zero lock errors. This covers local SQLite only. Hosted database contention and live Retell delivery remain separate checks.
 
 ### Stage 6 — human follow-up and failure behavior
 

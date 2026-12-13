@@ -12,10 +12,11 @@ import { commitWithPush } from "./push-transaction";
 //   assigned → released
 //   proposed → released
 
-import { genId, now, queryOne, queryAll, execute } from "./db";
+import { genId, now, queryOne, execute, runWithDatabaseTransaction } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { BusinessError, NotFoundError } from "./context";
 import { ERROR_CODES } from "./errors";
+import { detectConflicts } from "./schedule";
 
 // ── Types ──
 
@@ -226,7 +227,13 @@ export async function rejectAssignment(
  * Releases the current accepted/assigned assignment and creates a new proposed
  * assignment for the new resource.
  */
-export async function reassignAssignment(
+export async function reassignAssignment(...args: Parameters<typeof reassignInTransaction>) {
+  // A reassignment moves the reservation too. Check capacity under the same
+  // write transaction that moves the assignment, calendar and field tasks.
+  return runWithDatabaseTransaction(() => reassignInTransaction(...args));
+}
+
+async function reassignInTransaction(
   workspaceId: string,
   assignmentId: string,
   newResourceId: string,
@@ -260,12 +267,7 @@ export async function reassignAssignment(
       )
     : null;
   const conflicts = schedule
-    ? await queryAll<{ id: string }>(
-        `SELECT * FROM ${TABLES.scheduleEntries}
-         WHERE workspace_id = ? AND resource_id = ? AND status = 'confirmed'
-           AND start_at < ? AND end_at > ? AND id != ?`,
-        [workspaceId, newResourceId, schedule.end_at, schedule.start_at, schedule.id]
-      )
+    ? await detectConflicts(workspaceId, newResourceId, schedule.start_at, schedule.end_at, schedule.id)
     : [];
   const technician = assignment.subjectType === "service_visit"
     ? await queryOne<{ id: string }>(
@@ -314,6 +316,7 @@ export async function reassignAssignment(
             SET resource_id = ?, status = ?, conflict_state = ?, version = version + 1, updated_at = ?
             WHERE workspace_id = ? AND id = ?`,
       args: [newResourceId, conflicts.length > 0 ? "tentative" : "confirmed", conflicts.length > 0 ? "conflict" : "none", ts, workspaceId, schedule.id],
+      expectedRowsAffected: 1,
     }] : []),
     ...(assignment.subjectType === "service_visit" ? [
       {

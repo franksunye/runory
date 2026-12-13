@@ -177,6 +177,24 @@ export async function batch(statements: BatchStatement[]): Promise<void> {
 
 export type { Transaction };
 
+// The in-process queue cannot serialize separate SQLite workers. Back off
+// only while acquiring the local writer lock. No callback, statement or
+// commit is replayed, even when the driver reports BUSY during later work.
+async function beginWriteTransaction(): Promise<Transaction> {
+  const delays = [10, 20, 40, 80, 160, 320, 400];
+  for (let attempt = 0; ; attempt++) {
+    try { return await db.transaction("write"); }
+    catch (error) {
+      if ((error as { code?: string } | null)?.code !== "SQLITE_BUSY" || db.protocol !== "file") throw error;
+      // A failed BEGIN leaves a pending statement on libSQL's local client.
+      // A successful transaction already owns a detached connection.
+      await db.reconnect();
+      if (attempt >= delays.length) throw error;
+      await new Promise<void>(resolve => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
 /**
  * Execute a callback within a write transaction.
  *
@@ -197,7 +215,7 @@ export async function runInTransaction<T>(
   const currentTransaction = databaseTransaction.getStore() ?? owningTransaction.getStore();
   if (currentTransaction) return fn(currentTransaction);
   await ensureSchema();
-  const tx = await db.transaction("write");
+  const tx = await beginWriteTransaction();
   try {
     const result = await owningTransaction.run(tx, () => fn(tx));
     await tx.commit();

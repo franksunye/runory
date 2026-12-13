@@ -1,7 +1,7 @@
 import { commitWithPush } from "./push-transaction";
 // ── Schedule Runtime (v0.5 Slice 4) ──
 //
-// Per v0.5 Technical Spec §7: Schedule entries with conflict detection.
+// Per v0.5 Technical Spec `7: Schedule entries with conflict detection.
 // A schedule entry reserves a time slot for a resource (technician) against
 // a subject (service_visit or work_order).
 //
@@ -10,7 +10,7 @@ import { commitWithPush } from "./push-transaction";
 //                       ↘ cancelled
 //   Confirmed entries are checked for overlaps (conflict detection).
 
-import { genId, now, queryOne, queryAll, execute } from "./db";
+import { genId, now, queryOne, queryAll, execute, runWithDatabaseTransaction } from "./db";
 import { TABLES, businessTable } from "./contracts";
 import { BusinessError, NotFoundError } from "./context";
 import { ERROR_CODES } from "./errors";
@@ -83,6 +83,28 @@ function mapScheduleEntry(row: ScheduleEntryRow): ScheduleEntry {
 
 // ── Conflict Detection ──
 
+// Use the same half-open interval at read time and inside the dispatch INSERT.
+// SQLite TEXT ordering compares offsets and fractional precision as characters.
+// A malformed confirmed reservation is not evidence of free capacity.
+export function confirmedScheduleConflictQuery(
+  workspaceId: string, resourceId: string, startAt: string, endAt: string, excludeEntryId?: string,
+) {
+  const start = Date.parse(startAt);
+  const end = Date.parse(endAt);
+  if (!(start < end)) {
+    throw new BusinessError(ERROR_CODES.INVALID_INPUT, "INVALID_INPUT: Schedule end must be after start.", 400);
+  }
+  return {
+    sql: `SELECT * FROM ${TABLES.scheduleEntries}
+          WHERE workspace_id = ? AND resource_id = ? AND status = 'confirmed'
+            AND (COALESCE(julianday(start_at) < julianday(end_at), 0) = 0
+              OR (julianday(start_at) < julianday(?) AND julianday(end_at) > julianday(?)))
+            ${excludeEntryId ? "AND id != ?" : ""}`,
+    args: [workspaceId, resourceId, new Date(end).toISOString(), new Date(start).toISOString(),
+      ...(excludeEntryId ? [excludeEntryId] : [])],
+  };
+}
+
 /**
  * Detect conflicts: find overlapping confirmed entries for the same resource.
  * Uses standard overlap detection: two intervals [s1, e1) and [s2, e2) overlap
@@ -96,19 +118,8 @@ export async function detectConflicts(
   endAt: string,
   excludeEntryId?: string
 ): Promise<ScheduleEntry[]> {
-  let sql = `SELECT * FROM ${TABLES.scheduleEntries}
-             WHERE workspace_id = ? AND resource_id = ? AND status = 'confirmed'
-               AND start_at < ? AND end_at > ?`;
-  const args: unknown[] = [workspaceId, resourceId, endAt, startAt];
-
-  if (excludeEntryId) {
-    sql += ` AND id != ?`;
-    args.push(excludeEntryId);
-  }
-
-  sql += ` ORDER BY start_at ASC`;
-
-  const rows = await queryAll<ScheduleEntryRow>(sql, args);
+  const { sql, args } = confirmedScheduleConflictQuery(workspaceId, resourceId, startAt, endAt, excludeEntryId);
+  const rows = await queryAll<ScheduleEntryRow>(`${sql} ORDER BY julianday(start_at)`, args);
   return rows.map(mapScheduleEntry);
 }
 
@@ -138,7 +149,7 @@ export async function planSchedule(
   const scheduleEntryId = genId("sched");
   const ts = now();
 
-  // Spec §5.5: end_at MUST be after start_at. Validate early so invalid input
+  // Spec `5.5: end_at MUST be after start_at. Validate early so invalid input
   // yields a clean 400 (INVALID_INPUT) rather than a raw SQLITE_CONSTRAINT from
   // the table CHECK. String comparison is consistent with SQLite's TEXT ordering.
   if (params.endAt <= params.startAt) {
@@ -215,7 +226,11 @@ export async function planSchedule(
  * Confirm a tentative schedule entry.
  * Transitions from tentative → confirmed and re-checks conflicts.
  */
-export async function confirmSchedule(
+export async function confirmSchedule(...args: Parameters<typeof confirmInTransaction>) {
+  return runWithDatabaseTransaction(() => confirmInTransaction(...args));
+}
+
+async function confirmInTransaction(
   workspaceId: string,
   scheduleEntryId: string,
   confirmedBy: string
@@ -242,7 +257,9 @@ export async function confirmSchedule(
     scheduleEntryId
   );
 
-  const conflictState = conflicts.length > 0 ? "conflict" : "none";
+  if (conflicts.length) {
+    throw new BusinessError(ERROR_CODES.SCHEDULE_CONFLICT, "The resource is already booked for this time.", 409);
+  }
   const ts = now();
   const newVersion = entry.version + 1;
 
@@ -250,7 +267,7 @@ export async function confirmSchedule(
     `UPDATE ${TABLES.scheduleEntries}
      SET status = 'confirmed', conflict_state = ?, version = ?, updated_at = ?
      WHERE workspace_id = ? AND id = ? AND version = ?`,
-    [conflictState, newVersion, ts, workspaceId, scheduleEntryId, entry.version]
+    ["none", newVersion, ts, workspaceId, scheduleEntryId, entry.version]
   );
 }
 
@@ -258,7 +275,11 @@ export async function confirmSchedule(
  * Reschedule: update start/end, preserve history via version increment.
  * Re-runs conflict detection on the new time window.
  */
-export async function rescheduleSchedule(
+export async function rescheduleSchedule(...args: Parameters<typeof rescheduleInTransaction>) {
+  return runWithDatabaseTransaction(() => rescheduleInTransaction(...args));
+}
+
+async function rescheduleInTransaction(
   workspaceId: string,
   scheduleEntryId: string,
   newStartAt: string,

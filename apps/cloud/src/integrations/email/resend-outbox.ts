@@ -1,7 +1,7 @@
 import {
   claimOutboxMessage, getOutboxMessage, markMessageDeliveryAccepted,
   markMessageDeliveryFailed, markOutboxDelivered, markOutboxFailed,
-  queryOne, runWithDatabaseTransaction, TABLES,
+  queryOne, runWithDatabaseTransaction, TABLES, voiceAppointmentCurrent,
 } from "@runory/platform-core";
 
 export const CONFIRMATION_EMAIL_TYPE = "message_delivery.email";
@@ -71,7 +71,12 @@ export async function deliverWorkOrderConfirmation(workspaceId: string, messageI
   const replyDomain = process.env.RUNORY_REPLY_TO_DOMAIN?.trim().replace(/^@/, "");
   const replyTo = replyDomain && conversationId && /^[a-z0-9.-]+$/i.test(replyDomain)
     ? `conversation+${conversationId}@${replyDomain}` : undefined;
-  const body = `<p>Hi ${escapeHtml(contactName)},</p><p>We received your service request and created work order <strong>${escapeHtml(confirmationCode)}</strong>.</p><p><strong>${escapeHtml(title)}</strong></p><p>Our team will follow up with scheduling details. Thank you.</p>`;
+  const appointment = stringField(payload, "appointmentLabel");
+  if (appointment && !await voiceAppointmentCurrent(workspaceId, payload)) {
+    return finalize({ errorCode: "VOICE_BOOKING_CHANGED", terminal: true });
+  }
+  const next = appointment ? `Your appointment is confirmed for ${escapeHtml(appointment)}.` : "Our team will follow up with scheduling details.";
+  const body = `<p>Hi ${escapeHtml(contactName)},</p><p>We received your service request and created work order <strong>${escapeHtml(confirmationCode)}</strong>.</p><p><strong>${escapeHtml(title)}</strong></p><p>${next} Thank you.</p>`;
 
   // Catch only the provider operation. A DB failure after acknowledgement
   // leaves a recoverable claim with the same provider idempotency key.
