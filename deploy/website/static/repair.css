@@ -1,0 +1,59 @@
+.repair { max-width: 1440px; overflow-wrap: anywhere; }
+.repair .button { min-height: 46px; text-align: center; }
+.repair button[hidden] { display: none; }
+.related, .actions { display: flex; align-items: center; gap: 8px 28px; flex-wrap: wrap; font-size: 15px; font-weight: 550; }
+.related { gap: 0 24px; border-block: 1px solid var(--line); font-size: 14px; }
+.related a, .actions a { display: inline-flex; align-items: center; min-height: 48px; }
+.related a { color: var(--muted); }
+.related a[aria-current], .actions a:not(.button) { text-decoration: underline; text-underline-offset: .35em; color: var(--ink); }
+.lead, .steps, .sources { padding-block: clamp(42px, 5vw, 82px); }
+.lead { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(356px, 1fr); align-items: center; gap: 6vw; }
+.repair h1, .repair h2 { font: 400 clamp(30px, 3vw, 48px)/1.08 var(--serif); letter-spacing: -.042em; text-wrap: balance; }
+.repair h1 { font-size: clamp(60px, 6vw, 96px); line-height: .98; letter-spacing: -.06em; }
+.repair p { color: var(--muted); font-size: 17px; line-height: 1.65; max-width: 68ch; }
+.repair .lead p { max-width: 50ch; font-size: clamp(18px, 1.5vw, 22px); letter-spacing: -.018em; line-height: 1.48; margin-block: 22px 26px; }
+.sheet { background: #fffefa; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 18px 55px -34px #40345766; padding: clamp(22px, 2.5vw, 38px); }
+.sheet-meta, .sheet dl div, .visit { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.sheet-meta, .steps li::before { font: 550 12px/1.35 var(--sans); letter-spacing: .09em; text-transform: uppercase; color: #675478; }
+.sheet h2 { margin-top: 20px; font-size: clamp(31px, 2.8vw, 40px); }
+.sheet dl { margin-block: 20px; }
+.sheet dl div { padding-block: 12px; border-top: 1px solid #e8e7df; font-size: 15px; line-height: 1.4; }
+.sheet dt { flex-shrink: 0; color: var(--muted); }
+.sheet dd { margin: 0; text-align: right; font-weight: 500; }
+.visit { padding: 16px; border-radius: 10px; background: #eaf2ec; flex-wrap: wrap; color: #24523c; font-size: 14px; line-height: 1.55; }
+.visit strong { display: block; font-size: 16px; }
+.booked::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #38805e; margin-right: 7px; vertical-align: .1em; }
+.steps { margin: 0; padding-inline: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4vw; border-top: 1px solid var(--line); counter-reset: step; }
+.steps li::before { counter-increment: step; content: counter(step, decimal-leading-zero); }
+.steps h2 { font-size: clamp(27px, 2.35vw, 39px); margin-block: 14px; }
+.explanation section { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.4fr); align-items: baseline; gap: 20px 6vw; padding-block: clamp(32px, 4vw, 64px); border-top: 1px solid var(--line); }
+.explanation h2 { font-size: clamp(30px, 2.7vw, 42px); }
+.repair code { font-size: .89em; color: #473951; }
+.sources, .prompts { border-top: 1px solid var(--line); }
+.sources p, .prompts > p { margin-block: 14px 24px; }
+.prompts { padding-block: 42px; }
+.prompts > div { display: grid; gap: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.prompts article { background: #eeeaf3; padding: clamp(20px, 2.5vw, 36px); border-radius: 14px; scroll-margin-top: 20px; }
+.prompts h3 { margin: 0; font-size: 21px; font-weight: 550; letter-spacing: -.025em; }
+.prompts .brief { margin: 18px 0 24px; font-size: 16px; white-space: pre-wrap; color: #42394a; }
+.prompts [role="status"] { display: inline-block; margin: 8px; font-size: 14px; }
+:lang(zh) .repair h1, :lang(zh) .repair h2 { line-height: 1.2; letter-spacing: -.035em; }
+:lang(zh) .repair h1 { font-size: clamp(44px, 4.6vw, 72px); }
+@media (max-width: 920px) {
+  .lead, .steps, .prompts > div, .explanation section { grid-template-columns: 1fr; }
+  .lead, .steps { gap: 32px; }
+  .sheet { max-width: 570px; }
+  .lead h1 { max-width: 17ch; }
+}
+@media (max-width: 620px) {
+  .related { display: grid; grid-template-columns: 1fr 1fr 1fr; text-align: center; gap: 10px; font-size: 13px; }
+  .related a { justify-content: center; min-height: 62px; }
+  .related a[aria-current] { text-underline-offset: .16em; }
+  .repair h1 { font-size: clamp(44px, 11.8vw, 64px); }
+  :lang(zh) .repair h1 { font-size: 40px; }
+  .repair p { font-size: 16px; }
+  .sheet dl div { font-size: 14px; }
+  .visit { padding: 12px; font-size: 13px; }
+  .visit strong { font-size: 14px; }
+  .actions { gap: 5px 20px; }
+}

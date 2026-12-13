@@ -176,11 +176,25 @@ def gallery(lang, u):
 </section>'''
 
 
-def render(lang):
+def header(lang, suffix=""):
     u = UI[lang]
     other = u['other_lang']
     nav = navlinks(lang, u['links'].items())
+    return f'''<header class="site-header"><div class="wrap header-inner">
+{brand(lang,u)}<nav class="desktop-nav" aria-label="{u['nav']}">{nav}</nav>
+<div class="header-actions"><a class="language" href="/{other}/{suffix}" hreflang="{UI[other]['lang']}" aria-label="{u['lang_label']} · {u['other']}">{u['other']}</a><a class="button top-preview" href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a>
+<details class="mobile-nav"><summary>{u['menu']} <span class="menu-lines" aria-hidden="true"></span></summary><nav aria-label="{u['nav']}">{nav}<a href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a></nav></details></div>
+</div></header>'''
+
+
+def footer(lang):
+    u = UI[lang]
     footerlinks = navlinks(lang, (('product', u['links']['product']), ('agent', u['agent']), ('docs', u['docs']), ('security',u['security']), ('open-source',u['opensource'])))
+    return f'''<footer><div class="wrap footer-inner">{brand(lang,u)}<nav aria-label="{u['footer']}">{footerlinks}<a href="{REPO}">GitHub <span class="external-icon" aria-hidden="true"></span></a></nav></div></footer>'''
+
+
+def render(lang):
+    u = UI[lang]
     showcase = gallery(lang, u)
     return f'''<!doctype html>
 <html lang="{u['lang']}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -189,17 +203,13 @@ def render(lang):
 {social_tags(lang, u)}
 <link rel="stylesheet" href="{STATIC}/home.css"><script defer src="{STATIC}/home.js"></script></head>
 <body><a class="skip" href="#main">{u['skip']}</a>
-<header class="site-header"><div class="wrap header-inner">
-{brand(lang,u)}<nav class="desktop-nav" aria-label="{u['nav']}">{nav}</nav>
-<div class="header-actions"><a class="language" href="/{other}/" hreflang="{UI[other]['lang']}" aria-label="{u['lang_label']} · {u['other']}">{u['other']}</a><a class="button top-preview" href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a>
-<details class="mobile-nav"><summary>{u['menu']} <span class="menu-lines" aria-hidden="true"></span></summary><nav aria-label="{u['nav']}">{nav}<a href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a></nav></details></div>
-</div></header>
+{header(lang)}
 <main id="main">
 <section class="hero wrap"><h1><span>{u['headline'][0]}</span><span>{u['headline'][1]}</span></h1><div class="hero-aside"><p>{u['intro']}</p><a class="text-action" href="#showcase">{u['follow']} <span aria-hidden="true">↓</span></a></div></section>
 {showcase}
 {render_explore(lang)}
 <section class="closing wrap"><div><h2>{u['closing']}</h2><p>{u['release']}</p></div><div class="closing-actions"><a class="button" href="{PREVIEW}">{u['release_cta']} <span class="external-icon" aria-hidden="true"></span></a><a href="{INSTALL}">{u['guide']} <span class="external-icon" aria-hidden="true"></span></a></div></section></main>
-<footer><div class="wrap footer-inner">{brand(lang,u)}<nav aria-label="{u['footer']}">{footerlinks}<a href="{REPO}">GitHub <span class="external-icon" aria-hidden="true"></span></a></nav></div></footer>
+{footer(lang)}
 <dialog id="image-viewer" aria-labelledby="viewer-title" data-zoom="{u['zoom']}" data-fit="{u['unzoom']}"><div class="viewer-shell"><div class="viewer-bar"><h2 id="viewer-title">{u['viewer']}</h2><div><button type="button" id="viewer-zoom" aria-pressed="false">{u['zoom']}</button><button type="button" id="viewer-close" autofocus>{u['close']} <span aria-hidden="true">×</span></button></div></div><div class="viewer-scroll" tabindex="0"><img id="viewer-image" alt=""></div></div></dialog>
 </body></html>
 '''

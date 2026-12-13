@@ -9,9 +9,10 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from homepage import FIGURES, STATIC, UI, render
+from repairs import ORIGIN, write_repairs
+from check_repair import verify_repair
 
 ROOT = Path(__file__).resolve().parent
-ORIGIN = "https://getrunory.com"
 
 
 def unpack_release(site):
@@ -111,7 +112,9 @@ def main():
         site = Path(staging) / "assets"
         unpack_release(site)
         write_homepages(site)
+        write_repairs(site)
         routes = verify_site(site)
+        verify_repair(site)
         out = ROOT / "dist"
         # Keep the previous known-good output until the full new site passes.
         if out.exists():

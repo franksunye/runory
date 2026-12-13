@@ -2,6 +2,12 @@
 
 This directory owns the bilingual marketing site served by the existing Cloudflare Worker `getrunory-website` on `getrunory.com`. Changes to the English or Chinese homepages belong in `homepage.py` and `explore.py`. Edit the carousel styles, behavior and responsive image files in `static/`.
 
+## Repair workflow pages
+
+Edit the English and Chinese solution and template in `repair_copy.py` and the setup guide in `repair_guide.py`. The renderer in `repairs.py` adds all six pages to the static export, sitemap, redirects and `llms.txt`. The homepage links live in `explore.py`. Keep the prompts usable without JavaScript.
+
+Run the normal build to check language alternates, homepage links, redirects, unique descriptions, structured data and both role-specific prompts. After a production build, verify the deployed Worker revision and check both locales on [getrunory.com](https://getrunory.com/en/).
+
 ## Build and publish
 
 From this directory, run `python3 build.py` with Python 3.9+. The build creates `dist/`, validates localized sitemap routes, canonical URLs, internal links, image references and the four carousel panels, and keeps the existing subpages and routing rules in the export. It runs offline with the Python standard library.

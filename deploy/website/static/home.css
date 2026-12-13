@@ -364,3 +364,8 @@ html:lang(zh) .chapter-description { line-height: 1.65; }
   .explore-body dl { grid-template-columns: 1fr; }
   .explore-nav a, .explore-reading a, .explore-detail-links a { min-height: 44px; }
 }
+
+.explore-repair { padding: 0 0 16px; }
+.explore-repair h3 { font-size: 18px; font-weight: 560; letter-spacing: -.02em; margin: 0 0 4px; }
+.explore-repair nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.explore-repair a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: .3em; font-size: 15px; }

@@ -138,13 +138,22 @@ def render_topic(lang, item):
 def render_explore(lang):
     section = EXPLORE[lang]
     nav = "".join(render_link(lang, path, name) for path, name in section["destinations"])
+    repairs = (
+        ("solutions/repair-job-management", "Repair job management" if lang == "en" else "维修工单管理"),
+        ("templates/repair-work-order", "Work order template" if lang == "en" else "维修工单模板"),
+        ("guides/assemble-repair-software-with-ai", "AI setup guide" if lang == "en" else "AI 配置指南"),
+    )
+    repair_links = "".join(render_link(lang, path, label) for path, label in repairs)
+    repair_label = "Try a sample repair" if lang == "en" else "用一笔报修试试 Runory"
     topics = "".join(render_topic(lang, topic) for topic in section["topics"])
     reading_links = "".join(render_link(lang, path, name) for path, name in section["readings"])
     return (
         '<section class="explore-band" aria-labelledby="explore-title"><div class="wrap explore-inner">'
         f'<div class="explore-lead"><h2 id="explore-title">{escape(section["title"])}</h2>'
         f'<nav class="explore-nav" aria-labelledby="explore-title">{nav}</nav></div>'
-        f'<div class="explore-sections">{topics}</div>'
+        '<div class="explore-sections"><div class="explore-repair">'
+        f'<h3 id="repair-entry">{repair_label}</h3><nav aria-labelledby="repair-entry">{repair_links}</nav></div>'
+        f'{topics}</div>'
         '<div class="explore-reading"><h3 id="explore-reading-title">'
         f'{escape(section["readings_label"])}</h3><nav aria-labelledby="explore-reading-title">{reading_links}</nav></div>'
         '</div></section>'
