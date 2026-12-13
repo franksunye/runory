@@ -20,7 +20,7 @@ export async function authenticateRetell(request: NextRequest, rawBody: string, 
   }
   const providerResourceId = request.headers.get("x-retell-agent-id") ?? process.env.RETELL_AGENT_ID;
   if (!providerResourceId) throw new RetellHttpError(400, "RETELL_RESOURCE_ID_REQUIRED");
-  return resolveVoiceWorkspace(providerResourceId);
+  return { ...await resolveVoiceWorkspace(providerResourceId), providerResourceId };
 }
 
 export class RetellHttpError extends Error {
@@ -34,6 +34,12 @@ export function retellJson(data: unknown, status = 200) {
 export function retellError(error: unknown) {
   if (error instanceof RetellHttpError) return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
   const message = error instanceof Error ? error.message : "VOICE_INTAKE_INTERNAL_ERROR";
+  if (["VOICE_BOOKING_CHANGED", "VOICE_SLOT_UNAVAILABLE", "VOICE_IDEMPOTENCY_CONFLICT", "VOICE_ORDER_ALREADY_CREATED"].includes(message)) {
+    return NextResponse.json({ ok: false, error: message }, { status: 409 });
+  }
+  if (!message.startsWith("VOICE_")) {
+    return NextResponse.json({ ok: false, error: "VOICE_INTAKE_INTERNAL_ERROR" }, { status: 500 });
+  }
   const status = message.includes("NOT_FOUND") || message.includes("NOT_MAPPED")
     ? 404
     : message.includes("INVALID") || message.includes("REQUIRED") || message.includes("CONFIRMED")

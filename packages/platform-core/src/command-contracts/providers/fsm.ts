@@ -1,5 +1,6 @@
 import { TABLES, businessTable } from "../../contracts";
 import { queryOne } from "../../db";
+import { confirmedScheduleConflictQuery } from "../../schedule";
 import { commandContractError } from "../errors";
 import { registerCommandEffectProvider } from "../registry";
 import { assertEffectCardinality } from "./cardinality";
@@ -173,6 +174,12 @@ registerCommandEffectProvider({
       "Service Visit creation request(s)",
     );
     const ts = envelope.occurredAt;
+    // An independent writer can reserve capacity after the dispatch precheck.
+    // A zero-row insert rolls back the whole command, including its assignment.
+    // A known conflict still follows the manual tentative workflow.
+    const overlap = confirmedScheduleConflictQuery(
+      envelope.workspaceId, input.resourceId, input.scheduledStart, input.scheduledEnd,
+    );
     return {
       recordCount: 1,
       statements: [
@@ -191,11 +198,12 @@ registerCommandEffectProvider({
         sql: `INSERT INTO ${TABLES.scheduleEntries}
               (id, workspace_id, subject_type, subject_id, resource_id, start_at, end_at,
                timezone, status, conflict_state, version, created_at, updated_at)
-              VALUES (?, ?, 'service_visit', ?, ?, ?, ?, 'UTC', ?, ?, 1, ?, ?)`,
+              SELECT ?, ?, 'service_visit', ?, ?, ?, ?, 'UTC', ?, ?, 1, ?, ?
+              WHERE ? = 'tentative' OR NOT EXISTS (${overlap.sql})`,
         args: [
           input.scheduleEntryId, envelope.workspaceId, input.visitId, input.resourceId,
           input.scheduledStart, input.scheduledEnd, input.scheduleStatus,
-          input.conflictState, ts, ts,
+          input.conflictState, ts, ts, input.scheduleStatus, ...overlap.args,
         ],
         expectedRowsAffected: 1,
         },

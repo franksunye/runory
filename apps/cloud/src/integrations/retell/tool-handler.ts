@@ -30,8 +30,12 @@ export async function handleRetellTool(request: NextRequest, tool: RetellTool) {
     const call = body.call && typeof body.call === "object" ? body.call as Record<string, unknown> : {};
     const providerCallId = String(input.providerCallId ?? input.call_id ?? call.call_id ?? body.call_id ?? "");
     if (!providerCallId) throw new Error("VOICE_CALL_FIELDS_REQUIRED");
+    if ((call.call_id && call.call_id !== providerCallId) || (call.agent_id && call.agent_id !== auth.providerResourceId)) {
+      throw new Error("VOICE_CALL_INVALID");
+    }
     input.providerCallId = providerCallId;
     const callerPhone = String(input.callerPhone ?? input.phone ?? "");
+    if (callerPhone) input.callerPhone = callerPhone;
     if (callerPhone) await upsertVoiceCall(auth.workspaceId, { providerCallId, callerPhone });
     const actor = { provider: "retell" as const, providerCallId, integrationPrincipalId: auth.principalId };
     let result: unknown;
@@ -43,7 +47,8 @@ export async function handleRetellTool(request: NextRequest, tool: RetellTool) {
         result = await previewServiceIntake(auth.workspaceId, input as unknown as ServiceIntakeInput);
         break;
       case "available-slots":
-        result = await getAvailableVoiceSlots(auth.workspaceId, input.from ? new Date(String(input.from)) : undefined, Number(input.count ?? 4));
+        result = await getAvailableVoiceSlots(auth.workspaceId, input.from ? new Date(String(input.from)) : undefined, Number(input.count ?? 2),
+          input as unknown as ServiceIntakeInput, actor);
         break;
       case "create-work-order":
         result = await createVoiceWorkOrder(auth.workspaceId, input as unknown as ServiceIntakeInput, actor, idempotencyKey(request, body, tool));
