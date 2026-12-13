@@ -5,7 +5,9 @@ from explore import render_explore
 
 STATIC = '/marketing/story-v1'
 REPO = 'https://github.com/franksunye/runory'
-TAG = 'self-host-preview-4263776cac8451c0bda3488a8d87406c6d120ab7'
+# Pin the published bundle, its guide and matching source examples together.
+PREVIEW_COMMIT = '636149ae839975e97141e68f48febe20a89b53ec'
+TAG = f'self-host-preview-{PREVIEW_COMMIT}'
 PREVIEW = f'{REPO}/releases/tag/{TAG}'
 INSTALL = f'{REPO}/releases/download/{TAG}/AGENT-INSTALL.md'
 FIGURES = {
@@ -19,7 +21,7 @@ UI = {
     'en': dict(
         lang='en', nav='Main navigation', skip='Skip to content', home='Runory home',
         menu='Menu', lang_label='Switch to Chinese', other='中文', other_lang='zh', nav_preview='Engineering preview',
-        demo='Explore live demo', demo_short='Try demo', template='Work order template',
+        demo='Explore live demo', demo_short='Try demo', template='Templates',
         links={'product':'Product', 'solutions':'Solutions', 'platform':'Platform', 'pricing':'Pricing', 'resources':'Resources'},
         title='Runory | Field service for AI agents', description='See how an AI agent uses Runory to match equipment and technicians, book a service visit and prepare a customer report for review.',
         headline=('Field service', 'for AI agents.'), intro='Runory gives agents a place to schedule visits and prepare customer reports. Your team can see what the agent checked, what it changed, and what needs your approval.',
@@ -38,7 +40,7 @@ UI = {
     'zh': dict(
         lang='zh-CN', nav='主导航', skip='跳到正文', home='Runory 首页',
         menu='菜单', lang_label='切换到英文', other='EN', other_lang='en', nav_preview='工程预览版',
-        demo='体验 Demo', template='维修工单模板',
+        demo='体验 Demo', template='服务模板',
         links={'product':'产品', 'solutions':'解决方案', 'platform':'平台', 'pricing':'价格', 'resources':'资源'},
         title='Runory｜给 AI Agent 用的现场服务工作台', description='看看 AI Agent 如何通过 Runory 核对设备、人员资质和排班，预约上门维修，并整理客户报告供负责人审核。',
         headline=('给 AI Agent 用的', '现场服务工作台。'), intro='Agent 在 Runory 里排上门时间、整理客户报告。团队随时可以打开界面，看它查了哪些资料、安排了什么，以及哪一步需要自己确认。',
@@ -106,7 +108,7 @@ def navlinks(lang, items, current=""):
     def marker(slug):
         if current == slug:
             return ' aria-current="page"'
-        if current.startswith(slug + "/") or (slug == "resources" and current.startswith(("templates/", "guides/"))):
+        if current.startswith(slug + "/") or (slug == "resources" and (current == "templates" or current.startswith(("templates/", "guides/")))):
             return ' aria-current="location"'
         return ""
     return ''.join(f'<a href="/{lang}/{slug}/"{marker(slug)}>{escape(label)}</a>' for slug, label in items)
@@ -176,7 +178,7 @@ def header(lang, suffix=""):
 def footer(lang):
     u = UI[lang]
     footerlinks = navlinks(lang, (
-        ('product', u['links']['product']), ('templates/repair-work-order', u['template']),
+        ('product', u['links']['product']), ('templates', u['template']),
         ('agent', u['agent']), ('docs', u['docs']), ('security', u['security']), ('open-source', u['opensource']),
     ))
     privacy = "Analytics settings" if lang == "en" else "统计设置"

@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 
 from homepage import STATIC, UI, footer, header
+from repairs import cloud_actions, url
 
 
 ASSETS = "/marketing/demo-v1"
@@ -88,9 +89,9 @@ def render(lang):
 <section data-panel>
 <p class="kicker">{t("Approved", "已审核")}</p>
 <h2 tabindex="-1">{t("Report ready for Maya", "给 Maya 的报告已就绪")}</h2>
-<p class="context">{t("This sample ends here. No message was sent.", "演示到此结束。未向任何人发送消息。")}</p>
+<p class="context">{t("No message was sent. Acme’s sample records stay in this demo.", "未发送任何消息。Acme 的示例数据只保留在演示中。")}</p>
 <dl>{location}{visit}{row(t("Technician", "技师"), "David Park")}{row(t("Approved by", "审核人"), "Alex Morgan")}</dl>
-<a class="button" href="/{lang}/templates/repair-work-order/">{t("Explore the work order template", "查看维修工单模板")} <span aria-hidden="true">→</span></a>
+{cloud_actions(lang, url(lang, "template"), t("View work order template", "查看维修工单模板"))}
 </section>
 </div></div></div>
 <p class="sample-note">{t("This guided demo uses fictional records. Your changes stay on this page and reset on reload.", "互动演示使用虚构数据，操作仅在当前页面生效，刷新即可重置。")}</p>

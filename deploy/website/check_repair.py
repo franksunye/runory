@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 from xml.etree import ElementTree
 
 from repair_copy import COPY
+from worksheets import FORM, REPORT
 from repairs import ORIGIN, PACK, PATHS, TEMPLATE
 
 
@@ -75,7 +76,7 @@ class RepairPage(HTMLParser):
 
 
 def verify_repair(site: Path):
-    if not {"solution", "template", "guide"} <= PATHS.keys():
+    if not {"solution", "template", "guide", "hub", "report"} <= PATHS.keys():
         raise ValueError("Missing a required repair route")
     urls = [node.text for node in ElementTree.parse(site / "sitemap.xml").findall(".//{*}loc")]
     if len(urls) != len(set(urls)):
@@ -109,6 +110,16 @@ def verify_repair(site: Path):
             descriptions.add(desc)
             if not any(isinstance(node, dict) and node.get("url") == page.url for node in page.schemas):
                 raise ValueError(f"Missing JSON-LD page URL at {path}")
+            if kind in ("template", "report"):
+                for marker in ("blank", "worksheet-title", "worksheet-fields"):
+                    if page.ids.count(marker) != 1:
+                        raise ValueError(f"Missing or duplicate worksheet #{marker} at {path}")
+            if kind in ("hub", "template", "report"):
+                required = {f"{ORIGIN}/{lang}/{PATHS[name]}/" for name in ("hub", "template", "report") if name != kind}
+                if not required <= page.links:
+                    raise ValueError(f"Missing related template at {path}")
+            if kind == "report" and not {FORM, REPORT} <= page.links:
+                raise ValueError(f"Missing service report sources at {path}")
             if kind == "template":
                 if not {TEMPLATE, PACK} <= page.links:
                     raise ValueError(f"Missing source manifests at {path}")

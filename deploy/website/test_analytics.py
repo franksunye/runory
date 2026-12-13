@@ -82,7 +82,7 @@ def launch(browser, width, *, gpc=False):
 def queue(page):
     calls = page.evaluate("() => (window.dataLayer || []).map(call => Array.from(call))")
     raw = json.dumps(calls, default=str).lower()
-    for marker in (PRIVATE, "order-1042", "wo-1042", "northline", "maya chen", "pt-204"):
+    for marker in (PRIVATE, "starter=repair", "order-1042", "wo-1042", "northline", "maya chen", "pt-204"):
         assert marker not in raw, (marker, calls)
     return calls
 
@@ -114,6 +114,16 @@ def check_routes(browser):
     assert len(tags) == len(urls) and len(set(tags)) == 1 and not errors, (tags, errors)
     page.context.close()
     print(f"Passed {len(urls)} localized routes")
+
+
+def check_cloud_link(page, lang, source, *prior):
+    href = f"{CLOUD}/{lang}/login?starter=repair"
+    # Prevent navigation at the window after the document listener runs. Keep the
+    # actual link and the event queue available for the rest of the journey.
+    page.evaluate("window.addEventListener('click', e => e.preventDefault(), {once: true})")
+    page.locator(f'a[href="{href}"]:visible').click()
+    event = events(page, *prior, "cloud_click")[-1]
+    assert event["page_location"] == f"{SITE}/{lang}/{source}/" and CLOUD not in json.dumps(event)
 
 
 def check_site(browser, lang, width):
@@ -157,6 +167,7 @@ def check_site(browser, lang, width):
     expect(page.locator('.prompts [role="status"]').first).to_have_text("Copied" if lang == "en" else "已复制指令")
     copied = events(page, "view_template", "copy_agent_prompt")[-1]
     assert copied["prompt_role"] == "owner", copied
+    check_cloud_link(page, lang, "templates/repair-work-order", "view_template", "copy_agent_prompt")
     with page.expect_console_message(lambda m: m.text == "test-event-demo_click"):
         page.locator(f'.try-links a[href="/{lang}/demo/"]').click()
     events(page, "demo_start")
@@ -181,6 +192,7 @@ def check_site(browser, lang, width):
     advance.click()
     expect(page.locator("[data-panel]").last).to_be_visible()
     events(page, "demo_tour_start", "demo_complete")
+    check_cloud_link(page, lang, "demo/tour", "demo_tour_start", "demo_complete")
     assert len(tags) == 6 and len(set(tags)) == 1, tags
 
     assert any(c["name"].startswith("_ga") for c in page.context.cookies())
@@ -191,6 +203,45 @@ def check_site(browser, lang, width):
     expect(accept).to_be_hidden()
     assert not queue(page) and len(tags) == 6, tags
     assert not errors, errors
+    page.context.close()
+
+
+def check_template_entry(browser):
+    page, tags, errors = launch(browser, 430)
+    start = CLOUD + "/en/login?starter=repair"
+    page.goto(SITE + "/en/templates/repair-work-order/")
+    page.locator(f'a[href="{start}"]:visible').click()
+    expect(page).to_have_url(start)
+    assert not tags and not queue(page)
+    page.goto(SITE + "/en/templates/")
+    page.locator("[data-runory-accept]").click()
+    events(page)
+    with page.expect_console_message(lambda m: m.text == "test-event-select_template"):
+        page.locator('a[href="/en/templates/field-service-report/"]').first.click()
+    events(page, "view_template")
+
+    page.locator(".worksheet [data-copy]").click()
+    expect(page.locator('.worksheet [role="status"]')).to_have_text("Blank form copied")
+    events(page, "view_template", "copy_blank_form")
+    page.evaluate("() => { window.print = () => undefined; }")
+    page.locator(".worksheet [data-print]").click()
+    events(page, "view_template", "copy_blank_form", "print_form_click")
+    page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error('blocked'); }; }")
+    page.locator(".worksheet [data-copy]").click()
+    expect(page.locator('.worksheet [role="status"]')).to_have_text("Copy the selected fields manually.")
+
+    # Keep a wrong locale, a lookalike host or any additional data out of the metric.
+    page.evaluate("""urls => {
+        const stop = event => event.preventDefault();
+        window.addEventListener("click", stop);
+        const link = document.body.appendChild(document.createElement("a"));
+        for (const href of urls) { link.href = href; link.click(); }
+        link.remove();
+        window.removeEventListener("click", stop);
+    }""", [start.replace("/en/", "/zh/"), start.replace(".app/", ".app.invalid/"),
+           start + "&email=" + PRIVATE, start + "#" + PRIVATE, CLOUD + "/en/login"])
+    events(page, "view_template", "copy_blank_form", "print_form_click")
+    assert len(tags) == 2 and not errors, (tags, errors)
     page.context.close()
 
 
@@ -258,6 +309,7 @@ if __name__ == "__main__":
             for screen in (390, 430, 1440):
                 check_site(chromium, locale, screen)
                 print(f"Passed {locale} at {screen}px")
+        check_template_entry(chromium)
         check_deep_link(chromium)
         check_isolation(chromium)
         check_routes(chromium)

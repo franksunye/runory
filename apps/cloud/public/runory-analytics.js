@@ -13,8 +13,9 @@
   const disableKey = "ga-disable-" + id;
   const events = new Set(site ? [
     "view_solution", "view_template", "view_guide", "copy_agent_prompt",
+    "copy_blank_form", "print_form_click",
     "demo_start", "demo_view_work_order", "demo_complete", "demo_tour_start",
-    "demo_click", "select_template", "download_release", "view_release",
+    "demo_click", "cloud_click", "select_template", "download_release", "view_release",
   ] : ["sign_up", "login", "workspace_created", "template_installed", "first_visit_scheduled"]);
 
   // Never relay a raw route, query, fragment, page title or arbitrary referrer.
@@ -33,6 +34,11 @@
     "resources/crm-sales-fsm-operating-loop", "resources/fsm-pilot-in-1-2-weeks",
     "docs", "packs", "open-source", "security",
   ]);
+  // These routes exist only in the public website export.
+  if (site) {
+    published.add("templates");
+    published.add("templates/field-service-report");
+  }
   const sources = new Set([
     "www.google.com", "google.com", "www.google.co.uk", "www.google.ca", "www.google.com.au",
     "www.bing.com", "bing.com", "duckduckgo.com", "search.yahoo.com", "www.baidu.com",

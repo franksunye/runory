@@ -2,13 +2,14 @@
 from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import tempfile
 from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from homepage import FIGURES, STATIC, UI, render
+from homepage import FIGURES, INSTALL, PREVIEW, PREVIEW_COMMIT, REPO, STATIC, TAG, UI, render
 from repairs import ORIGIN, write_repairs
 from check_repair import RepairPage, verify_repair
 from site_pages import write_content
@@ -100,7 +101,30 @@ class Page(HTMLParser):
                 self.references.add(entry.split()[0])
 
 
+def verify_preview_links(links, source, *, entry=False):
+    """The archive, guide and repair examples belong to one published release."""
+    if entry and not {PREVIEW, INSTALL} <= links:
+        raise ValueError(f"Missing matching engineering preview and guide at {source}")
+    sources = (f"{REPO}/blob/{PREVIEW_COMMIT}/", f"{REPO}/blob/{TAG}/")
+    for link in links:
+        path = urlsplit(link).path
+        if "self-host-preview-" in path and TAG not in path.split("/"):
+            raise ValueError(f"Mismatched self-hosted release at {source}: {link}")
+        if path.endswith("/AGENT-INSTALL.md") and link != INSTALL:
+            raise ValueError(f"Use the bundled guide at {source}: {link}")
+        if path.endswith(("/packs/fsm-pack/manifest.yaml", "/packs/sales-quote-pack/manifest.yaml",
+                          "/templates/small-business-field-service/manifest.yaml")):
+            if not any(link.startswith(prefix + "catalog/") for prefix in sources):
+                raise ValueError(f"Mismatched preview manifest at {source}: {link}")
+        if link.endswith("#repair-assembly-examples") and not link.startswith(sources):
+            raise ValueError(f"Mismatched MCP examples at {source}: {link}")
+
+
 def verify_site(site):
+    if not re.fullmatch(r"[0-9a-f]{40}", PREVIEW_COMMIT):
+        raise ValueError("Pin the full source commit of a published self-hosted preview")
+    discovery = (site / "llms.txt").read_text(encoding="utf-8")
+    verify_preview_links(set(re.findall(r"\]\(([^)]+)\)", discovery)), "llms.txt", entry=True)
     redirects = {line.split()[0] for line in (site / "_redirects").read_text().splitlines()
                  if line.strip() and not line.startswith("#")}
     urls = {e.text for e in ElementTree.parse(site / "sitemap.xml").findall(".//{*}loc")}
@@ -134,6 +158,7 @@ def verify_site(site):
             raise ValueError(f"Missing article metadata at {url}")
         page = Page()
         page.feed((site / route.lstrip("/") / "index.html").read_text(encoding="utf-8"))
+        verify_preview_links(page.references, url, entry=route in (f"/{locale}/", f"/{locale}/docs/"))
         if page.canonical != url or page.language != UI[locale]["lang"]:
             raise ValueError(f"Incorrect language or canonical at {url}")
         if route == f"/{locale}/" and page.slides != list(FIGURES):

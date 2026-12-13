@@ -1,6 +1,8 @@
 // The shared tag owns consent, page views and all outgoing fields. Never send
 // a clicked URL, a search/filter term, a hash or the contents of a record.
 (() => {
+  const cloud = "https://runory.vercel.app";
+  const locale = /^\/(en|zh)\//.exec(location.pathname)?.[1];
   const path = location.pathname.replace(/^\/(?:en|zh)\//, "");
   const view = /^solutions\/[^/]+\/$/.test(path) ? "view_solution"
     : /^templates\/[^/]+\/$/.test(path) ? "view_template"
@@ -21,6 +23,9 @@
       } else if (/^\/(?:en|zh)\/templates\/[^/]+\/$/.test(link.pathname)) {
         window.runoryTrack?.("select_template");
       }
+    } else if (locale && link.href === `${cloud}/${locale}/login?starter=repair`) {
+      // Count only the approved repair link. A click does not confirm a registration.
+      window.runoryTrack?.("cloud_click");
     } else if (link.origin === "https://github.com") {
       if (/^\/franksunye\/runory\/releases\/download\/[^/]+\/[^/]+$/.test(link.pathname)) {
         window.runoryTrack?.("download_release");

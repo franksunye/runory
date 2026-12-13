@@ -37,6 +37,9 @@ button { background: none; }
 .language { display: grid; min-width: 44px; min-height: 44px; place-items: center; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 9px 18px; border-radius: 30px; color: #fff; background: var(--ink); font-weight: 560; }
 .button:hover { background: #514557; }
+.cloud-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 20px; font-size: 15px; font-weight: 550; }
+.cloud-actions a:not(.button) { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: .3em; }
+.cloud-note { display: block; margin-top: 10px; max-width: 64ch; text-wrap: balance; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .button .external-icon, .text-action span { font-family: Arial, sans-serif; font-weight: 400; }
 .mobile-nav { display: none; }
 .hero { padding-block: clamp(54px, 5.1vw, 90px) clamp(52px, 4.4vw, 80px); display: grid; grid-template-columns: 1.28fr .72fr; gap: clamp(32px, 7vw, 96px); align-items: end; }

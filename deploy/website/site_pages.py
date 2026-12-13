@@ -7,7 +7,7 @@ import discovery_pages
 import editorial_pages
 import trust_pages
 from homepage import STATIC, UI, header, footer
-from repairs import metadata, PATHS
+from repairs import metadata
 
 
 def render(lang, slug, page):
@@ -64,9 +64,3 @@ def write_content(site):
 <link rel="stylesheet" href="{STATIC}/home.css"><link rel="stylesheet" href="{STATIC}/content.css"></head>
 <body><main class="content wrap"><div class="opening"><h1>{title}</h1>
 <div class="action-links"><a href="/en/">Runory in English</a><a href="/zh/" lang="zh-CN">中文官网</a></div></div></main></body></html>''', encoding="utf-8")
-
-    with (site / "_redirects").open("a", encoding="utf-8") as rules:
-        for prefix, lang in (("", "en"), ("/en", "en"), ("/zh", "zh")):
-            for suffix in ("", "/"):
-                # This alias may become a collection as the catalog grows.
-                rules.write(f"{prefix}/templates{suffix} /{lang}/{PATHS['template']}/ 302\n")

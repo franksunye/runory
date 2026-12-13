@@ -7,19 +7,23 @@ import re
 import shutil
 from xml.etree import ElementTree as ET
 
-from homepage import INSTALL, REPO, STATIC, UI, header, footer
+from homepage import INSTALL, PREVIEW, PREVIEW_COMMIT, REPO, STATIC, UI, header, footer
+from agent_index import write_agent_index
 from repair_copy import COPY
 from repair_guide import GUIDE
+import worksheets
 
 ORIGIN = "https://getrunory.com"
 PATHS = {
     "solution": "solutions/repair-job-management",
     "template": "templates/repair-work-order",
+    "hub": "templates",
+    "report": "templates/field-service-report",
     "guide": "guides/assemble-repair-software-with-ai",
 }
-EXAMPLES = f"{REPO}/blob/85e09f720a03b1ebeaf546c194db1452099e8067/docs/mcp-skill-usage.md#repair-assembly-examples"
-TEMPLATE = f"{REPO}/blob/main/catalog/templates/small-business-field-service/manifest.yaml"
-PACK = f"{REPO}/blob/main/catalog/packs/fsm-pack/manifest.yaml"
+EXAMPLES = f"{REPO}/blob/{PREVIEW_COMMIT}/docs/mcp-skill-usage.md#repair-assembly-examples"
+TEMPLATE = f"{REPO}/blob/{PREVIEW_COMMIT}/catalog/templates/small-business-field-service/manifest.yaml"
+PACK = f"{REPO}/blob/{PREVIEW_COMMIT}/catalog/packs/fsm-pack/manifest.yaml"
 ASSETS = "/marketing/repairs-v1"
 
 
@@ -28,7 +32,7 @@ def url(lang, key):
 
 
 def pages(lang):
-    return {**COPY[lang], "guide": GUIDE[lang]}
+    return {**COPY[lang], "guide": GUIDE[lang], **worksheets.pages(lang)}
 
 
 def rich(value):
@@ -114,6 +118,8 @@ def catalog_sources(lang):
     )
     return f"""<section><h2>{'How the template works' if en else '模板和业务包分别提供什么？'}</h2><div>
 <p>{scope}</p>
+<div class="actions"><a href="{url(lang, 'solution')}">{'Repair workflow' if en else '维修流程'}</a>
+<a href="{url(lang, 'guide')}">{'AI setup guide' if en else 'AI 搭建指南'}</a></div>
 <div class="actions"><a href="{TEMPLATE}">small-business-field-service@1.0.0 <span class="external-icon" aria-hidden="true"></span></a>
 <a href="{PACK}">fsm-pack@1.2.0 <span class="external-icon" aria-hidden="true"></span></a></div>
 </div></section>"""
@@ -133,34 +139,46 @@ def evaluation(lang, page):
 <div>{''.join(cards)}</div></section><script defer src="{ASSETS}/copy.js"></script>"""
 
 
-def render(lang, key):
+def cloud_actions(lang, secondary, label):
+    """Start the repair flow in Cloud without transferring any sample data."""
     en = lang == "en"
-    data = pages(lang)
-    page = data[key]
-    links = "".join(
-        f'<a href="{url(lang, name)}"'+ (' aria-current="page"' if name == key else '') +
-        f'>{escape(content["label"])}</a>' for name, content in data.items()
-    )
-    steps = "".join(
-        f'<li><h2>{escape(name)}</h2><p>{rich(body)}</p></li>' for name, body in page["steps"]
-    )
-    sections = "".join(
-        f'<section><h2>{escape(name)}</h2><p>{rich(body)}</p></section>' for name, body in page["sections"]
-    )
+    sign_in = f"https://runory.vercel.app/{lang}/login?starter=repair"
+    note = ("Early access · Sign in by email, then apply the Field Service starter."
+            if en else "早期体验 · 邮箱验证后，在工作区启用 Field Service 模板。")
+    return f"""<div class="cloud-actions">
+<a class="button" href="{sign_in}" referrerpolicy="strict-origin" rel="nofollow">{'Set up in Runory Cloud' if en else '进入 Runory Cloud'} <span aria-hidden="true">→</span></a>
+<a href="{escape(secondary)}">{escape(label)}</a></div>
+<small class="cloud-note">{note}</small>"""
+
+
+def lead_actions(lang, key, data):
+    en = lang == "en"
+    if key == "template":
+        return cloud_actions(lang, "#blank", "Blank form ↓" if en else "获取空白工单 ↓")
     primary, caption = {
         "solution": (url(lang, "template"), "View template" if en else "查看维修工单模板"),
-        "template": ("#evaluation-brief", "Choose an AI brief" if en else "选择 AI 配置指令"),
         "guide": (url(lang, "template") + "#evaluation-brief", "Get AI briefs" if en else "获取示例指令"),
     }[key]
     secondary = "guide" if key != "guide" else "solution"
     secondary_text = "Repair workflow" if en and key == "guide" else data[secondary]["label"]
-    help_text = (
-        "The public engineering preview runs on Linux amd64 with Docker Compose and local storage. "
-        "These examples describe the source version. Check the tools in your release before starting."
-        if en else
-        "公开工程预览版使用 Linux amd64、Docker Compose 和本地存储。示例基于源码版本，请先核对所安装版本提供的工具。"
+    return f"""<div class="actions"><a class="button" href="{primary}">{caption} <span aria-hidden="true">→</span></a>
+<a href="{url(lang, secondary)}">{escape(secondary_text)}</a></div>"""
+
+
+def render(lang, key):
+    en = lang == "en"
+    data = pages(lang)
+    page = data[key]
+    if key in ("hub", "template", "report"):
+        related = {"hub": "All templates" if en else "全部模板", "template": "Work order" if en else "维修工单",
+                   "report": "Service report" if en else "服务报告"}
+    else:
+        related = {name: data[name]["label"] for name in ("solution", "template", "guide")}
+    links = "".join(
+        f'<a href="{url(lang, name)}"'+ (' aria-current="page"' if name == key else '') +
+        f'>{escape(label)}</a>' for name, label in related.items()
     )
-    return f"""<!doctype html>
+    opening = f"""<!doctype html>
 <html lang="{UI[lang]['lang']}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {metadata(lang, PATHS[key], page)}
@@ -169,16 +187,32 @@ def render(lang, key):
 {header(lang, PATHS[key] + '/')}
 <main id="main" class="repair wrap">
 <nav class="related" aria-label="{'Repair workflow' if en else '维修流程'}">{links}</nav>
-<div class="lead"><div><h1>{escape(page['heading'])}</h1><p>{rich(page['intro'])}</p>
-<div class="actions"><a class="button" href="{primary}">{caption} <span aria-hidden="true">→</span></a>
-<a href="{url(lang, secondary)}">{escape(secondary_text)}</a></div></div>
+"""
+    if key in ("hub", "report"):
+        body = worksheets.collection(lang, PATHS) if key == "hub" else worksheets.field_report(lang, PATHS, ASSETS)
+        return f"{opening}{body}</main>{footer(lang)}</body></html>"
+    steps = "".join(
+        f'<li><h2>{escape(name)}</h2><p>{rich(body)}</p></li>' for name, body in page["steps"]
+    )
+    sections = "".join(
+        f'<section><h2>{escape(name)}</h2><p>{rich(body)}</p></section>' for name, body in page["sections"]
+    )
+    help_text = (
+        "Use the engineering preview on one private Linux amd64 host with Docker Compose and local storage. "
+        "The guide and MCP examples match this release. Check your installed tools before proceeding."
+        if en else
+        "工程预览版在单台 Linux amd64 主机上使用 Docker Compose 和本地存储。安装指南与 MCP 示例均对应此版本。开始前，请核对实际安装的工具。"
+    )
+    return opening + f"""<div class="lead"><div><h1>{escape(page['heading'])}</h1><p>{rich(page['intro'])}</p>
+{lead_actions(lang, key, data)}</div>
 {sample(lang)}</div>
 <ol class="steps">{steps}</ol>
+{worksheets.worksheet(lang, key, ASSETS) if key == 'template' else ''}
 {demo_links(lang)}
 {evaluation(lang, page) if key == 'template' else ''}
 <div class="explanation">{catalog_sources(lang) if key == 'template' else ''}{sections}</div>
 <section class="sources"><h2>{'Check your release' if en else '核对可用版本'}</h2><p>{help_text}</p>
-<div class="actions"><a class="button" href="{REPO}/releases">{'View releases' if en else '查看发布版本'}</a>
+<div class="actions"><a class="button" href="{PREVIEW}">{'View the preview' if en else '查看预览版'}</a>
 <a href="{INSTALL}">{'Installation guide' if en else '安装指南'}</a>
 <a href="{EXAMPLES}">{'MCP examples' if en else 'MCP 示例'}</a></div></section>
 </main>{footer(lang)}</body></html>"""
@@ -188,7 +222,7 @@ def write_repairs(site):
     source = Path(__file__).resolve().parent / "static"
     assets = site / ASSETS.lstrip("/")
     assets.mkdir(parents=True)
-    for name in ("copy.js", "repair.css"):
+    for name in ("copy.js", "repair.css", "worksheet.js"):
         shutil.copyfile(source / name, assets / name)
 
     sitemap = site / "sitemap.xml"
@@ -196,22 +230,21 @@ def write_repairs(site):
     ET.register_namespace("", namespace)
     tree = ET.parse(sitemap)
     redirects = []
-    discovery = ["", "## Repair work orders and scheduling", "",
-                 "Source examples use stdio MCP. Check the release and tool schemas before applying changes.", ""]
+    discovery = []
     for key, slug in PATHS.items():
         for lang in UI:
             path = url(lang, key)
             dest = site / path.lstrip("/")
-            dest.mkdir(parents=True)
+            dest.mkdir(parents=True, exist_ok=True)
             (dest / "index.html").write_text(render(lang, key), encoding="utf-8")
             entry = ET.SubElement(tree.getroot(), f"{{{namespace}}}url")
             ET.SubElement(entry, f"{{{namespace}}}loc").text = ORIGIN + path
             redirects.append(f"{path[:-1]} {path} 308")
-            discovery.append(f"- [{pages(lang)[key]['label']}]({ORIGIN}{path})")
+            page = pages(lang)[key]
+            discovery.append(f"- [{page['label']}]({ORIGIN}{path}) — {page['description']}")
         for source_path in (f"/{slug}", f"/{slug}/"):
             redirects.append(f"{source_path} {url('en', key)} 308")
-    discovery.append(f"- [Versioned MCP examples]({EXAMPLES})")
     tree.write(sitemap, encoding="utf-8", xml_declaration=True)
-    for name, lines in (("_redirects", redirects), ("llms.txt", discovery)):
-        with (site / name).open("a", encoding="utf-8") as out:
-            out.write("\n" + "\n".join(lines) + "\n")
+    write_agent_index(site, ORIGIN, discovery, EXAMPLES)
+    with (site / "_redirects").open("a", encoding="utf-8") as out:
+        out.write("\n" + "\n".join(redirects) + "\n")
