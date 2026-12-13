@@ -29,6 +29,8 @@ The dashboard is composed from the installed pack's widget layout. Each pack dec
 - **lists** — record lists (recent companies, today's schedule, pending approvals).
 - **activity** — the platform business activity feed.
 
+Dashboard totals and activity reflect your business permissions and record access. If no customers are visible, check **My Work** for assigned visits or ask your workspace administrator to review your role.
+
 When no pack is installed the dashboard shows empty-state guidance and next-step prompts. After loading demo data, the dashboard reflects the sample records immediately.
 
 In the Field Service starter, **Add customer** and **Add site** return you to setup when you save. You can also choose **Cancel** or **Back** from any step to return to setup without saving.

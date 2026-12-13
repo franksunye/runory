@@ -188,14 +188,14 @@ export default function DashboardPage() {
   // When layout changes (initial load, 30s refresh, install, manual refresh),
   // batch-fetch all widget data.
   useEffect(() => {
-    if (!hasPack || layout.length === 0) {
+    if (!hasPack || !hasData || layout.length === 0) {
       setWidgetDataMap({});
       setWidgetErrorMap({});
       setWidgetsLoading(false);
       return;
     }
     void loadWidgetData(layout);
-  }, [layout, hasPack, loadWidgetData]);
+  }, [layout, hasPack, hasData, loadWidgetData]);
 
   const handleInstallPack = async () => {
     setInstalling(true); setError(null);
@@ -274,7 +274,20 @@ export default function DashboardPage() {
 
   // An empty company read may reflect the new member's visibility. Only a
   // manager of an installed CRM Lite pack can use this sample-data action.
-  if (!hasData && navigationData?.canManage && navigationData.packs.some(p => p.packId === CRM_LITE_PACK_ID)) {
+  if (!hasData && !(navigationData?.canManage && navigationData.packs.some(p => p.packId === CRM_LITE_PACK_ID))) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-3xl font-bold tracking-tight text-slate-950">{t("dashboard.title")}</h1>
+        <div className="app-card p-8">
+          <p className="text-sm leading-6 text-slate-600">{t("dashboard.memberStart")}</p>
+          {navigationData?.platformSurfaces.includes("my_work") && (
+            <Link className="app-button-primary mt-4" href={`/w/${workspaceId}/my-work`}>{t("workspace.nav.myWork")}</Link>
+          )}
+        </div>
+      </div>
+    );
+  }
+  if (!hasData) {
     return (
       <div className="space-y-6">
         <header>

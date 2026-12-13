@@ -583,7 +583,7 @@ server.registerTool(
   {
     title: "Search Audit Events",
     description:
-      "Search the workspace audit trail by action, actor, entity type, and pagination. Returns raw audit events with full detail. Use this to investigate who changed what and when.",
+      "Search the workspace audit trail by action, actor, entity type, and pagination. Workspace administrators receive full details. Members receive event metadata for records they can currently read. Use this to investigate who changed what and when.",
     inputSchema: {
       ...workspaceIdSchema,
       action: z.string().optional().describe("Filter by audit action type (e.g., 'extension.apply', 'record.create')"),

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import {
   resolveWidgetsBatch,
+  workspaceReadScope,
   type WidgetBatchRequestItem,
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
@@ -33,7 +34,7 @@ export async function POST(
     // Cap batch size to prevent abuse.
     const capped = items.slice(0, 50);
 
-    const results = await resolveWidgetsBatch(workspaceId, capped);
+    const results = await resolveWidgetsBatch(workspaceId, capped, await workspaceReadScope(workspaceId, ctx));
 
     return successResponse({ results }, 200, ctx.requestId);
   } catch (e) {

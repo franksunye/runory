@@ -200,7 +200,7 @@ Customer-facing service reports require a human session to create or modify thro
 | Tool | What it does |
 | --- | --- |
 | `agent_operation.history` | List the history of governed agent operations (extension applies and rollbacks) with actor, action, and timestamp |
-| `audit.search` | Search the workspace audit trail by action, actor, entity type, and pagination |
+| `audit.search` | Search by action, actor, entity type and page. Workspace administrators see the full audit trail. Members see event metadata for records they can currently read. |
 
 #### Record CRUD
 
@@ -223,7 +223,7 @@ The flow is identical to the in-product Customize page — MCP tools wrap the sa
 4. extension.apply            → apply (writes audit + rollback point)
 5. extension.list             → confirm the new extension version
 6. agent_operation.history    → inspect the operation trail
-7. audit.search               → inspect the raw audit event
+7. audit.search               → inspect the event with an authorized administrator
 ```
 
 ### Extension Plan shape

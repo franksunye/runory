@@ -5,7 +5,7 @@
     "../../../apps/cloud/src/app/globals.css": "49d5f43d4a39ebb4521cd738c024479d691fc97a9185103eebddd5cfa511d16f",
     "../../../apps/cloud/src/app/w/[workspaceId]/[objectKey]/[id]/page.tsx": "8773297d9c1167a656b2fb14fb639c224414f5a297bb3336b902c83a679f175f",
     "../../../apps/cloud/src/app/w/[workspaceId]/[objectKey]/page.tsx": "0630d75fcb8df97eec72ddfd7e03cd30823dc5208e1418675bcea12cf0ae6a56",
-    "../../../apps/cloud/src/app/w/[workspaceId]/dashboard/page.tsx": "6a112855488149d10cc88c14063cc91fa6cb44929e8879a595e40f3476a40a83",
+    "../../../apps/cloud/src/app/w/[workspaceId]/dashboard/page.tsx": "3af77edbaf94e92cc6865b7c89c88c611621a33c97bceb173cbef44db949feac",
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/AppointmentDetails.tsx": "b4d224d90b550769bda4ab1fb6eb0c27ed1303a5d4e8dc51d25c0fcf62652ad9",
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/CalendarDayGrid.tsx": "edf04dc7c4dc1530ce90e465a29e1a87f255ae89161ebd0eefd07751d025b65a",
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/PlanningAgenda.tsx": "720b04ae98d27795a5086e4c5b9754678c4339af170814f6ac98d4eb0dd6a461",
@@ -65,7 +65,7 @@
     "../../../apps/cloud/src/components/widgets/WidgetRenderer.tsx": "edc0c7f924308bfc46db33cf217565052331f672379ccc7e029bf7fddb251e0f",
     "../../../apps/cloud/src/i18n/config.ts": "6c6486e138b1c442a8661048f421a994eeab49d56769a2ba34c401ee415f664b",
     "../../../apps/cloud/src/i18n/locale-provider.tsx": "e482797e9586db8f78fddea370acf4ea2390c2b263895a05e2d73a80de5b468c",
-    "../../../apps/cloud/src/i18n/messages.ts": "f6d78b53738a0c0a8b979341d20590390fcd862065e3d32d309986bb1db5b145",
+    "../../../apps/cloud/src/i18n/messages.ts": "fd3c478aad48be3621c171b8b76a0c32ca0b0faefc5c48e30caca750454ddb29",
     "../../../apps/cloud/src/lib/activity-display.ts": "e32f60a8cb0750437ab9b2a3070dd0043b55e051104ca2af6d6e77f4467a9d81",
     "../../../apps/cloud/src/lib/business-record-context.ts": "bb41280a10c31ffd013b89dd6b7011d0886acbc99bb6de67973e8c4bb18a3695",
     "../../../apps/cloud/src/lib/command-icons.tsx": "42ab24845025d808b81753498714b56b82f13f027b1224675c4559f55d3ad735",
@@ -100,7 +100,7 @@
     "workspace.tsx": "42460378ee74ac798a480dac2aa86a86865881222cbe778ff67f008c72a66c56"
   },
   "assets": {
-    "workspace.js": "8baf32b28e7375b69ac81ae40e25be1d7e075b45d7cfa7793fcba79a760ab321",
+    "workspace.js": "d8c3f1f073176ba8611c28a72a0fea07dbca3400710b98be54727f94b3541d9c",
     "workspace.css": "90559d4c274784acf3c1f14bbe525c0fcfd227da875849daf45e3f545f9e509b"
   }
 }
