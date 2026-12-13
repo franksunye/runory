@@ -153,19 +153,21 @@
     window[disableKey] = false;
     qa = qaSession();
     window.dataLayer = window.dataLayer || [];
-    if (!installed) {
-      gtag("consent", "default", denied);
-      gtag("js", new Date());
-    }
+    if (!installed) gtag("consent", "default", denied);
     gtag("consent", "update", { ...denied, analytics_storage: "granted" });
     if (!installed) {
-      // Override defaults at config time too, including for GA session events.
-      gtag("config", id, {
+      // The Google container can initialize its destination on the js command.
+      // Apply the same safe defaults globally BEFORE js and per destination.
+      // config alone is too late to suppress a raw automatic first page view.
+      const settings = {
         ...page(), send_page_view: false, allow_google_signals: false,
         allow_ad_personalization_signals: false, cookie_domain: "none",
         cookie_flags: "SameSite=Lax;Secure", cookie_expires: 15552000, cookie_update: false,
         ...(qa ? { traffic_type: "internal", debug_mode: true } : {}),
-      });
+      };
+      gtag("set", settings);
+      gtag("js", new Date());
+      gtag("config", id, settings);
       const tag = document.createElement("script");
       tag.async = true;
       tag.referrerPolicy = "no-referrer";

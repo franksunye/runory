@@ -111,6 +111,23 @@ describe("shared Runory analytics tag", () => {
     expect(tab.events().map(e => e[1])).toEqual(["page_view"]);
   });
 
+  it("sets redacted global defaults before the Google container can auto-configure", () => {
+    const tab = simulate(cloud + "/w/private-org/work-orders/private-id?key=private-token", {
+      ...grant, referrer: "https://chatgpt.com/c/private-conversation",
+    });
+    const calls = tab.calls();
+    expect(calls.slice(0, 5).map(c => c[0])).toEqual(["consent", "consent", "set", "js", "config"]);
+    expect(calls[1]).toMatchObject(["consent", "update", { analytics_storage: "granted", ad_storage: "denied" }]);
+    expect(calls[2][1]).toEqual(calls[4][2]);
+    expect(calls[2][1]).toMatchObject({
+      send_page_view: false, page_title: "Runory | workspace",
+      page_location: cloud + "/workspace/", page_referrer: "https://chatgpt.com/",
+      allow_google_signals: false, allow_ad_personalization_signals: false,
+    });
+    expect(JSON.stringify(calls)).not.toContain("private-");
+    expect(tab.events().map(e => e[1])).toEqual(["page_view"]);
+  });
+
   it("normalizes all published routes and drops unknown event fields, titles, queries and fragments", () => {
     for (const route of [...PUBLIC_MARKETING_PATHS, "/demo", "/demo/tour"]) {
       const url = site + "/zh" + route + "/";
