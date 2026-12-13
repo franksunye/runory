@@ -37,6 +37,34 @@ test("both projects run every scenario once, including new tests in existing fil
   }
 });
 
+test("grouped runs require the exact case list and both projects for every ID", () => {
+  const discovery = report(projects[0]);
+  const specs = discovery.suites.flatMap(suite => suite.suites[0].specs);
+  for (const spec of specs) {
+    spec.tests.push({ ...spec.tests[0], projectName: projects[1] });
+  }
+  const plan = partition(discovery);
+  assert.deepEqual(Object.keys(plan), groups);
+  const expected = Object.values(plan).flat();
+  assert.equal(expected.length, specs.length);
+  const verify = () => checkResults(expected, discovery);
+  verify();
+  const tests = specs[0].tests;
+  const mobile = tests.pop();
+  assert.throws(() => partition(discovery), /projects/);
+  assert.throws(verify, /projects/);
+  tests.push(tests[0]);
+  assert.throws(verify, /projects/);
+  tests[1] = mobile;
+  assert.throws(() => partition(discovery, projects[0]), /projects/);
+  mobile.results = [{ status: "skipped" }];
+  assert.throws(verify, /No passing result for mobile-chromium/);
+  mobile.results = [{ status: "failed" }, { status: "passed" }];
+  verify();
+  tests[0].results = [];
+  assert.throws(verify, /No passing result for desktop-chromium/);
+});
+
 test("an unassigned file, missing test, empty group or wrong device fails discovery", () => {
   const project = projects[0];
   const discovery = report(project);

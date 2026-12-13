@@ -72,9 +72,11 @@ node --import tsx scripts/verify-connect-http.mts --report=../../artifacts/conne
 
 所有 PR 保留完整软件包测试、核心测试、生产构建、类型检查和依赖审计。[选组规则](../../scripts/plan-release.mjs) 使用 PR 合并结果和确切基线的差异，记录范围及组名。精简的 PR 结果不能用作发布凭证。主线和手动发布必须对应同一提交的全量结果。测试使用本地合成数据，不覆盖真实模型推理、设备或外部供应商。
 
-CI 为每个主线提交单独排队，PR 更新可以取消同一 PR 的旧检查。全量时桌面和手机各按历史耗时分成 8 组。每组使用独立的 Next.js 开发服务器（Turbopack）、数据库和上传目录，运行完整的 Connect HTTP、G1 和恢复演练，再运行分配的浏览器场景。软件包测试逐个运行，核心测试最多同时运行两组，为耗时更长的浏览器测试预留并发名额。生产构建保持原有配置。Release Gate 要求计划内每一组和原有检查均成功。目标是从触发工作流到最终检查通过少于 10 分钟，计时包括排队，保留原有超时和重试策略。
+CI 为每个主线提交单独排队，PR 更新可以取消同一 PR 的旧检查。全量检查分成 8 个浏览器组，每组有独立的 Next.js 开发服务器（Turbopack）、临时数据库和上传目录。每组运行一次 Connect HTTP、G1 和恢复演练。与完整本地验证一致，组内桌面和手机两个项目串行运行，使用各自的浏览器上下文，共用本组服务与合成数据。场景自行创建业务记录，绑定验证读取同组 G1 的结果。
 
-本地不设置分组变量时，`corepack pnpm verify:release:local` 仍运行完整套件。单组复现示例为 `RUNORY_BROWSER_PROJECT=desktop-chromium RUNORY_BROWSER_GROUP=invoice-access corepack pnpm verify:release:local`。每组产物 `local-release-evidence-<browser>-<group>` 包含同一设备的完整分组清单 `journey-plan.json` 和该组的实际报告。排查时比较测试 ID，重试记录在原 ID 下。任何缺失、重复、跳过或未通过的场景都会阻止发布。
+四个软件包在同一运行器上逐个启动独立测试进程。核心测试的 4 个分片分别使用独立数据库，按 4 和 1、3 和 2 配对，两台运行器各自顺序执行。单包或单分片失败时继续收集其余结果，失败仍会阻止放行。全量 Release Gate 由 28 个任务减为 15 个，生产构建、依赖审计和浏览器重试策略保持不变。目标是从触发工作流到最终检查通过少于 10 分钟，计时包括排队。
+
+本地不设置分组变量时，`corepack pnpm verify:release:local` 仍运行完整套件。用 `RUNORY_BROWSER_GROUP=invoice-access corepack pnpm verify:release:local` 复现单组双端检查，另加 `RUNORY_BROWSER_PROJECT=desktop-chromium` 可单独诊断桌面端。每组产物 `local-release-evidence-both-<group>` 包含完整分组清单 `journey-plan.json` 和实际报告。按测试 ID 与项目名核对，每个用例在两个项目中均须各出现一次且通过。重试记录在对应项目的同一 ID 下。任何缺失、重复、跳过或未通过的场景都会阻止发布。
 
 在 [浏览器分组配置](../../scripts/release-journeys.mjs) 中维护归属和各文件最低用例数。现有文件新增用例自动纳入，新文件需要指定分组。新增独立回归入口时同步更新发现过滤器和[覆盖测试](../../scripts/release-journeys.test.mjs)。同组测试串行执行，跨组不能依赖别组产生的数据。
 

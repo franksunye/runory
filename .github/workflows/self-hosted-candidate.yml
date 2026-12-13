@@ -111,11 +111,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Fixed, verified first upgrade baseline. Reconstruct the same source
-          # if the short-lived original artifact is no longer available.
-          prior=992994d8d34ff8986d1009794d23e6c4a984d60e
-          prior_run=45361187619
-          prior_artifact=14904098913
+          # Tested main candidate on the current 58-migration catalog line.
+          # This is not an upgrade claim for the older public B1 preview.
+          prior=6c03e36faf145e92d9a56084730b9de27267c1d7
+          prior_run=49053600098
+          prior_artifact=16650374195
           git fetch --no-tags --depth=1 origin "$prior"
           # A fresh install candidate may still be built when later work
           # changes schema or Catalog. Never present such a run as upgrade PASS.
@@ -132,7 +132,12 @@ jobs:
           mkdir -p "$artifact"
           expired="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior_artifact" --jq '.expired' 2>/dev/null || printf unknown)"
           if [[ "$expired" == false ]]; then
-            test "$(gh run view "$prior_run" --json conclusion --jq .conclusion)" = success
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prior_run" |
+              jq -e --arg sha "$prior" '.head_sha==$sha and .head_branch=="main" and .conclusion=="success"
+                and .path==".github/workflows/self-hosted-candidate.yml"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$prior_artifact" |
+              jq -e --arg run "$prior_run" --arg sha "$prior" '(.workflow_run.id|tostring)==$run
+                and .name==("runory-self-hosted-engineering-candidate-"+$sha)' >/dev/null
             gh run download "$prior_run" --name "runory-self-hosted-engineering-candidate-$prior" --dir "$artifact"
             (cd "$artifact" && sha256sum --check SHA256SUMS)
             test "$(cat "$artifact/image-reference.txt")" = "$old_image"
@@ -183,7 +188,8 @@ jobs:
           compose up -d --no-deps runory
           compose exec -T -e RUNORY_EXPECTED_COMMIT -e RUNORY_EXPECTED_STATE runory node /tmp/verify-candidate.mjs readback | tee candidate-evidence/upgrade-rollback.jsonl
           compose rm -sf runory
-          printf '{"status":"PASS","scope":"same_schema_and_catalog","preCutoverRollback":true}\n' > candidate-evidence/upgrade-scope.json
+          jq -n --arg from "$prior" --arg to "$GITHUB_SHA" --arg source "$(cat candidate-evidence/upgrade-source.txt)" \
+            '{status:"PASS",scope:"same_schema_and_catalog",preCutoverRollback:true,fromCommit:$from,toCommit:$to,source:$source}' > candidate-evidence/upgrade-scope.json
       - name: Package tested engineering image without a source checkout
         if: github.event_name != 'pull_request'
         shell: bash

@@ -23,6 +23,7 @@ interface ApiKey {
   id: string;
   name: string;
   keyPrefix: string;
+  workspaceId: string;
   scopes: string[];
   status: "active" | "revoked" | "expired";
   expiresAt: string | null;
@@ -38,7 +39,26 @@ interface ApiKeyWithToken extends ApiKey {
 export default function ApiKeysPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
+  return <WorkspaceKeys key={workspaceId} workspaceId={workspaceId} />;
+}
+
+function WorkspaceKeys({ workspaceId }: { workspaceId: string }) {
   const { t, locale } = useI18n();
+  const zh = locale === "zh";
+  const optionalScopes = [
+    {
+      scope: "extensions:manage",
+      label: zh ? "配置工作区" : "Configure workspace",
+      detail: zh ? "可安装业务包、修改表单、工作流和自动化。配置完成后请撤销此密钥。"
+        : "Install packs and change forms, workflows and automations. Revoke this key after setup.",
+    },
+    {
+      scope: "records:write",
+      label: zh ? "写入业务记录" : "Write records",
+      detail: zh ? "可创建、修改或删除记录，执行获准的派单、客户访问和付款操作。"
+        : "Create, edit or delete records and perform permitted dispatch, customer access and payment actions.",
+    },
+  ];
 
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,6 +67,7 @@ export default function ApiKeysPage() {
 
   // Create form
   const [newKeyName, setNewKeyName] = useState("");
+  const [grants, setGrants] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
   // Newly created/rotated key (shown once)
@@ -84,18 +105,20 @@ export default function ApiKeysPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newKeyName.trim()) return;
+    if (!newKeyName.trim() || creating) return;
     setCreating(true);
     setError(null);
     setMessage(null);
     try {
       const json = await apiPost<{ success: boolean; data: ApiKeyWithToken; error?: { message: string } }>(
         `/api/workspaces/${workspaceId}/api-keys`,
-        { name: newKeyName.trim(), scopes: ["workspace:read"] }
+        { name: newKeyName.trim(), scopes: ["workspace:read", ...grants] }
       );
       if (json.success) {
+        setCopied(false);
         setRevealedKey(json.data);
         setNewKeyName("");
+        setGrants([]);
         setMessage(t("apiKeys.created"));
         await loadKeys();
       } else {
@@ -116,6 +139,7 @@ export default function ApiKeysPage() {
         `/api/workspaces/${workspaceId}/api-keys/${keyId}`
       );
       if (json.success) {
+        setRevealedKey(current => current?.id === keyId ? null : current);
         setMessage(t("apiKeys.revoked"));
         setConfirmRevoke(null);
         await loadKeys();
@@ -137,6 +161,7 @@ export default function ApiKeysPage() {
         `/api/workspaces/${workspaceId}/api-keys/${keyId}/rotate`
       );
       if (json.success) {
+        setCopied(false);
         setRevealedKey(json.data);
         setMessage(t("apiKeys.rotated"));
         setConfirmRotate(null);
@@ -193,13 +218,20 @@ export default function ApiKeysPage() {
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-600">
               <AlertTriangle size={20} />
             </span>
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-bold text-amber-900">{t("apiKeys.saveWarning")}</h2>
               <p className="mt-1 text-xs text-amber-700">
                 {t("apiKeys.revealedMeta", { name: revealedKey.name, prefix: revealedKey.keyPrefix })}
               </p>
+              <p className="mt-1 break-all text-xs text-amber-800">
+                <code>RUNORY_WORKSPACE_ID={revealedKey.workspaceId}</code>
+              </p>
+              <p className="mt-2 text-xs text-amber-900">
+                {zh ? "把此密钥保存在 MCP 客户端的安全存储中，请勿粘贴到聊天里。" :
+                  "Save this key in your MCP client’s secret storage. Keep it out of chat."}
+              </p>
               <div className="mt-3 flex items-center gap-2">
-                <code className="block flex-1 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-mono text-xs text-slate-800">
+                <code className="block min-w-0 flex-1 overflow-x-auto rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-mono text-xs text-slate-800">
                   {revealedKey.token}
                 </code>
                 <button
@@ -231,11 +263,13 @@ export default function ApiKeysPage() {
           <Plus size={18} className="text-indigo-600" />
           <h2 className="text-sm font-bold text-slate-900">{t("apiKeys.createNew")}</h2>
         </div>
-        <form onSubmit={handleCreate} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <form onSubmit={handleCreate} className="space-y-4">
           <div className="flex-1">
-            <label className="mb-1 block text-xs font-semibold text-slate-600">{t("apiKeys.nameLabel")}</label>
+            <label htmlFor="key-name" className="mb-1 block text-xs font-semibold text-slate-600">{t("apiKeys.nameLabel")}</label>
             <input
+              id="key-name"
               type="text"
+              disabled={creating}
               required
               maxLength={100}
               value={newKeyName}
@@ -244,14 +278,41 @@ export default function ApiKeysPage() {
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
             />
           </div>
+          <fieldset disabled={creating}>
+            <legend className="text-sm font-semibold text-slate-900">{zh ? "访问权限" : "Access"}</legend>
+            <p className="mt-1 text-sm text-slate-600">
+              {zh ? "默认只读，可查看你有权访问的工作区记录。" : "Read-only by default. The key can read workspace data available to you."}
+              {" "}<code className="text-xs">workspace:read</code>
+            </p>
+            <div className="mt-3 grid gap-3 lg:grid-cols-2">
+              {optionalScopes.map(({ scope, label, detail }) => (
+                <label key={scope} className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-50">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 shrink-0 accent-indigo-600"
+                    aria-label={label}
+                    aria-describedby={scope}
+                    checked={grants.includes(scope)}
+                    onChange={event => {
+                      const checked = event.currentTarget.checked;
+                      setGrants(list => checked ? [...list, scope] : list.filter(value => value !== scope));
+                    }}
+                  />
+                  <span className="min-w-0">
+                    <strong className="block text-sm font-semibold text-slate-900">{label}</strong>
+                    <span id={scope} className="mt-1 block text-xs leading-5 text-slate-600">
+                      {detail}<code className="mt-1 block text-slate-500">{scope}</code>
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <button type="submit" disabled={creating} className="app-button-primary">
             <KeyRound size={16} />
             {creating ? t("apiKeys.creating") : t("apiKeys.createKey")}
           </button>
         </form>
-        <p className="mt-3 text-[11px] text-slate-400">
-          {t("apiKeys.scopeHintPrefix")}<code className="rounded bg-slate-100 px-1 py-0.5 font-mono">workspace:read</code>{t("apiKeys.scopeHintSuffix")}
-        </p>
       </section>
 
       {/* Keys list */}
