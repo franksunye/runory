@@ -354,8 +354,8 @@ export async function updateWorkspaceAssignment(
   }
 
   // Verify workspace belongs to this org
-  const ws = await queryOne<{ id: string }>(
-    `SELECT id FROM ${TABLES.workspaceTenants}
+  const ws = await queryOne<{ workspace_id: string }>(
+    `SELECT workspace_id FROM ${TABLES.workspaceTenants}
      WHERE workspace_id = ? AND organization_id = ?`,
     [workspaceId, organizationId]
   );
@@ -389,7 +389,7 @@ export async function updateWorkspaceAssignment(
             (id, workspace_id, actor_type, actor_id, action, entity_type, entity_id, before_json, after_json, created_at)
             VALUES (?, ?, 'user', ?, 'workspace.member_role_updated', 'workspace_membership', ?, ?, ?, ?)`,
       args: [genId("aud"), workspaceId, actorUserId, userId,
-             JSON.stringify({ oldRole: existing.role }), ts],
+             JSON.stringify({ role: existing.role }), JSON.stringify({ role: newRole }), ts],
     });
   } else if (existing?.status === "inactive") {
     // Reactivate
@@ -438,8 +438,8 @@ export async function removeWorkspaceAssignment(
   }
 
   // Verify workspace belongs to this org
-  const ws = await queryOne<{ id: string }>(
-    `SELECT id FROM ${TABLES.workspaceTenants}
+  const ws = await queryOne<{ workspace_id: string }>(
+    `SELECT workspace_id FROM ${TABLES.workspaceTenants}
      WHERE workspace_id = ? AND organization_id = ?`,
     [workspaceId, organizationId]
   );

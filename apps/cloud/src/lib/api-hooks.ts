@@ -76,15 +76,17 @@ export function useInstallations(workspaceId: string) {
 }
 
 export interface WorkspaceAccessData {
+  canWriteWorkspaceRecords?: boolean;
+  currentUser?: { userId: string } | null;
   workspaceRole?: string | null;
   accessSummary?: { permissions: string[]; paymentSourceReads?: { quote: boolean; invoice: boolean } } | null;
 }
 
 export function useWorkspaceAccess(workspaceId: string) {
-  const { data, error, isLoading } = useSWR<WorkspaceAccessData>(
-    `/api/workspaces/${workspaceId}`
+  const { data, error, isLoading, isValidating } = useSWR<WorkspaceAccessData>(
+    `/api/workspaces/${workspaceId}`, { revalidateOnFocus: true, focusThrottleInterval: 0, dedupingInterval: 0 }
   );
-  return { data, error, isLoading };
+  return { data, error, isLoading, isValidating };
 }
 
 export function useObjects(workspaceId: string) {
@@ -259,14 +261,23 @@ export function useWorkspaceChangeEvent(workspaceId: string): void {
       void mutate(
         (key) =>
           typeof key === "string" &&
-          key.startsWith(`/api/workspaces/${workspaceId}/`)
+          (key === `/api/workspaces/${workspaceId}` || key.startsWith(`/api/workspaces/${workspaceId}/`))
       );
     };
 
+    // A pre-demotion request may still be in flight. A forced revalidation
+    // supersedes it even when focus returns before that response arrives.
+    const refreshAccess = () => {
+      if (document.visibilityState === "visible") void mutate(`/api/workspaces/${workspaceId}`);
+    };
+    window.addEventListener("focus", refreshAccess);
+    document.addEventListener("visibilitychange", refreshAccess);
     window.addEventListener(WORKSPACE_NAVIGATION_CHANGED, revalidate);
     window.addEventListener(WORKSPACE_DATA_CHANGED, revalidate);
 
     return () => {
+      window.removeEventListener("focus", refreshAccess);
+      document.removeEventListener("visibilitychange", refreshAccess);
       window.removeEventListener(WORKSPACE_NAVIGATION_CHANGED, revalidate);
       window.removeEventListener(WORKSPACE_DATA_CHANGED, revalidate);
     };

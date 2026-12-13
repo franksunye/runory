@@ -46,6 +46,7 @@ import {
   useRecordWorkflow,
   type WorkspaceRecord,
 } from "@/lib/api-hooks";
+import { canMutateDetail } from "@/lib/detail-actions";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
 import type { Locale } from "@/i18n/config";
@@ -206,17 +207,6 @@ const GOVERNED_FIELD_KEYS: Record<string, string[]> = {
 // spill into the overflow menu. Chosen so a full approval decision set (approve
 // / decline / return) still reads as one row.
 const MAX_INLINE_COMMANDS = 3;
-
-const FINANCIAL_OBJECTS = new Set([
-  "invoice",
-  "invoice_line",
-  "invoice_payment_allocation",
-  "payment_request",
-  "payment",
-  "refund",
-  "payment_provider_account",
-  "payment_provider_reference",
-]);
 
 // Work Order assignment/schedule scalar fields are retained only for legacy
 // data compatibility. New FSM work is represented by Service Visit +
@@ -1415,7 +1405,16 @@ export default function ObjectDetailPage({
 
   useWorkspaceChangeEvent(workspaceId);
 
-  const [editing, setEditing] = useState(false);
+  const access = useWorkspaceAccess(workspaceId);
+  const actor = access.data?.currentUser?.userId;
+  const grant = !!actor && !access.error && canMutateDetail(objectKey, access.data?.canWriteWorkspaceRecords);
+  const writable = grant && !access.isLoading && !access.isValidating;
+  const editorKey = JSON.stringify([workspaceId, objectKey, recordId, actor]);
+  const [editor, setEditor] = useState<string | null>(null);
+  const editing = grant && editor === editorKey;
+  useEffect(() => {
+    if (!grant || editor !== editorKey) setEditor(null);
+  }, [grant, editor, editorKey]);
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [runningCommand, setRunningCommand] = useState<string | null>(null);
@@ -1593,9 +1592,10 @@ export default function ObjectDetailPage({
   // of the escape hatches.
   const inlineActions = advanceActions.slice(0, MAX_INLINE_COMMANDS);
   const menuActions = [...advanceActions.slice(MAX_INLINE_COMMANDS), ...overflowActions];
-  const canDelete = !FINANCIAL_OBJECTS.has(objectKey);
+  const canDelete = writable;
 
   const handleUpdate = async (data: Record<string, any>) => {
+    if (!writable || !editing) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -1610,7 +1610,7 @@ export default function ObjectDetailPage({
       if (json.success) {
         await mutateRecord(json.data);
         notifyWorkspaceDataChanged();
-        setEditing(false);
+        setEditor(null);
       } else {
         setError(json.error?.message ?? t("workspace.updateFailed"));
       }
@@ -1622,6 +1622,7 @@ export default function ObjectDetailPage({
   };
 
   const handleDelete = async () => {
+    if (!writable) return;
     if (!confirm(t("workspace.deleteConfirm", { label }))) return;
     setDeleting(true);
     setError(null);
@@ -1948,10 +1949,10 @@ export default function ObjectDetailPage({
                 </button>
               );
             })}
-            {canDelete && (
+            {writable && (
               <button
                 type="button"
-                onClick={() => setEditing(true)}
+                onClick={() => setEditor(editorKey)}
                 className="app-button-secondary"
               >
                 <Pencil size={15} />{t("workspace.edit")}
@@ -2025,16 +2026,18 @@ export default function ObjectDetailPage({
       {handoffOpen && !editing ? (
         <CustomerHandoffPanel key={workspaceId + "/" + recordId} workspaceId={workspaceId} workOrderId={recordId} onDirtyChange={setHandoffDirty} />
       ) : editing && viewConfig ? (
-        <SchemaForm
-          fields={fields}
-          viewConfig={viewConfig}
-          initialValues={record}
-          onSubmit={handleUpdate}
-          onCancel={() => setEditing(false)}
-          submitLabel={submitting ? t("workspace.saving") : t("workspace.save")}
-          workspaceId={workspaceId}
-          readOnlyFields={readOnlyFields}
-        />
+        <fieldset disabled={!writable || submitting} aria-busy={!writable || submitting} className="min-w-0">
+          <SchemaForm
+            fields={fields}
+            viewConfig={viewConfig}
+            initialValues={record}
+            onSubmit={handleUpdate}
+            onCancel={() => setEditor(null)}
+            submitLabel={submitting ? t("workspace.saving") : t("workspace.save")}
+            workspaceId={workspaceId}
+            readOnlyFields={readOnlyFields}
+          />
+        </fieldset>
       ) : (
         <div className="space-y-6">
           <RecordLifecycleBar

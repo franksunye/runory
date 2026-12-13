@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { getWorkspace, getVisibilitySummary, canReadObject, updateWorkspaceName, writeAuditEvent, queryOne, TABLES, NotFoundError } from "@runory/platform-core";
+import { getWorkspace, getVisibilitySummary, canReadObject, canAccessWorkspace, updateWorkspaceName, writeAuditEvent, queryOne, TABLES, NotFoundError } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, notFound, invalidInput, getOrCreateRequestId } from "@/lib/http";
 
@@ -36,6 +36,8 @@ export async function GET(
         ...workspace,
         organizationId: ctx.organizationId,
         workspaceRole: ctx.workspaceRole,
+        // Presentation only. The record routes still authorize every mutation.
+        canWriteWorkspaceRecords: ctx.principal?.authMethod !== "api_key" && canAccessWorkspace(ctx, "write"),
         organizationRole: ctx.organizationRole,
         accessSummary: accessSummary ? {
           ...accessSummary,

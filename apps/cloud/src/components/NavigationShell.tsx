@@ -401,7 +401,7 @@ export default function NavigationShell({
   const hasPlatformSurfaces = platformSurfaces.length > 0;
   const hasBusinessNavigation = packGroups.some(({ items }) => items.length > 0) || ungroupedItems.length > 0;
 
-  const roleDisplay = getRoleDisplay(role, t);
+  const roleDisplay = role ? getRoleDisplay(role, t) : { label: "—" };
   const userName = currentUser?.displayName || t("workspace.nav.currentUserFallback");
   const userSecondary = currentUser?.email || roleDisplay.label;
 
