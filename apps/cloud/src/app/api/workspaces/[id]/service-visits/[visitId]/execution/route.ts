@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
-import { FIELD_REPORT_ITEM_AUTHOR_SQL, queryAll, TABLES } from "@runory/platform-core";
+import { FIELD_REPORT_ITEM_AUTHOR_SQL, getRecord, queryAll, TABLES } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
-import { successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
+import { notFound, successResponse, handleError, getOrCreateRequestId } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +15,10 @@ export async function GET(
   try {
     const { id, visitId } = await params;
     const { ctx, workspaceId } = await requireWorkspaceContext(request, id, "viewer");
+    const visit = await getRecord(workspaceId, "service_visit", visitId, {
+      visibilityScope: { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole },
+    });
+    if (!visit) return notFound("Visit not found", ctx.requestId);
     const requirements = await queryAll<{
       id: string;
       label: string;
@@ -31,6 +35,9 @@ export async function GET(
       submission_status: string | null;
       submission_revision: number | null;
       submitted_at: string | null;
+      returned_submission_id: string | null;
+      return_reason: string | null;
+      assigned_to_me: number;
     }>(
       `SELECT requirement.id, requirement.label, requirement.binding_id,
               requirement.form_definition_id, requirement.form_version_id,
@@ -40,7 +47,8 @@ export async function GET(
               submission.id AS submission_id,
               submission.status AS submission_status,
               submission.revision_number AS submission_revision,
-              submission.submitted_at
+              submission.submitted_at, prior.id AS returned_submission_id, prior.return_reason,
+              CASE WHEN item.assignee_type = 'user' AND item.assignee_id = ? THEN 1 ELSE 0 END AS assigned_to_me
        FROM ${TABLES.visitExecutionRequirements} requirement
        JOIN ${TABLES.formDefinitions} definition
          ON definition.workspace_id = requirement.workspace_id
@@ -77,9 +85,15 @@ export async function GET(
            ORDER BY candidate.revision_number DESC, candidate.created_at DESC
            LIMIT 1
          )
+       LEFT JOIN ${TABLES.formSubmissions} prior
+         ON prior.id = submission.supersedes_submission_id AND prior.status = 'returned'
+        AND prior.workspace_id = requirement.workspace_id AND prior.work_item_id = item.id
+        AND prior.subject_type = 'service_visit' AND prior.subject_id = requirement.visit_id
+        AND prior.binding_id = requirement.binding_id AND prior.form_definition_id = requirement.form_definition_id
+        AND prior.form_version_id = requirement.form_version_id
        WHERE requirement.workspace_id = ? AND requirement.visit_id = ?
        ORDER BY requirement.created_at ASC`,
-      [ctx.principal?.userId ?? "", ctx.workspaceRole ?? "", workspaceId, visitId]
+      [ctx.principal!.userId, ctx.principal?.userId ?? "", ctx.workspaceRole ?? "", workspaceId, visitId]
     );
     const enriched = requirements.map((requirement) => {
       let postSubmissionPolicy = "reason_required";
@@ -94,7 +108,7 @@ export async function GET(
         }
       }
       const { timing_json: _timingJson, ...publicRequirement } = requirement;
-      return { ...publicRequirement, post_submission_policy: postSubmissionPolicy };
+      return { ...publicRequirement, assigned_to_me: !!requirement.assigned_to_me, post_submission_policy: postSubmissionPolicy };
     });
     return successResponse({ requirements: enriched }, 200, ctx.requestId);
   } catch (error) {

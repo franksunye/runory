@@ -18,6 +18,7 @@ import {
   CircleDot,
   Plus,
 } from "lucide-react";
+import { useWorkspaceAccess } from "@/lib/api-hooks";
 import { useI18n } from "@/i18n/locale-provider";
 import { formatOperationalDate as formatDate } from "@/lib/operational-display";
 import type { MessageKey } from "@/i18n/messages";
@@ -186,6 +187,11 @@ function SubmissionAnswerSummary({ submission }: { submission: FormSubmission })
 export default function FormsPage() {
   const params = useParams();
   const workspaceId = params.workspaceId as string;
+  const { data: access, error: accessError, isValidating } = useWorkspaceAccess(workspaceId);
+  const grants = access?.accessSummary?.permissions ?? [];
+  const reviewer = !accessError && (access?.workspaceRole === "admin"
+    || (access?.workspaceRole === "member" && (grants.includes("*") || grants.includes("forms.submission.review"))));
+  const canReview = reviewer && !isValidating;
   const router = useRouter();
   const { t, locale } = useI18n();
 
@@ -281,6 +287,7 @@ export default function FormsPage() {
   }, [tab, loadSubmissions]);
 
   const handleAccept = async (submission: FormSubmission) => {
+    if (!canReview) return;
     try {
       setExecuting(`accept-${submission.id}`);
       const json = await apiPost<{ success: boolean; error?: { message: string } }>(
@@ -299,14 +306,14 @@ export default function FormsPage() {
   };
 
   const handleReturn = async () => {
-    if (!returnFor) return;
+    if (!canReview || !returnFor || !returnReason.trim()) return;
     try {
       setExecuting(`return-${returnFor.id}`);
       const json = await apiPost<{ success: boolean; error?: { message: string } }>(
         `/api/workspaces/${workspaceId}/forms/submissions/${returnFor.id}`,
         {
           action: "return",
-          returnReason: returnReason || undefined,
+          returnReason: returnReason.trim(),
         }
       );
       if (!json.success)
@@ -734,7 +741,7 @@ export default function FormsPage() {
                   const statusKey = SUBMISSION_STATUS_KEY[sub.status];
                   const binding = bindings.find((candidate) => candidate.id === sub.binding_id);
                   const requiresApproval = postSubmissionPolicy(binding) === "approval_required";
-                  const canAct = sub.status === "submitted" && requiresApproval;
+                  const canAct = canReview && sub.status === "submitted" && requiresApproval;
                   const definitionName = definitions.find((definition) => definition.id === sub.form_definition_id)?.name ?? "Form submission";
                   return (
                     <li key={chain.id} className="py-4">
@@ -906,7 +913,7 @@ export default function FormsPage() {
       )}
 
       {/* Return Reason Modal */}
-      {returnFor && (
+      {returnFor && reviewer && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4"
           onClick={() => setReturnFor(null)}
@@ -935,6 +942,7 @@ export default function FormsPage() {
               {t("forms.returnReason")}
             </label>
             <textarea
+              required
               value={returnReason}
               onChange={(e) => setReturnReason(e.target.value)}
               placeholder={t("forms.returnReason")}
@@ -951,7 +959,7 @@ export default function FormsPage() {
               <button
                 type="button"
                 onClick={() => void handleReturn()}
-                disabled={executing === `return-${returnFor.id}`}
+                disabled={!canReview || !returnReason.trim() || executing === `return-${returnFor.id}`}
                 className="app-button-danger"
               >
                 {executing === `return-${returnFor.id}` ? (

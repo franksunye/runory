@@ -29,7 +29,7 @@ export async function GET(
       "viewer"
     );
 
-    const submission = await getFormSubmission(workspaceId, submissionId);
+    const submission = await getFormSubmission(workspaceId, submissionId, { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole });
     return successResponse(submission, 200, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);
@@ -50,6 +50,7 @@ export async function POST(
       "member"
     );
 
+    await getFormSubmission(workspaceId, submissionId, { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole });
     const body = (await request.json()) as {
       action: "accept" | "return";
       returnReason?: string;
@@ -78,14 +79,16 @@ export async function POST(
     }
 
     // action === "return"
-    const returnReason = body.returnReason ?? "Returned for revision";
+    const returnReason = typeof body.returnReason === "string" ? body.returnReason.trim() : "";
+    if (!returnReason) return invalidInput("A return reason is required.", ctx.requestId);
     const result = await returnFormSubmission(
       workspaceId,
       submissionId,
       userId,
       returnReason,
       idempotencyKey,
-      ctx.requestId
+      ctx.requestId,
+      { id: userId, type: ctx.principal?.authMethod === "api_key" ? "api_key" : "user" }
     );
     return successResponse(result, 200, ctx.requestId);
   } catch (e) {

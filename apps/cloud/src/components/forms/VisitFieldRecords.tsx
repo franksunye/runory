@@ -51,13 +51,15 @@ export function VisitFieldRecords({ workspaceId, visitId, technicianUserId }: {
           {data.requirements.map((requirement) => {
             const status = requirement.submission_status;
             const delivered = (status === "submitted" || status === "accepted") && !!requirement.submission_id;
-            const original = hasSubmittedOriginal(status) && requirement.submission_id;
+            const correction = status === "draft" && !!requirement.returned_submission_id;
+            const original = correction ? requirement.returned_submission_id : hasSubmittedOriginal(status) && requirement.submission_id;
             const draft = status === "draft";
-            const stateLabel = status ? submissionStatusLabel(status, locale) : (zh ? "待填写" : "Not submitted");
+            const stateLabel = correction ? (zh ? "退回待修改" : "Correction needed") : status ? submissionStatusLabel(status, locale) : (zh ? "待填写" : "Not submitted");
             const action = delivered ? (zh ? "完成交付任务" : "Finish delivery task")
+              : correction ? (zh ? "修改并重新提交" : "Correct and resubmit")
               : draft ? (zh ? "继续现场记录" : "Continue field record")
               : (zh ? "填写现场记录" : "Fill in field record");
-            const canOpen = canWrite && status !== "void" && requirement.work_item_status !== "cancelled"
+            const canOpen = canWrite && (!correction || requirement.assigned_to_me === true) && status !== "void" && requirement.work_item_status !== "cancelled"
               && (requirement.work_item_status !== "completed" || draft);
             const date = requirement.submitted_at && new Date(requirement.submitted_at);
             const time = original && date && !Number.isNaN(+date) && date.toLocaleString(zh ? "zh-CN" : "en-US", {
@@ -71,11 +73,14 @@ export function VisitFieldRecords({ workspaceId, visitId, technicianUserId }: {
                     {delivered && <Check size={12} aria-hidden />}{stateLabel}
                   </span>
                 </div>
+                {correction && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                  <strong>{zh ? "退回原因 · " : "Reason · "}</strong>{requirement.return_reason}
+                </p>}
                 {time && <p className="mt-1 text-xs text-slate-500">{time}{requirement.submission_revision ? ` · v${requirement.submission_revision}` : ""}</p>}
                 {original && (
                   <Link href={`/m/w/${encodeURIComponent(workspaceId)}/visits/${encodeURIComponent(visitId)}/records/${encodeURIComponent(original)}`}
                     className="mt-1 flex min-h-11 items-center gap-2 text-sm font-semibold text-indigo-700">
-                    <FileText size={16} aria-hidden />{zh ? "查看记录" : "View record"}
+                    <FileText size={16} aria-hidden />{correction ? (zh ? "查看原件" : "View original") : (zh ? "查看记录" : "View record")}
                   </Link>
                 )}
                 {canOpen && requirement.work_item_id && (

@@ -43,6 +43,7 @@ import {
   cancelSchedule,
   submitForm,
   saveFormDraft,
+  getFormSubmission,
   reviseFormSubmission,
   returnFormSubmission,
   acceptFormSubmission,
@@ -175,6 +176,10 @@ export async function POST(
           return notFound("A command target or related record is not available in this workspace.", ctx.requestId);
         }
       }
+    }
+
+    if (["form_submission.return", "form_submission.accept", "form_submission.revise"].includes(commandType)) {
+      await getFormSubmission(workspaceId, body.aggregateId, { userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole });
     }
 
     const actor: CommandActor = {
@@ -573,7 +578,7 @@ export async function POST(
           bindingId: body.bindingId as string | undefined,
           answers: body.answers as Record<string, unknown>,
           submittedBy: actor.id,
-        }, idempotencyKey, ctx.requestId);
+        }, idempotencyKey, ctx.requestId, actor);
         break;
 
       case "form_submission.submit":
@@ -588,7 +593,7 @@ export async function POST(
           submittedBy: actor.id,
           supersedesSubmissionId: body.supersedesSubmissionId as string | undefined,
           draftSubmissionId: body.draftSubmissionId as string | undefined,
-        }, idempotencyKey, ctx.requestId);
+        }, idempotencyKey, ctx.requestId, actor);
         break;
 
       case "form_submission.return":
@@ -598,7 +603,8 @@ export async function POST(
           actor.id,
           body.reason as string,
           idempotencyKey,
-          ctx.requestId
+          ctx.requestId,
+          actor
         );
         break;
 
@@ -609,7 +615,8 @@ export async function POST(
           actor.id,
           body.reason as string | undefined,
           idempotencyKey,
-          ctx.requestId
+          ctx.requestId,
+          actor
         );
         break;
 

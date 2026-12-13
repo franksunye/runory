@@ -31,6 +31,9 @@ export interface VisitFieldRequirement {
   submission_id: string | null;
   submission_status: string | null;
   submission_revision: number | null;
+  returned_submission_id?: string | null;
+  return_reason?: string | null;
+  assigned_to_me?: boolean;
   submitted_at: string | null;
 }
 

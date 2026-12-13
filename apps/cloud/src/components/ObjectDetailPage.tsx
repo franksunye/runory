@@ -424,6 +424,9 @@ interface VisitRequirement {
   submission_status: string | null;
   submission_revision: number | null;
   submitted_at: string | null;
+  assigned_to_me?: boolean;
+  returned_submission_id?: string | null;
+  return_reason?: string | null;
   post_submission_policy: "editable_after_submission" | "reason_required" | "approval_required";
 }
 
@@ -467,14 +470,11 @@ function requirementStatusLabel(
   if (submissionStatus === "returned") {
     return { label: "Returned", className: "bg-rose-50 text-rose-700", complete: false };
   }
-  if (workItemStatus === "completed") {
-    return { label: "Completed", className: "bg-emerald-50 text-emerald-700", complete: true };
-  }
   if (submissionStatus === "accepted") {
-    return { label: "Accepted", className: "bg-emerald-50 text-emerald-700", complete: false };
+    return { label: "Accepted", className: "bg-emerald-50 text-emerald-700", complete: workItemStatus === "completed" };
   }
   if (submissionStatus === "submitted") {
-    return { label: "Submitted", className: "bg-blue-50 text-blue-700", complete: false };
+    return { label: "Submitted", className: "bg-blue-50 text-blue-700", complete: workItemStatus === "completed" };
   }
   return { label: "Required", className: "bg-slate-100 text-slate-600", complete: false };
 }
@@ -648,12 +648,78 @@ function VisitFormBlockResult({
   );
 }
 
+function VisitRecordReview({ url, refresh }: { url: string; refresh: () => Promise<unknown> }) {
+  const [action, setAction] = useState<"accept" | "return" | null>(null);
+  const [reason, setReason] = useState("");
+  const [attempt, setAttempt] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const decide = async () => {
+    if (!action || pending || (action === "return" && !reason.trim())) return;
+    setPending(true);
+    setError("");
+    try {
+      const result = await apiPost<{
+        success: boolean; data?: { newSubmissionId?: string; accepted?: boolean };
+      }>(url, { action, returnReason: action === "return" ? reason.trim() : undefined }, {
+        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": attempt },
+      });
+      if (!result.success || !(action === "accept" ? result.data?.accepted : result.data?.newSubmissionId)) {
+        throw new Error("The review could not be verified. Retry or refresh before continuing.");
+      }
+      await refresh();
+      notifyWorkspaceDataChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to confirm review. Retry to check this decision.");
+    } finally {
+      setPending(false);
+    }
+  };
+  if (!action) return (
+    <div className="mt-4 flex flex-wrap justify-end gap-2">
+      <button type="button" className="app-button-secondary" onClick={() => {
+        setAction("return"); setAttempt(crypto.randomUUID());
+      }}>Return for correction</button>
+      <button type="button" className="app-button-primary" onClick={() => {
+        setAction("accept"); setAttempt(crypto.randomUUID());
+      }}>Accept</button>
+    </div>
+  );
+  return (
+    <fieldset disabled={pending} className="mt-4 min-w-0 rounded-xl border border-slate-200 p-4 text-sm">
+      {action === "return" ? (
+        <label className="block font-semibold">
+          What needs correcting?
+          <textarea required value={reason} className="app-input mt-2 min-h-20" onChange={(event) => {
+            setReason(event.target.value); setAttempt(crypto.randomUUID()); setError("");
+          }} />
+          <span className="mt-1 block text-xs font-normal text-slate-600">The technician will see this reason. The original remains on file and any signature must be collected again.</span>
+        </label>
+      ) : <p>Accept this field record? The visit and customer report are handled separately.</p>}
+      {error && <p role="alert" className="mt-2 text-rose-700">{error}</p>}
+      <div className="mt-3 flex flex-wrap justify-end gap-2">
+        <button type="button" className="app-button-secondary" onClick={() => {
+          setAction(null); setReason(""); setError("");
+        }}>Cancel</button>
+        <button type="button" className="app-button-primary" disabled={pending || (action === "return" && !reason.trim())}
+          onClick={() => void decide()}>
+          {pending ? "Saving…" : action === "return" ? "Confirm return" : "Confirm acceptance"}
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
 function VisitRequirementDetails({
   workspaceId,
-  requirement,
+  requirement, canReview, canSubmit, canEdit, refresh,
 }: {
   workspaceId: string;
   requirement: VisitRequirement;
+  canReview: boolean;
+  canSubmit: boolean;
+  canEdit: boolean;
+  refresh: () => Promise<unknown>;
 }) {
   const definitionUrl = requirement.form_key && requirement.form_version_id
     ? `/api/workspaces/${workspaceId}/forms/definitions/${encodeURIComponent(requirement.form_key)}?versionId=${encodeURIComponent(requirement.form_version_id)}`
@@ -670,11 +736,12 @@ function VisitRequirementDetails({
   const [revisionReason, setRevisionReason] = useState("");
   const [revisionError, setRevisionError] = useState<string | null>(null);
   const [startingRevision, setStartingRevision] = useState(false);
-  const canExecute = Boolean(requirement.work_item_id)
+  const canExecute = canSubmit && requirement.assigned_to_me && Boolean(requirement.work_item_id)
+    && requirement.work_item_status !== "cancelled"
     && !status.complete
     && requirement.submission_status !== "submitted"
     && requirement.submission_status !== "accepted";
-  const canRevise = Boolean(requirement.submission_id && requirement.work_item_id)
+  const canRevise = canEdit && canSubmit && requirement.assigned_to_me && Boolean(requirement.submission_id && requirement.work_item_id)
     && (requirement.submission_status === "submitted" || requirement.submission_status === "accepted");
 
   const startRevision = async () => {
@@ -746,7 +813,13 @@ function VisitRequirementDetails({
         </div>
       </div>
 
-      {revisionOpen && (
+      {requirement.return_reason && requirement.submission_status === "draft" && (
+        <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          <strong>Returned for correction · </strong>{requirement.return_reason}
+        </p>
+      )}
+
+      {revisionOpen && canRevise && (
         <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -809,6 +882,11 @@ function VisitRequirementDetails({
           </div>
         </div>
       )}
+      {canReview && !revisionOpen && form && !formError && !submissionError && submissionUrl
+        && submission?.id === requirement.submission_id && submission?.status === "submitted"
+        && requirement.submission_status === "submitted" && (
+        <VisitRecordReview url={submissionUrl} refresh={refresh} />
+      )}
     </li>
   );
 }
@@ -820,14 +898,19 @@ function ServiceVisitRequiredWorkPanel({
   workspaceId: string;
   visitId: string;
 }) {
-  const { data, isLoading, error } = useSWR<{ requirements: VisitRequirement[] }>(
+  const { data, isLoading, error, mutate } = useSWR<{ requirements: VisitRequirement[] }>(
     `/api/workspaces/${workspaceId}/service-visits/${visitId}/execution`
   );
-  const { data: workspaceAccess } = useWorkspaceAccess(workspaceId);
+  const { data: workspaceAccess, error: accessError, isValidating } = useWorkspaceAccess(workspaceId);
+  const allowed = (permission: string) => {
+    const grants = workspaceAccess?.accessSummary?.permissions ?? [];
+    return !accessError && workspaceAccess?.workspaceRole !== "viewer"
+      && (grants.includes("*") || grants.includes(permission));
+  };
   if (isLoading) return null;
   const requirements = data?.requirements ?? [];
   const completed = requirements.filter(
-    (requirement) => requirement.work_item_status === "completed" && requirement.submission_status !== "draft"
+    (requirement) => requirement.work_item_status === "completed" && ["accepted", "submitted"].includes(requirement.submission_status ?? "")
   ).length;
 
   return (
@@ -864,15 +947,21 @@ function ServiceVisitRequiredWorkPanel({
           )}
         </div>
       ) : (
+        <fieldset disabled={isValidating} aria-busy={isValidating} className="min-w-0">
         <ul className="divide-y divide-slate-100">
           {requirements.map((requirement) => (
             <VisitRequirementDetails
-              key={requirement.id}
+              key={[requirement.id, requirement.submission_id, requirement.submission_status].join("/")}
+              canReview={allowed("forms.submission.review")}
+              canSubmit={allowed("forms.submission.submit")}
+              canEdit={allowed("forms.submission.edit")}
+              refresh={mutate}
               workspaceId={workspaceId}
               requirement={requirement}
             />
           ))}
         </ul>
+        </fieldset>
       )}
     </section>
   );

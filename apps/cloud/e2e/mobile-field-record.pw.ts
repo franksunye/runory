@@ -63,11 +63,21 @@ async function fixture(page: Page) {
       if (path === api + "/service-visits/visit/execution") return json({ requirements: [{
         id: "step", binding_id: "binding", work_item_id: "task", form_definition_id: "definition",
         form_version_id: "pinned", form_key: "record", work_item_status: state.completed ? "completed" : "ready",
+        assigned_to_me: true, returned_submission_id: state.historical ? "first" : null,
+        return_reason: state.historical ? "Repeat test" : null,
         submission_id: state.historical ? "next" : state.submitted ? "first" : null,
         submission_status: state.historical ? "draft" : state.submitted ? "submitted" : null,
       }] });
       if (path === api + "/forms/definitions/record" && url.search === "?versionId=pinned") {
         return json({ definition: { id: "definition", name: "Completion record", form_key: "record", active_version_id: "new" }, schema });
+      }
+      if (path === api + "/forms/submissions/next") {
+        if (state.badRead) return json(null, state.badRead);
+        return json({
+          id: "next", workspace_id: "workspace", subject_type: "service_visit", subject_id: state.wrongVisit ? "other" : "visit",
+          binding_id: "binding", work_item_id: "task", form_definition_id: "definition", form_version_id: "pinned",
+          status: "draft", supersedes_submission_id: "first", answers_json: JSON.stringify({ work_performed: "Original findings" }),
+        });
       }
       if (path === api + "/forms/submissions/first") {
         if (state.badRead) return json(null, state.badRead);
@@ -283,4 +293,26 @@ test("a different submission from another tab cannot acknowledge local answers",
   await expect(page.getByText("Field record saved")).toHaveCount(0);
   await expect(page.getByLabel(/^Work performed/)).toHaveValue("Local work");
   expect(state.calls).toEqual([]);
+});
+
+
+test("returned work recovers the correct revision and never starts blank after a failed read", async ({ page }) => {
+  const state = await fixture(page);
+  state.historical = state.completed = true;
+  for (const failure of ["network", "scope"]) {
+    state.badRead = failure === "network" ? 503 : 0;
+    state.wrongVisit = failure === "scope";
+    await page.goto(entry);
+    await expect(page.getByText(/Unable to load the saved Visit draft/)).toBeVisible();
+    await expect(page.getByLabel(/^Work performed/)).toHaveCount(0);
+  }
+  state.wrongVisit = false;
+  await page.goto(entry);
+  await expect(page.getByText("Repeat test", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "View original" })).toHaveAttribute("href", receipt);
+  await expect(page.getByRole("button", { name: "Start fresh" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(page.getByLabel(/^Work performed/)).toHaveValue("Original findings");
+  expect(state.calls).toEqual([]);
+  expect(state.unexpected).toEqual([]);
 });
