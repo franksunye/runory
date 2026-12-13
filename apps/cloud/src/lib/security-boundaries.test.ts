@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -17,7 +17,7 @@ import { POST as createViewRoute } from "@/app/api/workspaces/[id]/views/route";
 import { POST as readWidgetBatch } from "@/app/api/workspaces/[id]/widgets/batch/route";
 import { POST as submitFormRoute } from "@/app/api/workspaces/[id]/forms/submissions/route";
 import { POST as completeWorkItemRoute } from "@/app/api/workspaces/[id]/work-items/[workItemId]/complete/route";
-import { GET as getUploadPolicy } from "@/app/api/workspaces/[id]/uploads/route";
+import { GET as getUploadPolicy, POST as uploadFile } from "@/app/api/workspaces/[id]/uploads/route";
 import { POST as createKeyRoute } from "@/app/api/workspaces/[id]/api-keys/route";
 import { PATCH as updateMemberRoute } from "@/app/api/workspaces/[id]/access/members/[userId]/route";
 import { GET as healthRoute } from "@/app/api/workspaces/[id]/health/route";
@@ -37,10 +37,13 @@ vi.mock("server-only", () => ({}));
 // Full route/service/database behavior with synthetic identities. No credentials
 // or providers are contacted; the DB lives in a unique temporary directory.
 const testDir = mkdtempSync(join(tmpdir(), "runory-security-boundaries-"));
-const envKeys = ["LIBSQL_URL", "LIBSQL_AUTH_TOKEN", "PLATFORM_DEV_BOOTSTRAP", "PLATFORM_TRUST_IDENTITY_HEADERS", "RUNORY_TRUST_IDENTITY_HEADERS", "PLATFORM_TRUST_PROXY_VERIFIED", "STRIPE_CONNECT_WEBHOOK_SECRET"] as const;
+const envKeys = ["LIBSQL_URL", "LIBSQL_AUTH_TOKEN", "PLATFORM_DEV_BOOTSTRAP", "PLATFORM_TRUST_IDENTITY_HEADERS", "RUNORY_TRUST_IDENTITY_HEADERS", "PLATFORM_TRUST_PROXY_VERIFIED", "STRIPE_CONNECT_WEBHOOK_SECRET", "RUNORY_ATTACHMENT_STORAGE", "RUNORY_LOCAL_UPLOADS_DIR", "VERCEL"] as const;
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 process.env.LIBSQL_URL = `file:${join(testDir, "test.db")}`;
 process.env.LIBSQL_AUTH_TOKEN = "";
+process.env.RUNORY_ATTACHMENT_STORAGE = "local";
+process.env.RUNORY_LOCAL_UPLOADS_DIR = join(testDir, "uploads");
+delete process.env.VERCEL;
 process.env.PLATFORM_DEV_BOOTSTRAP = "false";
 process.env.PLATFORM_TRUST_IDENTITY_HEADERS = "false";
 process.env.RUNORY_TRUST_IDENTITY_HEADERS = "false";
@@ -249,6 +252,20 @@ describe("API key scope ceiling", () => {
         _clearAccessCache();
       }
     })();
+    const photos: string[] = [];
+    for (const size of [192, 512]) {
+      const form = new FormData();
+      form.set("workItemId", item.id);
+      const bytes = readFileSync(new URL(`../../public/m/icons/icon-${size}.png`, import.meta.url));
+      form.set("file", new Blob([bytes], { type: "image/png" }), `fixture-${size}.png`);
+      const uploaded = await uploadFile(new NextRequest(`http://localhost:3000/api/workspaces/${workspaceId}/uploads`, {
+        method: "POST", body: form,
+        headers: { host: "localhost:3000", "x-requested-with": "XMLHttpRequest", cookie: technicianCookie },
+      }), params(workspaceId));
+      expect(uploaded.status).toBe(201);
+      photos.push((await uploaded.json()).data.attachmentId);
+    }
+    expect(new Set(photos).size).toBe(2);
     const submission = await submitFormRoute(request(`/api/workspaces/${workspaceId}/forms/submissions`, {
       authorization: `Bearer ${technicianWrite.token}`,
     }, "POST", {
@@ -258,7 +275,7 @@ describe("API key scope ceiling", () => {
       answers: {
         work_performed: "Synthetic key permission regression", system_status_after_service: "operational",
         "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-        "evi-photos": { attachments: ["synthetic-before", "synthetic-after"] },
+        "evi-photos": { attachments: photos },
         "sig-customer": { acknowledged: true, signedBy: "Synthetic customer" },
       },
     }), params(workspaceId));

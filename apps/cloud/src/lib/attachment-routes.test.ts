@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as blob from "@vercel/blob";
 import {
-  db, createWorkspace, createApiKey, queryOne, execute, genId, TABLES, _clearAccessCache,
+  db, createWorkspace, createApiKey, queryOne, execute, genId, now, TABLES, _clearAccessCache,
 } from "@runory/platform-core";
 import { POST as upload, GET as uploadPolicy } from "@/app/api/workspaces/[id]/uploads/route";
 import { GET as download } from "@/app/api/workspaces/[id]/uploads/[attachmentId]/route";
@@ -42,10 +42,15 @@ function params(id = workspaceId) { return { params: Promise.resolve({ id }) }; 
 function urlFor(pathname: string, storeId = "teststore") {
   return `https://${storeId}.private.blob.vercel-storage.com/${pathname}`;
 }
-function uploadRequest(content = "synthetic attachment", fileName = "evidence.pdf", token = ownerToken, id = workspaceId) {
+function uploadRequest(content = "synthetic attachment", fileName = "evidence.pdf", token = ownerToken,
+  { workItemId, formSubmissionId, contentType = "application/pdf" }: {
+    workItemId?: string; formSubmissionId?: string; contentType?: string;
+  } = {}) {
   const form = new FormData();
-  form.append("file", new File([content], fileName, { type: "application/pdf" }));
-  return new NextRequest(`http://localhost:3000/api/workspaces/${id}/uploads`, {
+  form.append("file", new File([content], fileName, { type: contentType }));
+  if (workItemId) form.append("workItemId", workItemId);
+  if (formSubmissionId) form.append("formSubmissionId", formSubmissionId);
+  return new NextRequest(`http://localhost:3000/api/workspaces/${workspaceId}/uploads`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "x-requested-with": "XMLHttpRequest" }, body: form,
   });
 }
@@ -176,7 +181,56 @@ describe("private attachment upload and download lifecycle", () => {
     expect(await rowCount()).toBe(1);
   });
 
-  it("serializes concurrent duplicate metadata and cleans the redundant object", async () => {
+  it("reuses bytes only for retries by the same uploader in the same evidence context", async () => {
+    const userId = genId("usr");
+    await execute(`INSERT INTO ${TABLES.users} (id,external_id,display_name,status,created_at,updated_at)
+      VALUES (?,?,'Second uploader','active',?,?)`, [userId, userId, now(), now()]);
+    await execute(`INSERT INTO ${TABLES.workspaceMemberships} (id,workspace_id,user_id,role,status,created_at,updated_at)
+      VALUES (?,?,?,'admin','active',?,?)`, [genId("member"), workspaceId, userId, now(), now()]);
+    const second = await createApiKey(workspaceId, userId, { name: "Second uploader", scopes: ["records:write"] });
+    const contexts = [
+      { token: ownerToken },
+      { token: second.token },
+      { token: ownerToken, workItemId: "task-a" },
+      { token: ownerToken, workItemId: "task-b" },
+      { token: ownerToken, workItemId: "task-b", formSubmissionId: "draft-a" },
+      { token: ownerToken, workItemId: "task-b", formSubmissionId: "draft-b" },
+      { token: ownerToken, workItemId: "task-b", contentType: "image/png" },
+    ];
+    const ids = new Set<string>();
+    for (const { token, ...fields } of contexts) {
+      const send = () => upload(uploadRequest("same file bytes", "evidence", token, fields), params());
+      const created = await send();
+      expect(created.status).toBe(201);
+      const id = (await created.json()).data.attachmentId;
+      ids.add(id);
+      const retry = await send();
+      expect(retry.status).toBe(200);
+      expect((await retry.json()).data.attachmentId).toBe(id);
+    }
+    expect(ids.size).toBe(contexts.length);
+    expect(await rowCount()).toBe(contexts.length);
+    expect(remote.put).toHaveBeenCalledTimes(contexts.length);
+  });
+
+  it("does not recycle an earlier form's legacy owner as an unbound upload", async () => {
+    const first = (await (await upload(uploadRequest(), params())).json()).data.attachmentId;
+    await execute(`UPDATE ${TABLES.attachments} SET owner_type='form_submission', owner_id='earlier' WHERE id=?`, [first]);
+    const fresh = await upload(uploadRequest(), params());
+    expect(fresh.status).toBe(201);
+    expect((await fresh.json()).data.attachmentId).not.toBe(first);
+  });
+
+  it.each([
+    { scope: "unscoped", workItemId: undefined },
+    { scope: "Visit", workItemId: "task-b" },
+  ])("serializes concurrent $scope retries and cleans the redundant object", async ({ workItemId }) => {
+    // The losing request must recover the matching task, even if a different
+    // task already stored the same bytes before either request started.
+    const send = (task?: string) => upload(uploadRequest("same bytes", "evidence.pdf", ownerToken, { workItemId: task }), params());
+    const prior = workItemId ? await send("task-a") : null;
+    const priorId = prior ? (await prior.json()).data.attachmentId : null;
+    remote.put.mockClear();
     let release!: () => void;
     const bothUploaded = new Promise<void>((resolve) => { release = resolve; });
     let arrivals = 0;
@@ -187,7 +241,7 @@ describe("private attachment upload and download lifecycle", () => {
       await bothUploaded;
       return result;
     });
-    const attempts = [upload(uploadRequest(), params()), upload(uploadRequest(), params())]
+    const attempts = [send(workItemId), send(workItemId)]
       .map((operation, index) => operation.then((response) => {
         completed.push({ index, status: response.status });
         return response;
@@ -225,8 +279,9 @@ describe("private attachment upload and download lifecycle", () => {
     expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
     const bodies = await Promise.all(responses.map((response) => response.json()));
     expect(bodies[0].data.attachmentId).toBe(bodies[1].data.attachmentId);
-    expect(await rowCount()).toBe(1);
-    expect(remote.objects.size).toBe(1);
+    expect(bodies[0].data.attachmentId).not.toBe(priorId);
+    expect(await rowCount()).toBe(prior ? 2 : 1);
+    expect(remote.objects.size).toBe(prior ? 2 : 1);
     expect(remote.del).toHaveBeenCalledTimes(1);
   });
 

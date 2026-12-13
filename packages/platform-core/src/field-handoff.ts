@@ -5,6 +5,7 @@ import { AuthorizationError, ConflictError, InvalidInputError, NotFoundError, re
 import { TABLES, businessTable } from "./contracts";
 import { execute, now, queryAll, queryOne, runWithDatabaseTransaction } from "./db";
 import type { FormSchema } from "./forms";
+import { visitEvidenceQuery } from "./visit-evidence";
 import { checkSoftDeleteColumns, createRecord, getObject, getRecord } from "./metadata";
 import { canCreateRecord, resolveRecordVisibility, type VisibilityScope } from "./visibility";
 
@@ -95,9 +96,9 @@ function sourceFields(row: SourceRow) {
   // Explicitly select reportable evidence fields. Signatures, internal checklists
   // and arbitrary text are never auto-copied into a customer-facing draft.
   const photoIds = new Set<string>();
-  for (const block of blocks) {
-    if (block.block_type !== "evidence") continue;
-    const value = answers[block.id] as { attachments?: unknown } | null;
+  const evidenceKeys = blocks.filter(block => block.block_type === "evidence").map(block => block.id);
+  for (const key of evidenceKeys) {
+    const value = answers[key] as { attachments?: unknown } | null;
     if (Array.isArray(value?.attachments)) {
       for (const id of value.attachments) if (typeof id === "string") photoIds.add(id);
     }
@@ -106,7 +107,7 @@ function sourceFields(row: SourceRow) {
   return {
     workPerformed: read("work_performed", "technician_note", "field_note"),
     result: resultFieldKey ? read(resultFieldKey) : "", resultFieldKey,
-    photoIds: [...photoIds],
+    photoIds: [...photoIds], evidenceKeys,
   };
 }
 
@@ -169,18 +170,13 @@ async function readSources(workspaceId: string, workOrderId: string, scope: Visi
 
   const sources: FieldHandoffSource[] = [];
   for (const row of rows) {
-    const { workPerformed, result, resultFieldKey, photoIds } = sourceFields(row);
+    const { workPerformed, result, resultFieldKey, photoIds, evidenceKeys } = sourceFields(row);
     // Forms with no narrative can still be reviewed; they cannot generate a
     // report without an actual work note. Never invent missing test outcomes.
+    const uploads = visitEvidenceQuery(workspaceId, photoIds, evidenceKeys, row.submissionId, row.workItem, row.authorId);
     const photos = photoIds.length ? await queryAll<{id: string; name: string}>(
-      `SELECT id, file_name AS name FROM ${TABLES.attachments}
-       WHERE workspace_id=? AND deleted_at IS NULL AND content_type LIKE 'image/%'
-         AND id IN (SELECT value FROM json_each(?))
-         AND (form_submission_id=? OR (form_submission_id IS NULL AND work_item_id=?)
-           OR (form_submission_id IS NULL AND work_item_id IS NULL AND owner_type='form_submission' AND owner_id=?)
-           OR (form_submission_id IS NULL AND work_item_id IS NULL AND owner_type='evidence_block' AND owner_id=id AND uploaded_by=?))
-       ORDER BY created_at, id`,
-      [workspaceId, JSON.stringify(photoIds), row.submissionId, row.workItem, row.submissionId, row.authorId]
+      `SELECT id, file_name AS name FROM (${uploads.sql}) WHERE content_type LIKE 'image/%' ORDER BY created_at, id`,
+      uploads.args,
     ) : [];
     sources.push({
       submissionId: row.submissionId, visitId: row.visitId, visitTitle: row.visitTitle || row.visitId,

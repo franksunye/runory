@@ -25,11 +25,12 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import {
   BASE_URL,
+  api,
   assert,
   section,
   step,
@@ -1080,6 +1081,18 @@ async function scenario4() {
   step("4.3", "Technician: Submit service deliverable form");
   {
     if (state.formDefinitionId) {
+      // Use real, distinct local fixtures and the technician’s active session.
+      const photos = [];
+      for (const size of [192, 512]) {
+        const form = new FormData();
+        if (state.workItemId) form.set("workItemId", state.workItemId);
+        const bytes = readFileSync(new URL(`../../public/m/icons/icon-${size}.png`, import.meta.url));
+        form.set("file", new Blob([bytes], { type: "image/png" }), `fixture-${size}.png`);
+        const { json } = await api(`/api/workspaces/${ws}/uploads`, "POST", form);
+        if (!json.success || !json.data?.attachmentId) throw new Error("Visit evidence upload failed");
+        photos.push(json.data.attachmentId);
+      }
+      assert(new Set(photos).size === 2, "Technician uploaded two distinct files");
       // The form submission must include bindingId and formVersionId from the
       // visit's execution requirement snapshot, otherwise visit.complete will
       // reject it as an unfulfilled deliverable.
@@ -1101,7 +1114,7 @@ async function scenario4() {
             "cl-4": "pass",
           },
           "evi-photos": {
-            attachments: ["att_e2e_before_001", "att_e2e_after_001"],
+            attachments: photos,
           },
           "sig-customer": {
             acknowledged: true,

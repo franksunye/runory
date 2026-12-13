@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { db, execute, genId, now, queryAll, queryOne } from "./db";
 import { runMigrations } from "./migrations";
+import { visitPhotoPair } from "./test/visit-attachment";
 import { TABLES, businessTable } from "./contracts";
 import { installPack, installModule, loadModuleManifest, loadPackManifest, uninstallPack } from "./installer";
 import { installPackFormContributions } from "./pack-form-contributions";
@@ -900,7 +901,7 @@ describe("FSM demo journey (end-to-end trial flow)", () => {
         work_performed: "Boiler repaired successfully",
         system_status_after_service: "operational",
         "cl-pre-service": { "cl-1": "pass", "cl-2": "pass", "cl-3": "pass", "cl-4": "pass" },
-        "evi-photos": { attachments: ["before", "after"] },
+        "evi-photos": { attachments: await visitPhotoPair(workspaceId, actor.id) },
         "sig-customer": { acknowledged: true, signedBy: "Building Manager" },
       },
       submittedBy: actor.id,
