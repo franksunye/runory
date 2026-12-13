@@ -2,6 +2,12 @@
 
 This directory owns the bilingual marketing site served by the existing Cloudflare Worker `getrunory-website` on `getrunory.com`. Changes to the English or Chinese homepages belong in `homepage.py` and `explore.py`. Edit the carousel styles, behavior and responsive image files in `static/`.
 
+## Demo entry
+
+The primary header action opens `/en/demo/` or `/zh/demo/`. The public tour in `demo.py` uses Northline examples from the synthetic Acme fixture and compact WebP versions of the three existing Demo portraits. Its controls live in the browser tab. With JavaScript disabled the steps remain readable. The two homepages and six repair pages render static navigation. The 58 older Next.js pages get a header link after hydration through `legacy_demo.py`.
+
+Only the labeled live workspace link leads to the protected [role selector](https://demo.getrunory.com/demo). Keep Vercel Authentication enabled. Do not embed role sessions, invitation links or credentials in this site. Both tour pages use noindex and stay out of the discovery files. The [Demo runbook](../../docs/operations/demo-environment.md) describes authenticated access.
+
 ## Repair workflow pages
 
 Edit the English and Chinese solution and template in `repair_copy.py` and the setup guide in `repair_guide.py`. The renderer in `repairs.py` adds all six pages to the static export, sitemap, redirects and `llms.txt`. The homepage links live in `explore.py`. Keep the prompts usable without JavaScript.

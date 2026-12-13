@@ -180,9 +180,14 @@ def header(lang, suffix=""):
     u = UI[lang]
     other = u['other_lang']
     nav = navlinks(lang, u['links'].items())
+    demo = 'View demo' if lang == 'en' else '产品演示'
+    if suffix == 'demo/':
+        action = f'<a class="top-preview" href="{PREVIEW}">{u["nav_preview"]} <span class="external-icon" aria-hidden="true"></span></a>'
+    else:
+        action = f'<a class="button top-demo" href="/{lang}/demo/"><span aria-hidden="true"></span>{demo}</a>'
     return f'''<header class="site-header"><div class="wrap header-inner">
 {brand(lang,u)}<nav class="desktop-nav" aria-label="{u['nav']}">{nav}</nav>
-<div class="header-actions"><a class="language" href="/{other}/{suffix}" hreflang="{UI[other]['lang']}" aria-label="{u['lang_label']} · {u['other']}">{u['other']}</a><a class="button top-preview" href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a>
+<div class="header-actions"><a class="language" href="/{other}/{suffix}" hreflang="{UI[other]['lang']}" aria-label="{u['lang_label']} · {u['other']}">{u['other']}</a>{action}
 <details class="mobile-nav"><summary>{u['menu']} <span class="menu-lines" aria-hidden="true"></span></summary><nav aria-label="{u['nav']}">{nav}<a href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a></nav></details></div>
 </div></header>'''
 
@@ -205,7 +210,7 @@ def render(lang):
 <body><a class="skip" href="#main">{u['skip']}</a>
 {header(lang)}
 <main id="main">
-<section class="hero wrap"><h1><span>{u['headline'][0]}</span><span>{u['headline'][1]}</span></h1><div class="hero-aside"><p>{u['intro']}</p><a class="text-action" href="#showcase">{u['follow']} <span aria-hidden="true">↓</span></a></div></section>
+<section class="hero wrap"><h1><span>{u['headline'][0]}</span><span>{u['headline'][1]}</span></h1><div class="hero-aside"><p>{u['intro']}</p><div class="hero-links"><a class="text-action" href="#showcase">{u['follow']} <span aria-hidden="true">↓</span></a><a class="text-action" href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a></div></div></section>
 {showcase}
 {render_explore(lang)}
 <section class="closing wrap"><div><h2>{u['closing']}</h2><p>{u['release']}</p></div><div class="closing-actions"><a class="button" href="{PREVIEW}">{u['release_cta']} <span class="external-icon" aria-hidden="true"></span></a><a href="{INSTALL}">{u['guide']} <span class="external-icon" aria-hidden="true"></span></a></div></section></main>

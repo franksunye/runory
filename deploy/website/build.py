@@ -11,6 +11,9 @@ from zipfile import ZipFile
 from homepage import FIGURES, STATIC, UI, render
 from repairs import ORIGIN, write_repairs
 from check_repair import verify_repair
+from legacy_demo import add_legacy_demo
+from demo import write_demo
+from check_demo import verify_demo
 
 ROOT = Path(__file__).resolve().parent
 
@@ -113,14 +116,17 @@ def main():
         unpack_release(site)
         write_homepages(site)
         write_repairs(site)
+        write_demo(site)
+        add_legacy_demo(site)
         routes = verify_site(site)
         verify_repair(site)
+        verify_demo(site)
         out = ROOT / "dist"
         # Keep the previous known-good output until the full new site passes.
         if out.exists():
             out.rename(Path(staging) / "previous")
         site.rename(out)
-    print(f"Built {routes} localized pages in {out}.")
+    print(f"Built {routes} sitemap pages and two demo tours in {out}.")
 
 
 if __name__ == "__main__":
