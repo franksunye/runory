@@ -272,7 +272,13 @@ function commandExecutionStatement(
  */
 export async function executeCommand<TAggregate = Record<string, unknown>>(
   envelope: CommandEnvelope,
-  handler: (envelope: CommandEnvelope) => Promise<CommandHandlerResult<TAggregate>>
+  handler: (envelope: CommandEnvelope) => Promise<CommandHandlerResult<TAggregate>>,
+  // A command that strengthened its input hash may recover missing fields
+  // from an older successful receipt. New executions always use the full input.
+  legacyReplay?: {
+    input: unknown;
+    matches: (stored: CommandResult<TAggregate>) => boolean | Promise<boolean>;
+  },
 ): Promise<CommandResult<TAggregate>> {
   const inputHash = hashInput(envelope.input);
   // Workspace-scoped Contracts fail closed before domain code runs.
@@ -296,29 +302,37 @@ export async function executeCommand<TAggregate = Record<string, unknown>>(
     id: string;
     status: string;
     input_hash: string;
+    command_type: string;
+    actor_type: string;
+    actor_id: string;
     result_json: string | null;
     error_code: string | null;
   }>(
-    `SELECT id, status, input_hash, result_json, error_code
+    `SELECT id, status, input_hash, command_type, actor_type, actor_id, result_json, error_code
      FROM ${TABLES.commandExecutions}
      WHERE workspace_id = ? AND command_id = ?`,
     [envelope.workspaceId, envelope.commandId]
   );
 
   if (existing) {
-    if (existing.input_hash !== inputHash) {
+    // Different operations (e.g. Quote recalculation and submission) can
+    // have identical input. Never replay another operation or actor's receipt.
+    const sameOperation = existing.command_type === envelope.commandType &&
+      existing.actor_type === envelope.actor.type && existing.actor_id === envelope.actor.id;
+    const stored = sameOperation && existing.status === "succeeded" && existing.result_json
+      ? JSON.parse(existing.result_json) as CommandResult<TAggregate> : null;
+    const sameInput = existing.input_hash === inputHash ||
+      (stored && legacyReplay && existing.input_hash === hashInput(legacyReplay.input) && await legacyReplay.matches(stored));
+    if (!sameOperation || !sameInput) {
       throw new BusinessError(
         ERROR_CODES.IDEMPOTENCY_KEY_REUSED,
-        `IDEMPOTENCY_KEY_REUSED: Command ID "${envelope.commandId}" was already used with different input. ` +
+        `IDEMPOTENCY_KEY_REUSED: Command ID "${envelope.commandId}" was already used with a different operation, actor or input. ` +
         `Use a new command ID for a different request.`,
         409
       );
     }
     // Same command, same input → return stored result (idempotent)
-    if (existing.status === "succeeded" && existing.result_json) {
-      const stored = JSON.parse(existing.result_json) as CommandResult<TAggregate>;
-      return stored;
-    }
+    if (stored) return stored;
     // If previous attempt failed, allow retry by deleting the failed record
     if (existing.status === "failed") {
       await execute(

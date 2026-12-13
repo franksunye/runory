@@ -6,7 +6,7 @@
 | Topic | `customization` |
 | Applies to | Existing MCP/Skill usage and Agent-first direction |
 | Owner | Product / Engineering |
-| Last reviewed | 2026-12-12 |
+| Last reviewed | 2026-12-13 |
 | Supersedes | — |
 | Superseded by | — |
 
@@ -75,7 +75,7 @@ For the bounded independent preview, the prebuilt image includes the existing st
 
 ### Available tools
 
-The v0.9.0 source interface registers **32 tools**, including five starter and technician operations and two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
+The v0.10.0 source interface registers **38 tools**, including five starter and technician operations and two typed first-job commands. Check the connected server's version and tool list: an older release bundle does not acquire these tools by reading this document. The tool names follow the operation-family convention — no `runory.*` prefix. Extension changes flow through the plan / preview / apply pipeline.
 
 #### Installed capability and command discovery
 
@@ -87,6 +87,21 @@ The v0.9.0 source interface registers **32 tools**, including five starter and t
 Begin assembly with `workspace.capabilities`, then `workspace.inspect` / `object.inspect` and `pack.list`. Use the installed versions and extension points when proposing a configuration. The capability response has `schemaVersion: "1.0"` and explicit `limits`: it is discovery-only, and the current Contracts do **not** contain complete command input schemas. Missing or incompatible installed dependencies cause discovery to fail; ask the operator to repair them instead of inferring availability from the source catalog.
 
 The `authorizationPrerequisites` flags are necessary conditions, not an execution permit. Record visibility/state, assignment, separation of duties and human approval are rechecked by the existing command runtime. `record.commands` lists declared record-surface actions; it does not cover every purpose-built command or add callable MCP tools. Use only tools actually advertised by the connected server. Do not invent arguments, convert discovered keys into a generic HTTP proxy, or use record CRUD to bypass governed transitions. Full named-action coverage and independent two-solution assembly remain separate acceptance work.
+
+#### Quote and invoice operations
+
+Check the connected tool list. The December 13 preview at `636149a` still reports version 0.9.0. Use a server and runtime that support the following operations together. All tools accept an optional `workspaceId`.
+
+| Tool | Input | Result or next step |
+| --- | --- | --- |
+| `quote.next_step` | `quoteId` | Read the visible record, available transitions and any required human decision. |
+| `quote.recalculate` | `quoteId`, `expectedVersion`, `idempotencyKey` | Recalculate the draft using stored lines and review totals. |
+| `quote.submit_for_approval` | Same write fields, fresh key | Request review. Wait for authorized approval, delivery and the customer's decision. |
+| `quote.convert_to_work_order` | Same write fields, fresh key | Convert only an accepted quote. Match both links in the read-back before dispatch. |
+| `quote.inspect_document` | `quoteId`, `revision` | Inspect an audited revision, lines, watermark and totals in major currency units. |
+| `invoice.inspect` | `invoiceId` | Read invoice status, order and balance in minor units with `invoice.read`. |
+
+Use `aggregate_version` for a command and `revision_number` for document inspection. Obtain `workspace:read` for verification and `records:write` for commands, plus the applicable business permissions. Retry an uncertain write with identical inputs and key only. A missing read-back after success requires inspection. Never replace a human decision with a direct status edit.
 
 #### First repair: triage and dispatch
 
@@ -296,7 +311,7 @@ The CLI lives in `apps/cli` and is focused on module development, not workspace 
 
 ## Current limitations (honest)
 
-- The v0.9.0 source interface includes typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
+- The v0.10.0 source interface includes typed Work Order triage and Visit dispatch alongside installed-capability discovery. The remaining discovered commands are not automatically callable tools, and this bounded slice is not independent assembly acceptance. Check the installed server's version and tools before use.
 - The provided transport is stdio. A client needs compatible local process support or a separately verified integration; this does not establish a direct remote ChatGPT connection.
 - The MCP server authenticates with a workspace API key (`RUNORY_API_KEY`). Without a key, it only works in local dev.
 - API-key scopes limit every operation in addition to the creator's current role. Use `workspace:read` for discovery, `records:write` for business writes, and `extensions:manage` for Pack/Extension changes. `workspace.list` returns only the key's bound Workspace. Creating a Workspace and administering credentials/membership require a user session; a Workspace-scoped key cannot expand itself to account-wide access.
@@ -314,7 +329,7 @@ See [Release Notes](./release-notes.md) for the version roadmap.
 
 ## Repair assembly examples
 
-Use a private test workspace and synthetic data for each brief. These examples describe the v0.9.0 source server over stdio MCP. Check the actual release, client transport and tool schemas before proceeding. A missing tool is a reason to stop and report the gap. Do not substitute a demo Pack, create credentials for a member or use direct database writes.
+Use a private test workspace and synthetic data for each brief. These examples describe the v0.10.0 source server over stdio MCP. Check the actual release, client transport and tool schemas before proceeding. A missing tool is a reason to stop and report the gap. Do not substitute a demo Pack, create credentials for a member or use direct database writes.
 
 ### Review the common starter
 

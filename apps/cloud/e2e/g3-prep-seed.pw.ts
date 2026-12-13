@@ -16,7 +16,6 @@ import {
   getVisitWorkItemId,
   resolveWorkspace,
   saveFormAndWaitForCreate,
-  selectField,
   switchPersona,
   syncPackPermissionGroups,
   uniqueDispatchWindow,
@@ -85,8 +84,8 @@ test.describe("G3 prep seed", () => {
     const quoteTitle = `${runToken} Approval sample`;
     await fillField(page, "quote_number", `Q-${runToken}-IR`);
     await fillField(page, "title", quoteTitle);
-    await selectField(page, "status", "draft");
-    await fillField(page, "version", "1");
+    await expect(page.locator("#field-status, #field-work_order_id, #field-grand_total")).toHaveCount(0);
+    await expect(page.locator("#field-version")).toHaveCount(0);
     await fillField(page, "currency", "USD");
     await chooseLookup(page, "company_id", parties.companyName);
     await chooseLookup(page, "contact_id", parties.contactName);

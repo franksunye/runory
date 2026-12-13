@@ -152,8 +152,12 @@ export default function SchemaField({ field, value, displayValue, onChange, work
       case "lookup": {
         const targetObject =
           (field.validation?.targetObject as string | undefined) ?? "";
+        const quoteParty = field.objectKey === "quote" &&
+          (field.fieldKey === "contact_id" || field.fieldKey === "service_site_id");
         return (
           <LookupField
+            key={quoteParty ? JSON.stringify(lookupFilters) : undefined}
+            quoteParty={quoteParty}
             id={fieldId}
             name={fieldName}
             workspaceId={workspaceId}
@@ -234,6 +238,7 @@ function toLookupOption(record: Record<string, unknown>): LookupOption {
 }
 
 function LookupField({
+  quoteParty,
   id,
   name,
   workspaceId,
@@ -245,6 +250,7 @@ function LookupField({
   t,
   filters,
 }: {
+  quoteParty?: boolean;
   id?: string;
   name?: string;
   workspaceId?: string;
@@ -271,6 +277,13 @@ function LookupField({
     if (!workspaceId || !targetObject) return;
     if (!value) {
       setSelectedLabel("");
+      setResolving(false);
+      return;
+    }
+    // Quote detail supplies the scoped label. A later choice takes precedence
+    // over that initial value, even when full CRM detail access is unavailable.
+    if (quoteParty && (selectedLabel || initialLabel)) {
+      if (!selectedLabel && initialLabel) setSelectedLabel(initialLabel);
       setResolving(false);
       return;
     }
@@ -301,7 +314,7 @@ function LookupField({
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, targetObject, value, initialLabel]);
+  }, [workspaceId, targetObject, value, initialLabel, quoteParty]);
 
   useEffect(() => {
     if (!open || !workspaceId || !targetObject) return;
@@ -319,7 +332,14 @@ function LookupField({
         : `/api/workspaces/${workspaceId}/objects/${targetObject}/records?${params.toString()}`;
       apiFetch<{ success: boolean; data?: Array<Record<string, unknown>> }>(
         optionsUrl
-      ).then((json) => {
+      ).then(async (json) => {
+        // Sales Quote alone does not grant general CRM access. The dedicated
+        // selector exposes just names and IDs for the company selected above.
+        if (!cancelled && quoteParty && json.success && json.data?.length === 0 &&
+          filters.some(filter => filter.field === "company_id" && filter.value)) {
+          params.set("target", targetObject);
+          json = await apiFetch<typeof json>(`/api/workspaces/${workspaceId}/quotes/customer-options?${params.toString()}`);
+        }
         if (!cancelled) {
           const normalized = json.success && Array.isArray(json.data) ? json.data.map(toLookupOption) : [];
           const needle = search.trim().toLowerCase();
@@ -332,7 +352,7 @@ function LookupField({
       });
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [workspaceId, targetObject, search, open, filters]);
+  }, [workspaceId, targetObject, search, open, filters, quoteParty]);
 
   useEffect(() => {
     const closeOnOutsideClick = (event: MouseEvent) => {

@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer, TOOL_COUNT } from "./server";
 
-// ── Expected v0.9.0 operation surface ──
+// ── Expected v0.10.0 operation surface ──
 //
 // Keep additions versioned; existing tool names and schemas remain compatible.
 const EXPECTED_TOOLS = [
@@ -42,6 +42,8 @@ const EXPECTED_TOOLS = [
   "starter.plan", "starter.readiness", "starter.apply", "technician.create_dispatchable", "technician.configure_dispatch",
   "work_order.triage",
   "work_order.create_visit",
+  "quote.next_step", "quote.recalculate", "quote.submit_for_approval", "quote.convert_to_work_order",
+  "quote.inspect_document", "invoice.inspect",
 ] as const;
 
 async function connectClient(): Promise<Client> {
@@ -59,7 +61,7 @@ async function connectClient(): Promise<Client> {
   return client;
 }
 
-describe("Runory MCP Server — v0.9.0 operation surface", () => {
+describe("Runory MCP Server — v0.10.0 operation surface", () => {
   it("registers exactly TOOL_COUNT tools", async () => {
     const client = await connectClient();
     const { tools } = await client.listTools();

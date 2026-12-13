@@ -13,6 +13,10 @@ import AdministrationPageHeader from "@/components/administration/Administration
 
 type TabKey = "people" | "roles" | "invitations";
 
+function canInvite(directory: AccessDirectory) {
+  return directory.currentOrganizationRole === "owner" || directory.currentOrganizationRole === "admin";
+}
+
 export default function MembersPage() {
   const params = useParams();
   const workspaceRef = params.workspaceId as string;
@@ -33,6 +37,11 @@ export default function MembersPage() {
       );
       if (!access.success || !access.data) throw new Error(access.error?.message ?? "Unable to load access directory");
       setDirectory(access.data);
+      if (!canInvite(access.data)) {
+        setInvitations([]);
+        setActiveTab(current => current === "invitations" ? "people" : current);
+        return;
+      }
       const invitationResult = await apiFetch<{ success: boolean; data?: AccessInvitation[] }>(
         `/api/organizations/${access.data.organizationId}/invitations`,
         { cache: "no-store" }
@@ -53,8 +62,10 @@ export default function MembersPage() {
   const tabs: Array<{ key: TabKey; label: string; icon: typeof Users; count: number }> = [
     { key: "people", label: zh ? "人员" : "People", icon: Users, count: directory.members.length },
     { key: "roles", label: zh ? "业务角色" : "Business roles", icon: KeyRound, count: directory.roles.length },
-    { key: "invitations", label: zh ? "邀请" : "Invitations", icon: Mail, count: invitations.filter((item) => item.status === "pending").length },
   ];
+  if (canInvite(directory)) {
+    tabs.push({ key: "invitations", label: zh ? "邀请" : "Invitations", icon: Mail, count: invitations.filter((item) => item.status === "pending").length });
+  }
 
   return (
     <div className="space-y-6 page-enter">
@@ -72,7 +83,7 @@ export default function MembersPage() {
 
       {activeTab === "people" && <PeopleAccessPanel directory={directory} workspaceRef={workspaceRef} locale={locale} />}
       {activeTab === "roles" && <RoleCatalogPanel directory={directory} locale={locale} />}
-      {activeTab === "invitations" && <InvitationAccessPanel directory={directory} invitations={invitations} locale={locale} onChanged={load} />}
+      {activeTab === "invitations" && canInvite(directory) && <InvitationAccessPanel directory={directory} invitations={invitations} locale={locale} onChanged={load} />}
     </div>
   );
 }

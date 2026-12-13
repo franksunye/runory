@@ -6,7 +6,7 @@
 | Topic | `workspace` |
 | Applies to | Current Cloud exploration and local development guide |
 | Owner | Product / Engineering |
-| Last reviewed | 2026-11-24 |
+| Last reviewed | 2026-12-13 |
 | Supersedes | — |
 | Superseded by | — |
 
@@ -43,6 +43,15 @@ This bypass requires both the explicit flag and a local `development` or `test` 
 After your first sign-in, Runory creates an Organization and a default Workspace for you. A workspace is the business data and configuration boundary — your records, packs, extensions, and audit logs all live inside it.
 
 You can rename the workspace and create additional workspaces from the dashboard. Each workspace is isolated from every other workspace.
+
+### Invite a teammate in Cloud
+
+1. An organization owner or authorized administrator opens **Members → Invitations**, enters the teammate's address and chooses organization and workspace roles. Use the narrowest roles the teammate needs. Organization administrators can manage other workspaces without an explicit role.
+2. Check the delivery notice. Provider acceptance only confirms that the mail service accepted the message. If delivery is uncertain, resend or revoke the pending invitation. Resending invalidates the previous link.
+3. The teammate opens the newest link within seven days, signs in with the invited address, reviews the organization and workspace access, then chooses **Accept invitation**. Use **Sign in with another email** if the browser is signed in to a different account. Keep the link private.
+4. Confirm membership in **Members**. Pending invitations do not reserve seats. If acceptance fails, check remaining seats and any previous membership before trying again.
+
+Hosted delivery requires a trusted HTTPS application origin (`NEXT_PUBLIC_APP_URL` or the production Vercel project origin) and configured account mail delivery. The protected Demo and the self-hosted operator mailbox do not issue team invitations. The local development shortcut does not test inbox delivery.
 
 ## 3. Install a pack
 

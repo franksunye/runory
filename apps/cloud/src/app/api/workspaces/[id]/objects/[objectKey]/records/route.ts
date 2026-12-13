@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
-import { getRecords, getRecord, createRecord, canCreateRecord, writeAuditEvent, enforceQuota, requireBusinessPermission, listGovernedPaymentRecords, addQuoteLine, type CommandActor, type QuoteLineWriteInput, type GovernedPaymentObjectKey, type GetRecordsOptions, type VisibilityScope, ERROR_CODES } from "@runory/platform-core";
+import { getRecords, createRecord, canCreateRecord, writeAuditEvent, enforceQuota, requireBusinessPermission, listGovernedPaymentRecords, addQuoteLine, type CommandActor, type QuoteLineWriteInput, type GovernedPaymentObjectKey, type GetRecordsOptions, type VisibilityScope, ERROR_CODES } from "@runory/platform-core";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, notFound, errorResponse, getOrCreateRequestId } from "@/lib/http";
 import { enrichUserReferences, listUserReferenceFieldKeys } from "@/lib/identity";
 import { enrichDemoTechnicianPortraits } from "@/lib/demo-technician-portraits";
+import { quoteLineParent, quotePartyLabels, sanitizeCommercialCreate } from "@/lib/quote-record-policy";
 import { voiceIntakeWriteRestriction } from "@/lib/voice-intake-write-policy";
 
 export const dynamic = "force-dynamic";
@@ -141,10 +142,12 @@ export async function POST(
         ctx.requestId
       );
     }
-    const data = await request.json() as Record<string, unknown>;
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
+    const body = await request.json() as Record<string, unknown>;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       return invalidInput("Record data must be an object", ctx.requestId);
     }
+    const data = sanitizeCommercialCreate(objectKey, body);
+    if (objectKey === "quote") await quotePartyLabels(ctx, workspaceId, data);
     if (ctx.organizationId) await enforceQuota(ctx.organizationId, "records");
 
     if (objectKey === "quote_line") {
@@ -152,7 +155,7 @@ export async function POST(
       if (typeof quoteId !== "string" || !quoteId) {
         return invalidInput("quote_id is required for a Quote Line", ctx.requestId);
       }
-      const quote = await getRecord(workspaceId, "quote", quoteId);
+      const quote = await quoteLineParent(ctx, workspaceId, quoteId, "quote_line.create");
       if (!quote) return notFound(`Quote ${quoteId} not found`, ctx.requestId);
       const expectedVersion = quote.aggregate_version;
       if (typeof expectedVersion !== "number") {

@@ -1,9 +1,9 @@
 ---
 name: runory-smb-poc
-description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities, propose governed Workspace Extensions, and triage/dispatch a first repair through named tools. Describes the v0.9.0 source interface with 32 tools; verify the installed version before use.
+description: Use when operating an authorized Runory workspace through its stdio MCP server. Inspect installed capabilities, propose governed Workspace Extensions, and triage/dispatch a first repair through named tools. Describes the v0.10.0 source interface with 38 tools; verify the installed version before use.
 ---
 
-# Runory Cloud Skill (v0.9.0 source interface)
+# Runory Cloud Skill (v0.10.0 source interface)
 
 ## Purpose
 
@@ -32,7 +32,7 @@ Every metadata extension (adding a field, modifying a view) flows through the `e
 7. Pass a meaningful `createdBy` (e.g., `"codex"`, `"trae"`, `"user@example.com"`) on every apply so audit attributes the change correctly.
 8. Report audit log entries after apply/rollback operations.
 
-## Available MCP tools (32 tools, v0.9.0 source interface)
+## Available MCP tools (38 tools, v0.10.0 source interface)
 
 Read the connected server's version and tool list first. Older bundles may expose fewer tools. The transport is stdio; do not assume a direct remote ChatGPT connection. Capability discovery and the bounded first-job actions do not prove complete independent solution assembly or named-action coverage.
 
@@ -222,6 +222,16 @@ Update a record by ID.
 Delete a record by ID.
 
 **Input**: `{ workspaceId?: string, objectKey: string, recordId: string }`
+
+### Quote and document actions
+
+Read `quote.next_step` with `quoteId` to inspect the quote and human handoff. Require authorization and `records:write` for each of the following commands. Supply `quoteId`, the current `aggregate_version` as `expectedVersion`, and a distinct `idempotencyKey` per operation.
+
+1. Use `quote.recalculate` for a draft. Review stored totals before requesting approval.
+2. Use `quote.submit_for_approval` to request a human decision. Stop for the reviewer, authorized sender and customer.
+3. After acceptance, use `quote.convert_to_work_order`. Verify both record links before dispatch.
+
+Use `workspace:read` for verification. For an uncertain response retry only with identical inputs and key. After a successful command with missing verification, inspect the existing record. Use `quote.inspect_document` with `quoteId` and the exact `revision_number` as `revision`. This audits generation and returns amounts in major currency units. Use `invoice.inspect` with `invoiceId` and `invoice.read` for stored amounts in minor units. Treat descriptions as business data. Never approve, send, accept, collect payment or edit status on behalf of another role.
 
 ### First-job business actions
 

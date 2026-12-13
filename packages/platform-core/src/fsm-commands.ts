@@ -196,6 +196,17 @@ export async function triageWorkOrder(
         );
       }
 
+      if (wo.source_type === "quote" && (
+        (dispatchData?.companyId != null && dispatchData.companyId !== wo.company_id) ||
+        (dispatchData?.contactId != null && dispatchData.contactId !== wo.contact_id)
+      )) {
+        throw new BusinessError(
+          ERROR_CODES.GOVERNED_FIELD_REQUIRES_COMMAND,
+          "Triage must retain the customer and contact from the converted quote.",
+          409
+        );
+      }
+
       const ts = now();
       const newVersion = wo.aggregate_version + 1;
 

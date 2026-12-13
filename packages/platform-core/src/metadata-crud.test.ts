@@ -56,6 +56,7 @@ beforeAll(async () => {
       workspace_id TEXT NOT NULL,
       name TEXT,
       email TEXT,
+      parent_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       deleted_at TEXT,
@@ -197,6 +198,28 @@ describe("metadata CRUD", () => {
     expect(records2.length).toBe(1);
     expect(records1[0].name).toBe("WS1");
     expect(records2[0].name).toBe("WS2");
+  });
+
+  it("resolves lookup labels only for live targets in the same workspace", async () => {
+    await execute(
+      `INSERT INTO ${TABLES.fieldDefinitions}
+       (id, workspace_id, object_key, field_key, label, type, ownership, required, validation_json, created_at)
+       VALUES (?, ?, 'test_item', 'parent_id', 'Parent', 'lookup', 'module_owned', 0, ?, ?)`,
+      [genId("flddef"), workspaceId, JSON.stringify({ targetObject: "test_item" }), now()]
+    );
+    const local = await createRecord(workspaceId, "test_item", { name: "Local parent" });
+    const foreign = await createRecord(workspaceId2, "test_item", { name: "Foreign parent" });
+    const deleted = await createRecord(workspaceId, "test_item", { name: "Deleted parent" });
+    for (const parent of [local, foreign, deleted]) {
+      await createRecord(workspaceId, "test_item", { name: "Child", parent_id: parent.id });
+    }
+    await deleteRecord(workspaceId, "test_item", deleted.id);
+    const children = await getRecords(workspaceId, "test_item", { filters: { name: "Child" } });
+    expect(Object.fromEntries(children.map(row => [String(row.parent_id), row.parent_id_display]))).toEqual({
+      [local.id]: "Local parent",
+      [foreign.id]: foreign.id,
+      [deleted.id]: deleted.id,
+    });
   });
 
   it("getFields returns field definitions for an object", async () => {

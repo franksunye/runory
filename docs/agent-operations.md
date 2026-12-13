@@ -53,7 +53,7 @@ This is a read-only inventory. Contracts describe state transitions, actor types
 
 ## First-job command execution and verification
 
-The v0.9.0 source MCP includes two typed job actions: `work_order.triage` and `work_order.create_visit`. They use the same `POST /api/workspaces/[id]/commands/[commandType]` route as the UI. The route checks the visible Work Order and supplied Company/Contact/Technician records in the authorized workspace; the installed Command Runtime remains the authority for actor type, membership, business permission, state, expected version and atomic effects. The caller cannot supply another actor identity.
+The v0.10.0 source MCP includes two typed job actions: `work_order.triage` and `work_order.create_visit`. They use the same `POST /api/workspaces/[id]/commands/[commandType]` route as the UI. The route checks the visible Work Order and supplied Company/Contact/Technician records in the authorized workspace; the installed Command Runtime remains the authority for actor type, membership, business permission, state, expected version and atomic effects. The caller cannot supply another actor identity.
 
 Use existing record tools for Company/Service Site context and a new Work Order, inspect its current command surface, triage it, then plan and dispatch the Visit. Dispatch requires a technician linked to an active resource, a real time window, and configured required completion forms. Do not create a generic Service Visit or update lifecycle fields as a shortcut. See [MCP / Skill Usage](./mcp-skill-usage.md#first-repair-triage-and-dispatch) for complete inputs and examples.
 
@@ -174,9 +174,9 @@ Every apply records: who, through which entry, which API, what changed, before/a
 
 Every API response includes a request ID (from the `x-request-id` header, or generated server-side). Error responses are supportable — they include the request ID and a structured error, but never expose stack traces or SQL details in production. If an operation fails, capture the request ID and check [Troubleshooting](./troubleshooting.md).
 
-## Current source operation contract (v0.9.0)
+## Current source operation contract (v0.10.0)
 
-The source MCP server exposes **32 tools** organized in operation families. Inspect the connected server's actual version and schemas; older bundles retain their released surface. Metadata changes (adding a field, modifying a view) flow through the `extension.plan → extension.preview → extension.apply` pipeline. Named business actions use their installed Command Contracts.
+The source MCP server exposes **38 tools** organized in operation families. Inspect the connected server's actual version and schemas; older bundles retain their released surface. Metadata changes (adding a field, modifying a view) flow through the `extension.plan → extension.preview → extension.apply` pipeline. Named business actions use their installed Command Contracts.
 
 | Family | Tools | Purpose |
 | --- | --- | --- |
@@ -187,8 +187,16 @@ The source MCP server exposes **32 tools** organized in operation families. Insp
 | Workflow / Automation | `workflow.inspect`, `automation.inspect` | Inspect workflows and automations |
 | History / Audit | `agent_operation.history`, `audit.search` | Review what changed and who changed it |
 | Record | `record.create`, `record.list`, `record.get`, `record.update`, `record.delete`, `record.commands` | Governed record CRUD and current command discovery |
+| Quote | `quote.next_step`, `quote.recalculate`, `quote.submit_for_approval`, `quote.convert_to_work_order` | Discover transitions, recalculate a draft, request human review and convert an accepted quote |
+| Document inspection | `quote.inspect_document`, `invoice.inspect` | Explicit quote revision and authorized invoice balance |
 | First job | `work_order.triage`, `work_order.create_visit` | Typed triage and atomic dispatch, with idempotent receipts and separate read-back |
 | Field handoff | `field_handoff.inspect`, `field_handoff.prepare` | Inspect submitted evidence and prepare an internal draft for human publication |
+
+### Reviewing a quote
+
+Use `quote.next_step` for the authorized quote and current handoff. Three named commands use the same Workspace command route, actor, version and idempotency checks as other governed writes. Use a new idempotency key for each operation, even with the same quote ID. On a lost response, retry only with the original key, version and inputs. On a successful receipt with unavailable read-back, inspect current records before taking another step.
+
+`GET /api/workspaces/[id]/quotes/[quoteId]/document?format=json&revision=N` requires an exact current revision and access to all lines. It audits generation and excludes customer contact details. Existing HTML output remains the default. `invoice.inspect` reads the governed invoice record under `invoice.read`, returning the order link, status and stored amounts in minor units. Quote amounts are in major units. Neither inspection sends documents or collects payment.
 
 ### Example: safe field addition (`object.field.add`)
 
@@ -259,7 +267,7 @@ Extension Plan:
 
 ## Current limitations
 
-- The v0.9.0 source interface has 32 tools. It does not expose every discovered command as a callable tool; complete independent solution assembly remains separate acceptance work.
+- The v0.10.0 source interface has 38 tools. It does not expose every discovered command as a callable tool; complete independent solution assembly remains separate acceptance work.
 - View modifications support a fixed, approved component set (table, form, metric, chart, review queue, timeline, detail panel, empty state, action bar). Arbitrary generated UI is not supported.
 - Rollback reverts the latest extension version; multi-step rollback chains are not yet first-class.
 

@@ -65,6 +65,7 @@ import {
   voidInvoice,
   getRecord,
 } from "@runory/platform-core";
+import { validateDraftCustomer, validateStoredQuoteParties } from "@/lib/quote-record-policy";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, getOrCreateRequestId, notFound } from "@/lib/http";
 
@@ -159,23 +160,31 @@ export async function POST(
     }
     const expectedVersion = body.expectedVersion ?? 1;
 
-    // The Agent's first-job commands use the same record visibility as the UI.
+    // Agent commands use the same record visibility as the UI.
     // A known ID (including a related record ID) never grants cross-workspace
     // or hidden-record access. The Contract Runtime still authorizes execution.
-    if (commandType === "work_order.triage" || commandType === "work_order.create_visit") {
+    const quoteCommand = commandType === "quote.recalculate" || commandType === "quote.submit_for_approval" ||
+      commandType === "quote.convert_to_work_order";
+    if (quoteCommand || commandType === "work_order.triage" || commandType === "work_order.create_visit") {
       const visibilityScope = {
         userId: ctx.principal!.userId, role: ctx.workspaceRole, organizationRole: ctx.organizationRole,
       };
-      const targets: Array<[string, unknown]> = [["work_order", body.aggregateId]];
+      const targets: Array<[string, unknown]> = [[quoteCommand ? "quote" : "work_order", body.aggregateId]];
       if (commandType === "work_order.triage") {
         if (body.companyId !== undefined) targets.push(["company", body.companyId]);
         if (body.contactId !== undefined) targets.push(["contact", body.contactId]);
-      } else if (body.technicianId !== undefined) {
+      } else if (commandType === "work_order.create_visit" && body.technicianId !== undefined) {
         targets.push(["technician", body.technicianId]);
       }
       for (const [objectKey, recordId] of targets) {
-        if (typeof recordId !== "string" || !await getRecord(workspaceId, objectKey, recordId, { visibilityScope })) {
-          return notFound("A command target or related record is not available in this workspace.", ctx.requestId);
+        const target = typeof recordId === "string" && await getRecord(workspaceId, objectKey, recordId, { visibilityScope });
+        if (!target) return notFound("A command target or related record is not available in this workspace.", ctx.requestId);
+        // Replays of completed transitions must reach the command runtime even
+        // if an associated customer record has since been archived.
+        if (objectKey === "quote" && target.aggregate_version === expectedVersion &&
+          ((commandType === "quote.submit_for_approval" && target.status === "draft") ||
+           (commandType === "quote.convert_to_work_order" && target.status === "accepted"))) {
+          await validateStoredQuoteParties(workspaceId, target);
         }
       }
     }
@@ -477,6 +486,7 @@ export async function POST(
 
       // ── Quote Create Draft (§6.1) ──
       case "quote.create_draft":
+        await validateDraftCustomer(ctx, workspaceId, body, idempotencyKey);
         result = await createQuoteDraft(
           workspaceId,
           {

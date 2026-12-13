@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import SchemaForm from "./SchemaForm";
+import { createProtectedFields } from "./record-form-policy";
 import type { FieldDefinition } from "@runory/platform-core";
 import {
   useFields,
@@ -47,7 +48,9 @@ export default function ObjectCreatePage({
   const loading = loadingObj || loadingViews;
   const fields: FieldDefinition[] = objDetail?.fields ?? [];
   const viewConfig = views.find((v) => v.viewKey === viewKey)?.config ?? null;
-  const parentField = searchParams.get("parentField");
+  const protectedFields = createProtectedFields(objectKey);
+  const requestedParent = searchParams.get("parentField");
+  const parentField = requestedParent && !protectedFields.includes(requestedParent) ? requestedParent : null;
   const parentId = searchParams.get("parentId");
   const requestedReturnTo = searchParams.get("returnTo");
   const returnTo = requestedReturnTo?.startsWith(`/w/${workspaceId}/`) ? requestedReturnTo : basePath;
@@ -115,6 +118,7 @@ export default function ObjectCreatePage({
           fields={fields}
           viewConfig={viewConfig}
           initialValues={contextValues}
+          excludedFields={protectedFields}
           hiddenFields={parentField ? [parentField] : []}
           onSubmit={handleSubmit}
           onCancel={() => router.push(returnTo)}

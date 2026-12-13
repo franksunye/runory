@@ -18,14 +18,14 @@
     "../../../apps/cloud/src/components/DemoBanner.tsx": "b5c62f5b90dbc6a368d15d99fa7c5ffca957444e321891032bd118d706495773",
     "../../../apps/cloud/src/components/FieldSetup.tsx": "c6a832f5cbe86b1c5b0e0a2f385a55f78916c9e7c87001d9199bf4cc857edf5c",
     "../../../apps/cloud/src/components/NavigationShell.tsx": "fa3404510896ea5ab0d3543d018569c7bc64ff1c6700f503616b35f1500596d7",
-    "../../../apps/cloud/src/components/ObjectDetailPage.tsx": "832faaa1b5d07cce350c2c76d91030fa47513a92e165ec93073f06045efe531e",
+    "../../../apps/cloud/src/components/ObjectDetailPage.tsx": "77c0dbfbe5e3c561680eeeee12c473f29f1028be943fc4920fae9ca342c9ef7a",
     "../../../apps/cloud/src/components/ObjectListPage.tsx": "761baa8c81b6c9dcd78a8be25dac45a493ef42c1e0a3f735e87d63072c1ebf38",
     "../../../apps/cloud/src/components/PersonaSwitcher.tsx": "1c6306eb0e2a461a030f30f63ea7b867b7ac0a7fe57a0a947a64e2b631c5ec8c",
     "../../../apps/cloud/src/components/RecordLifecycleBar.tsx": "0d62a00f6051575814263aaf336e3ab140acc7f6ad5264fcb125d4462852bb76",
     "../../../apps/cloud/src/components/RecordTimelineSection.tsx": "34ec4a9c69c43b0056ccc5abb8bcd769a7d8d92386247ecd47960d062af5e8c2",
     "../../../apps/cloud/src/components/RecordWorkflowPanel.tsx": "718b44218d6118c276e2eb469fcfc71913ed88bcd3f4224762ec9d6bc7e5e7eb",
-    "../../../apps/cloud/src/components/SchemaField.tsx": "0d07ffc24104a264879e708e9197a37bd12c1b15797817ca11fbc81243da7058",
-    "../../../apps/cloud/src/components/SchemaForm.tsx": "6288161ba15e2028c0b0c10840434a927e9294d1fdf7ba997921a223e6df36d9",
+    "../../../apps/cloud/src/components/SchemaField.tsx": "deb81b8c15298f85b957fcac029eab46b5709b363cc57416f7184414ab0bcb59",
+    "../../../apps/cloud/src/components/SchemaForm.tsx": "7496ae1cf4c04c33bd3352ceb839687ab401aa777168c82dc88802b6ae10e710",
     "../../../apps/cloud/src/components/SchemaTable.tsx": "9f9628f04db403a7ecb04421e724ca4d385cbf9eeac0feee5593c762be9ccfea",
     "../../../apps/cloud/src/components/UserAvatar.tsx": "32719977b6a03ac2a5d0e4de4e9c985779b73fee95c9ac76aa25792ce9a48594",
     "../../../apps/cloud/src/components/administration/AdministrationNavigation.tsx": "254859bf0efb4711618e629ca1c87ec6f3714c4ea34e0078651a3334972a1246",
@@ -48,6 +48,7 @@
     "../../../apps/cloud/src/components/layout/SectionHeader.tsx": "1dd8add748fbd468b13b53f15823a9e0a4ef8b4a53f5210bcd90100f506c79c3",
     "../../../apps/cloud/src/components/layout/index.ts": "2bdff7825ee787463c59aa0f3fc1bad1c7789f315ad427cda85c21a7c29d5230",
     "../../../apps/cloud/src/components/planning/PlanningMap.tsx": "b4548c8e7dabda65f69cabe4e1c279afee06bdf4028128b8844b0937bf1df97d",
+    "../../../apps/cloud/src/components/record-form-policy.ts": "1e15533f376d2f3a2613bf0e7cd8df4677185ddfb513cbb07d910913f20946d0",
     "../../../apps/cloud/src/components/states/EmptyState.tsx": "b39f843998859f0259ade19df13ea641e283459f98aa047312b94119db1dd92d",
     "../../../apps/cloud/src/components/states/ErrorState.tsx": "efe16dab2e53034cc7866069ee3a2d1c727d0c9d11b1080d17bd2a41bfcf7b47",
     "../../../apps/cloud/src/components/states/LoadingState.tsx": "c4085645f3f42c142586caf69541fbb36a39ae22120c3386a482b9d26014e5ee",
@@ -99,7 +100,7 @@
     "workspace.tsx": "42460378ee74ac798a480dac2aa86a86865881222cbe778ff67f008c72a66c56"
   },
   "assets": {
-    "workspace.js": "22098a5485d8b36d04c02297539df5695992637fecd9d8f4d5a67f8f926eb9d4",
+    "workspace.js": "6c3c4b394c6c2dfc467520d54edda2580d86251329ae6aef1392044de7e912fb",
     "workspace.css": "0f92c9f08eb0e4aad13c03dd3db9f0b09e881d4a89460762fc3da22e977b1c46"
   }
 }

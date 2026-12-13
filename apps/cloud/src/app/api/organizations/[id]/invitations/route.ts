@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  createInvitation,
+  createInvitation, prepareInvitationMail, runWithDatabaseTransaction,
   listOrganizationInvitations,
 } from "@runory/platform-core";
+import { invitationManager, invitationResponse } from "@/lib/team-invitation";
 import { requireOrganizationAccess } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 
@@ -45,49 +46,18 @@ export async function POST(
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const organizationId = (await params).id;
-    const { principal, membership } = await requireOrganizationAccess(
-      request,
-      organizationId
-    );
-
-    const body = (await request.json()) as {
-      email: string;
-      organizationRole: "member" | "admin";
-      workspaceGrants?: Array<{ workspaceId: string; workspaceRole: "admin" | "member" | "viewer" }>;
-    };
-    const parsed = inviteSchema.safeParse(body);
+    const parsed = inviteSchema.safeParse(await request.json());
     if (!parsed.success) {
       return invalidInput(parsed.error.message, requestId);
     }
 
-    const { invitation, token } = await createInvitation(
-      organizationId,
-      principal.userId,
-      membership.role,
-      {
-        email: parsed.data.email,
-        organizationRole: parsed.data.organizationRole,
-        workspaceGrants: parsed.data.workspaceGrants,
-      }
-    );
-
-    // In production: send email with the invitation link.
-    // In dev: return the raw token for testing.
-    const devToken = process.env.NODE_ENV !== "production" ? token : undefined;
-
-    return successResponse(
-      {
-        id: invitation.id,
-        email: invitation.emailNormalized,
-        role: invitation.organizationRole,
-        status: invitation.status,
-        expiresAt: invitation.expiresAt,
-        workspaceGrants: invitation.workspaceGrants,
-        devToken,
-      },
-      201,
-      requestId
-    );
+    const result = await runWithDatabaseTransaction(async () => {
+      const manager = await invitationManager(request, organizationId);
+      const deliver = await prepareInvitationMail(parsed.data.email, manager.userId);
+      const issued = await createInvitation(organizationId, manager.userId, manager.role, parsed.data);
+      return { ...issued, deliver };
+    });
+    return await invitationResponse(result, 201, requestId);
   } catch (e) {
     return handleError(e, requestId);
   }
