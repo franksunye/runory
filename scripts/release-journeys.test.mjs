@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkResults, groups, partition, planJourneys, projects } from "./release-journeys.mjs";
+import { browserJobs, checkResults, groups, partition, planJourneys, projects } from "./release-journeys.mjs";
 
 // Independent baseline for the 52 release cases at 6c03e36 and 2 assembly cases. A discovery
 // change should be reviewed together with its coverage impact.
@@ -132,4 +132,16 @@ test("focused PRs retain assembly and the union of affected real browser behavio
   assert.deepEqual(select(field + "work-orders/[workOrderId]/page.tsx").group.sort(),
     ["assembly", "calls", "invoice-access", "mobile"]);
   assert.deepEqual(select(office + "planning/page.tsx").group.sort(), ["assembly", "calls", "dispatch", "mobile"]);
+});
+
+test("mixed runner plan covers every requested browser exactly once", () => {
+  for (const selected of [groups, ["mobile", "customer"], ["calls"], ["assembly"], []]) {
+    const jobs = browserJobs(selected);
+    const pairs = jobs.flatMap(({ group, profile }) =>
+      (profile === "both" ? projects : [profile]).map(project => [group, project]));
+    assert.deepEqual(pairs, selected.flatMap(group => projects.map(project => [group, project])));
+    assert.equal(new Set(jobs.map(job => job.group + "/" + job.profile)).size, jobs.length);
+  }
+  assert.equal(browserJobs(groups).length, 11);
+  assert.throws(() => browserJobs(["unknown"]));
 });

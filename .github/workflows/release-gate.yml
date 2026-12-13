@@ -137,7 +137,7 @@ jobs:
         run: node scripts/plan-release.mjs
 
   journeys:
-    name: Local G1 G2 and recovery (both browsers, ${{ matrix.group }})
+    name: Local G1 G2 and recovery (${{ matrix.profile }}, ${{ matrix.group }})
     needs: journey-plan
     if: needs.journey-plan.outputs.scope != 'static'
     runs-on: ubuntu-latest
@@ -158,14 +158,19 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @runory/cloud exec playwright install --with-deps chromium
-      - run: pnpm verify:release:local
+      - name: Verify assigned browser coverage
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          if [[ "$PROFILE" != both ]]; then export RUNORY_BROWSER_PROJECT="$PROFILE"; fi
+          pnpm verify:release:local
       # The harness admits only synthetic local data and no provider credentials.
       # Keep traces even when a retry passes, so intermittent failures are diagnosable.
       - name: Retain synthetic verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: local-release-evidence-both-${{ matrix.group }}
+          name: local-release-evidence-${{ matrix.profile }}-${{ matrix.group }}
           if-no-files-found: error
           path: |
             apps/cloud/test-results/release/**/*-result.json

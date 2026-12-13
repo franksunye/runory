@@ -24,8 +24,18 @@ const files = {
   "g2-s3-invoice-sandbox-pay.pw.ts": ["billing", 1],
   "field-starter.pw.ts": ["assembly", 2],
 };
-// Queue long groups first across both profiles, leaving the short ones last.
+// Start the longest combined groups first, leaving short groups last.
 export const groups = ["billing", "customer", "mobile", "invoice-access", "calls", "dispatch", "sales", "assembly"];
+// Run the slowest pairs on separate runners. The remaining groups amortize
+// Playwright installation and server startup across both profiles.
+export function browserJobs(selected) {
+  const split = new Set(["customer", "invoice-access", "calls"]);
+  return selected.flatMap(group => {
+    assert(groups.includes(group), "Unknown browser group");
+    return (split.has(group) ? projects : ["both"]).map(profile => ({ group, profile }));
+  });
+}
+
 
 // Only narrow a PR when every path is understood. A change to the runtime,
 // schema, authorization, shared UI, a fixture or CI itself needs all groups.
