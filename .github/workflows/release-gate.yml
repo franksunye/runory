@@ -10,7 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-gate-${{ github.ref }}
+  # Give each main commit a separate queue. GitHub otherwise evicts older
+  # pending runs and a previous candidate blocks the next one for a full run.
+  group: release-gate-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   # Preserve the completed evidence of each main release candidate; new work
   # must not cancel a running full regression suite. PRs may supersede checks.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,6 +24,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # Save runner slots for the longer browser jobs. All four packages
+      # still run in fresh checkouts, even if one of them fails.
+      max-parallel: 1
       matrix:
         package: [contracts, cloud, mcp, sdk-testing]
     steps:
@@ -42,6 +47,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     steps:
@@ -101,16 +107,38 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit:production
 
+  journey-plan:
+    name: Validate browser matrix
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check partition and result validation
+        run: node --test scripts/release-journeys.test.mjs
+      - name: Check the public website offline
+        run: python3 -B deploy/website/build.py
+      - id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/plan-release.mjs
+
   journeys:
-    name: Local G1 G2 and recovery (${{ matrix.browser }})
+    name: Local G1 G2 and recovery (${{ matrix.browser }}, ${{ matrix.group }})
+    needs: journey-plan
+    if: needs.journey-plan.outputs.scope != 'static'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        browser: [desktop-chromium, mobile-chromium]
+      matrix: ${{ fromJSON(needs.journey-plan.outputs.matrix) }}
     env:
       RUNORY_BROWSER_PROJECT: ${{ matrix.browser }}
+      RUNORY_BROWSER_GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -129,10 +157,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: local-release-evidence-${{ matrix.browser }}
+          name: local-release-evidence-${{ matrix.browser }}-${{ matrix.group }}
+          if-no-files-found: error
           path: |
             apps/cloud/test-results/release/**/*-result.json
             apps/cloud/test-results/release/**/verification-summary.json
+            apps/cloud/test-results/release/**/journey-plan.json
             apps/cloud/test-results/release/**/server.log
             apps/cloud/test-results/e2e/browser-report.json
             apps/cloud/test-results/e2e/browser-artifacts/**
@@ -141,11 +171,21 @@ jobs:
   release-gate:
     name: Release Gate
     if: always()
-    needs: [tests, core-tests, build, dependencies, journeys]
+    needs: [tests, core-tests, build, dependencies, journey-plan, journeys]
     runs-on: ubuntu-latest
     steps:
       - name: Require every release check
         env:
           CHECK_RESULTS: ${{ toJSON(needs) }}
         run: |
-          node -e 'const checks=JSON.parse(process.env.CHECK_RESULTS); if(Object.values(checks).some(check=>check.result!=="success")) process.exit(1);'
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const checks = JSON.parse(process.env.CHECK_RESULTS);
+          const scope = checks["journey-plan"].outputs.scope;
+          const pr = process.env.GITHUB_EVENT_NAME === "pull_request";
+          assert(scope === "full" || (pr && ["focused", "static"].includes(scope)));
+          for (const [name, check] of Object.entries(checks)) {
+            const skipped = name === "journeys" && pr && scope === "static";
+            assert.equal(check.result, skipped ? "skipped" : "success", name);
+          }
+          NODE

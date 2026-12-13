@@ -105,7 +105,7 @@ test.describe("G2-S5 role denial smoke", () => {
     await expectRecordStatus(page, workspace.workspaceId, "quote", denyQuoteId, "in_review");
   });
 
-  test("technician cannot read, triage or dispatch an unassigned work order", async ({ page }) => {
+  test("technician cannot read, triage or dispatch an unassigned work order", { tag: "@dispatch-access" }, async ({ page }) => {
     const runToken = `G2S5-Dispatch-${Date.now()}`;
     const workspace = await roleWorkspace(page);
     const { workOrderId } = await createConvertedWorkOrder(page, workspace, `${runToken}-WO`);
@@ -177,7 +177,7 @@ test.describe("G2-S5 role denial smoke", () => {
     expect((await visitsAfter.json()).data, "denied dispatch creates no visit").toEqual([]);
   });
 
-  test("technician can read assigned completed work but cannot issue an invoice", async ({ page }) => {
+  test("technician can read assigned completed work but cannot issue an invoice", { tag: "@invoice-access" }, async ({ page }) => {
     const workspace = await roleWorkspace(page);
     const { workOrderId } = await createCompletedQuoteWorkOrder(page, workspace, `G2S5-Invoice-${Date.now()}`);
     await expectRecordStatus(page, workspace.workspaceId, "work_order", workOrderId, "completed");

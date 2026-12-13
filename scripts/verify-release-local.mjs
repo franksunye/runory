@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+import { checkResults, filters, groups, partition, projects } from "./release-journeys.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const cloud = path.join(root, "apps/cloud");
@@ -15,8 +16,12 @@ const require = createRequire(import.meta.url);
 // Each CI browser project gets its own server, database and upload directory.
 // Without a selection, local verification continues to run both projects.
 const browserProject = process.env.RUNORY_BROWSER_PROJECT;
-if (browserProject && !["desktop-chromium", "mobile-chromium"].includes(browserProject)) {
+if (browserProject && !projects.includes(browserProject)) {
   throw new Error("RUNORY_BROWSER_PROJECT must name a configured release browser project");
+}
+const browserGroup = process.env.RUNORY_BROWSER_GROUP;
+if (browserGroup !== undefined && (!browserProject || !groups.includes(browserGroup))) {
+  throw new Error("A release group requires a known group and a single browser project");
 }
 const expectedCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 function assertCleanCommit() {
@@ -78,7 +83,7 @@ await new Promise((resolve, reject) => {
 const serverLog = createWriteStream(path.join(artifacts, "server.log"), { mode: 0o600 });
 const nextCli = require.resolve("next/dist/bin/next", { paths: [cloud] });
 const playwrightCli = path.join(path.dirname(require.resolve("@playwright/test/package.json", { paths: [cloud] })), "cli.js");
-const server = spawn(process.execPath, [nextCli, "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
+const server = spawn(process.execPath, [nextCli, "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
   cwd: cloud, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
 });
 server.stdout.pipe(serverLog);
@@ -99,7 +104,7 @@ function writeSummary(status, error) {
     status, commit: expectedCommit, currentCommit, workingTreeDirty, completedAt: new Date().toISOString(), checks,
     apiEvidence: "api-result.json", recoveryEvidence: "recovery-result.json",
     connectHttpEvidence: "connect-result.json",
-    browserProject: browserProject ?? "all",
+    browserProject: browserProject ?? "all", browserGroup: browserGroup ?? "all",
     providerAcceptance: "NOT RUN: isolated checks use no external provider credentials",
     productionDataAccessed: false,
     ...(error ? { error: error.message ?? String(error) } : {}),
@@ -142,8 +147,24 @@ try {
   env.RUNORY_E2E_SYNCED_PERMISSIONS_DB = env.LIBSQL_URL;
   // Device recovery and field receipt fixtures run alongside the
   // existing local-API G2 journeys. Neither verifies installed devices.
-  await execute(process.execPath, [playwrightCli, "test", "g2-", "release-evidence.pw.ts", "mobile-device-draft-recovery.pw.ts", "mobile-field-record.pw.ts",
-    ...(browserProject ? [`--project=${browserProject}`] : [])], cloud);
+  const args = [playwrightCli, "test", ...filters, ...(browserProject ? [`--project=${browserProject}`] : [])];
+  let expected;
+  if (browserGroup) {
+    const discovery = JSON.parse(execFileSync(process.execPath, [...args, "--list", "--reporter=json"],
+      { cwd: cloud, env, encoding: "utf8" }));
+    const plan = partition(discovery, browserProject);
+    expected = plan[browserGroup];
+    writeFileSync(path.join(artifacts, "journey-plan.json"), JSON.stringify(plan, null, 2));
+    const list = path.join(run, "tests.txt");
+    writeFileSync(list, expected.map(item => item.selector).join("\n") + "\n");
+    args.push("--test-list", list);
+    console.log(`Running ${browserProject}/${browserGroup}: ${expected.length} tests`);
+  }
+  await execute(process.execPath, args, cloud);
+  if (expected) {
+    const report = JSON.parse(readFileSync(path.join(cloud, "test-results/e2e/browser-report.json"), "utf8"));
+    checkResults(expected, report, browserProject);
+  }
   checks.browser = "PASS";
   assertCleanCommit();
   writeSummary("PASS");
