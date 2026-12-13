@@ -183,8 +183,10 @@ jobs:
             ' "$evidence/install.json" >/dev/null
           done
           jq -e --arg sha "$SOURCE_COMMIT" '.status=="PASS" and .scope=="same_schema_and_catalog"
-            and .preCutoverRollback==true and .toCommit==$sha and (.fromCommit|test("^[0-9a-f]{40}$"))
-            and .fromCommit!=$sha' "$bundle/upgrade-scope.json" >/dev/null
+            and .preCutoverRollback==true and .toCommit==$sha
+            and .fromCommit=="6c03e36faf145e92d9a56084730b9de27267c1d7" and .fromCommit!=$sha
+            and (.source=="verified_prior_artifact" or .source=="reconstructed_prior_source_not_original_image")
+            ' "$bundle/upgrade-scope.json" >/dev/null
           # Archive exactly the verified build artifact; no rebuild or execution
           # of its scripts is performed in this privileged publishing job.
           tar -C "$bundle" -czf "$assets/runory-self-host-linux-amd64.tar.gz" "${files[@]}"
