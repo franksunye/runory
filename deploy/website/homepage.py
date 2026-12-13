@@ -18,7 +18,8 @@ FIGURES = {
 UI = {
     'en': dict(
         lang='en', nav='Main navigation', skip='Skip to content', home='Runory home',
-        menu='Menu', lang_label='Language', other='中文', other_lang='zh', nav_preview='Engineering preview',
+        menu='Menu', lang_label='Switch to Chinese', other='中文', other_lang='zh', nav_preview='Engineering preview',
+        demo='Explore live demo', demo_short='Try demo', template='Work order template',
         links={'product':'Product', 'solutions':'Solutions', 'platform':'Platform', 'pricing':'Pricing', 'resources':'Resources'},
         title='Runory | Field service for AI agents', description='See how an AI agent uses Runory to match equipment and technicians, book a service visit and prepare a customer report for review.',
         headline=('Field service', 'for AI agents.'), intro='Runory gives agents a place to schedule visits and prepare customer reports. Your team can see what the agent checked, what it changed, and what needs your approval.',
@@ -29,14 +30,15 @@ UI = {
             ('handoff','Customer handoff','Turn field notes into a report.','David replaces the seal and tests the pump. The agent reads his submitted field record, checks the equipment and work order, then drafts Northline’s report for the owner to approve.','David Park’s field record, the agent’s three logged actions and a draft customer report awaiting owner approval.'),
             ('rules','Owner in Claude','See what a rule change would do.','The owner asks Claude to move warranty follow-ups from 30 to 14 days before expiry. The agent reads the Runory rule and previews the impact. Two dates would move. One task already under way would stay put. The owner decides whether to apply the change.','The owner’s instruction in Claude and the Runory rule preview showing two proposed date changes and one ongoing task preserved.'),
         ),
-        closing='Try the self-hosted preview.', release='Run the field service and sales quote packs on Linux amd64 with Docker Compose. Agents can access business records through authorized MCP tools.',
+        closing='Try the self-hosted preview.', release='Evaluate field service and sales quotes with sample data in a private environment. The engineering preview runs on one Linux amd64 host with Docker Compose.',
         release_cta='View the release', guide='Agent installation guide',
         footer='Footer navigation', docs='Documentation', agent='Agent interface', security='Security', opensource='Open source', footer_home='Home',
         viewer='Full interface', close='Close', zoom='Zoom in', unzoom='Fit image', original='Open original image',
     ),
     'zh': dict(
         lang='zh-CN', nav='主导航', skip='跳到正文', home='Runory 首页',
-        menu='菜单', lang_label='语言', other='EN', other_lang='en', nav_preview='工程预览版',
+        menu='菜单', lang_label='切换到英文', other='EN', other_lang='en', nav_preview='工程预览版',
+        demo='体验 Demo', template='维修工单模板',
         links={'product':'产品', 'solutions':'解决方案', 'platform':'平台', 'pricing':'价格', 'resources':'资源'},
         title='Runory｜给 AI Agent 用的现场服务工作台', description='看看 AI Agent 如何通过 Runory 核对设备、人员资质和排班，预约上门维修，并整理客户报告供负责人审核。',
         headline=('给 AI Agent 用的', '现场服务工作台。'), intro='Agent 在 Runory 里排上门时间、整理客户报告。团队随时可以打开界面，看它查了哪些资料、安排了什么，以及哪一步需要自己确认。',
@@ -47,65 +49,29 @@ UI = {
             ('handoff','完工交接','把现场记录写成客户报告。','David 换好密封件，试机后提交现场记录。Agent 核对设备和工单，为 Northline 起草维修报告，交给负责人审核。','David Park 提交的现场记录、Agent 的三项操作，以及等待负责人审核的客户报告草稿。'),
             ('rules','负责人在 Claude 中','先看改规则会影响哪些任务。','负责人在 Claude 里提出，把保修到期提醒从提前 30 天改为 14 天。Agent 读取 Runory 里的规则，列出影响范围。两项提醒将改期，一项进行中的任务照旧。负责人看到结果，再决定是否应用。','左侧是负责人在 Claude 里提出的要求和 Agent 的查询记录，右侧是 Runory 中两项拟改期、一项进行中任务保留的预览。'),
         ),
-        closing='试用自托管预览版。', release='工程预览版包含现场服务和销售报价，可在 Linux amd64 上用 Docker Compose 运行。Agent 可通过已授权的 MCP 工具操作业务记录。',
+        closing='试用自托管预览版。', release='在私有环境里用模拟数据试用现场服务和销售报价。工程预览版通过 Docker Compose 运行在单台 Linux amd64 主机上。',
         release_cta='查看预览版本', guide='Agent 安装指南',
         footer='页脚导航', docs='文档', agent='Agent 接口', security='安全', opensource='开源', footer_home='首页',
         viewer='完整界面', close='关闭', zoom='放大', unzoom='适应屏幕', original='打开原图',
     ),
 }
 
-PRODUCTION_META = {'en': {'keywords': 'Agent-native software,SME operating system,field service management,FSM software,voice intake,CRM for '
-                    'service businesses,AI agent business software,service operations platform',
-        'social_alt': 'Runory quote and work order screens with synthetic data',
-        'locale': 'en_US',
-        'graph': {'@context': 'https://schema.org',
-                  '@graph': [{'@type': 'Organization',
-                              '@id': 'https://getrunory.com/#organization',
-                              'name': 'Runory',
-                              'url': 'https://getrunory.com',
-                              'sameAs': ['https://github.com/franksunye/runory']},
-                             {'@type': 'SoftwareApplication',
-                              '@id': 'https://getrunory.com/#software',
-                              'name': 'Runory',
-                              'applicationCategory': 'BusinessApplication',
-                              'operatingSystem': 'Web',
-                              'url': 'https://getrunory.com',
-                              'description': 'An Agent-native business operating system that unifies CRM, Sales, Voice Intake, '
-                                             'and FSM with governed execution.',
-                              'featureList': ['CRM',
-                                              'Sales',
-                                              'Voice and messaging intake',
-                                              'Field service management',
-                                              'Agent interface',
-                                              'Governed commands',
-                                              'Audit'],
-                              'publisher': {'@id': 'https://getrunory.com/#organization'}}]}},
- 'zh': {'keywords': 'Agent-native software,SME operating system,field service management,FSM software,voice intake,CRM for '
-                    'service businesses,AI agent business software,service operations platform',
-        'social_alt': 'Runory 报价与工单交接界面，使用合成数据',
-        'locale': 'zh_CN',
-        'graph': {'@context': 'https://schema.org',
-                  '@graph': [{'@type': 'Organization',
-                              '@id': 'https://getrunory.com/#organization',
-                              'name': 'Runory',
-                              'url': 'https://getrunory.com',
-                              'sameAs': ['https://github.com/franksunye/runory']},
-                             {'@type': 'SoftwareApplication',
-                              '@id': 'https://getrunory.com/#software',
-                              'name': 'Runory',
-                              'applicationCategory': 'BusinessApplication',
-                              'operatingSystem': 'Web',
-                              'url': 'https://getrunory.com',
-                              'description': 'An Agent-native business operating system that unifies CRM, Sales, Voice Intake, '
-                                             'and FSM with governed execution.',
-                              'featureList': ['CRM',
-                                              'Sales',
-                                              'Voice and messaging intake',
-                                              'Field service management',
-                                              'Agent interface',
-                                              'Governed commands',
-                                              'Audit'],
-                              'publisher': {'@id': 'https://getrunory.com/#organization'}}]}}}
+PRODUCTION_META = {
+    "en": {
+        "locale": "en_US",
+        "keywords": "field service management,repair work order template,technician scheduling,AI agents,MCP",
+        "social_alt": "Runory quote and work order screens with synthetic data",
+        "description": "Runory helps field service teams manage repair work orders, on-site visits and sales quotes. Authorized agents can use MCP tools to work with service records.",
+        "features": ["Repair work orders", "Visit scheduling", "Sales quotes", "Agent interface via MCP"],
+    },
+    "zh": {
+        "locale": "zh_CN",
+        "keywords": "现场服务管理,维修工单模板,技师排班,AI 智能体,MCP",
+        "social_alt": "Runory 报价与工单交接界面，使用模拟数据",
+        "description": "Runory 帮助现场服务团队管理维修工单、上门预约和销售报价。获授权的智能体可以通过 MCP 工具操作服务记录。",
+        "features": ["维修工单", "上门预约", "销售报价", "MCP 智能体接口"],
+    },
+}
 
 
 def social_tags(lang, u):
@@ -124,13 +90,27 @@ def social_tags(lang, u):
             ("name", "twitter:description", u["description"]), ("name", "twitter:image", image_url),
             ("name", "twitter:image:alt", metadata["social_alt"])]
     tags = [f'<meta {key}="{field}" content="{escape(value)}">' for key, field, value in meta]
-    graph = json.dumps(metadata["graph"], ensure_ascii=False, separators=(",", ":"))
+    organization = {"@type": "Organization", "@id": domain + "/#organization",
+                    "name": "Runory", "url": domain, "sameAs": [REPO]}
+    software = {"@type": "SoftwareApplication", "@id": domain + "/#software",
+                "name": "Runory", "applicationCategory": "BusinessApplication",
+                "operatingSystem": "Web", "url": domain, "description": metadata["description"],
+                "featureList": metadata["features"], "publisher": {"@id": organization["@id"]}}
+    graph = json.dumps({"@context": "https://schema.org", "@graph": [organization, software]},
+                       ensure_ascii=False, separators=(",", ":"))
     tags.append(f'<script type="application/ld+json">{graph}</script>')
     return "\n".join(tags)
 
 
-def navlinks(lang, items):
-    return ''.join(f'<a href="/{lang}/{slug}/">{escape(label)}</a>' for slug, label in items)
+def navlinks(lang, items, current=""):
+    def marker(slug):
+        if current == slug:
+            return ' aria-current="page"'
+        if current.startswith(slug + "/") or (slug == "resources" and current.startswith(("templates/", "guides/"))):
+            return ' aria-current="location"'
+        return ""
+    return ''.join(f'<a href="/{lang}/{slug}/"{marker(slug)}>{escape(label)}</a>' for slug, label in items)
+
 
 def brand(lang, u):
     return f'<a class="brand" href="/{lang}/" aria-label="{u["home"]}"><span class="brand-mark" aria-hidden="true">R</span><span>Runory</span></a>'
@@ -179,22 +159,26 @@ def gallery(lang, u):
 def header(lang, suffix=""):
     u = UI[lang]
     other = u['other_lang']
-    nav = navlinks(lang, u['links'].items())
-    demo = 'View demo' if lang == 'en' else '产品演示'
-    if suffix == 'demo/':
-        action = f'<a class="top-preview" href="{PREVIEW}">{u["nav_preview"]} <span class="external-icon" aria-hidden="true"></span></a>'
-    else:
-        action = f'<a class="button top-demo" href="/{lang}/demo/"><span aria-hidden="true"></span>{demo}</a>'
+    route = suffix.strip("/")
+    alternate = f"/{other}/{route}/" if route else f"/{other}/"
+    nav = navlinks(lang, u["links"].items(), route)
+    demo = u["demo"]
+    if "demo_short" in u:
+        demo = f'<span class="demo-label">{demo}</span><span class="demo-short">{u["demo_short"]}</span>'
+    action = f'<a class="button top-demo" href="/{lang}/demo/">{demo}</a>'
     return f'''<header class="site-header"><div class="wrap header-inner">
 {brand(lang,u)}<nav class="desktop-nav" aria-label="{u['nav']}">{nav}</nav>
-<div class="header-actions"><a class="language" href="/{other}/{suffix}" hreflang="{UI[other]['lang']}" aria-label="{u['lang_label']} · {u['other']}">{u['other']}</a>{action}
-<details class="mobile-nav"><summary>{u['menu']} <span class="menu-lines" aria-hidden="true"></span></summary><nav aria-label="{u['nav']}">{nav}<a href="{PREVIEW}">{u['nav_preview']} <span class="external-icon" aria-hidden="true"></span></a></nav></details></div>
+<div class="header-actions"><a class="language" href="{alternate}" hreflang="{UI[other]['lang']}" aria-label="{u['lang_label']} · {u['other']}"><span lang="{UI[other]['lang']}">{u['other']}</span></a>{action}
+<details class="mobile-nav"><summary><span class="menu-label">{u['menu']}</span><span class="menu-lines" aria-hidden="true"></span></summary><nav aria-label="{u['nav']}">{nav}</nav></details></div>
 </div></header>'''
 
 
 def footer(lang):
     u = UI[lang]
-    footerlinks = navlinks(lang, (('product', u['links']['product']), ('agent', u['agent']), ('docs', u['docs']), ('security',u['security']), ('open-source',u['opensource'])))
+    footerlinks = navlinks(lang, (
+        ('product', u['links']['product']), ('templates/repair-work-order', u['template']),
+        ('agent', u['agent']), ('docs', u['docs']), ('security', u['security']), ('open-source', u['opensource']),
+    ))
     return f'''<footer><div class="wrap footer-inner">{brand(lang,u)}<nav aria-label="{u['footer']}">{footerlinks}<a href="{REPO}">GitHub <span class="external-icon" aria-hidden="true"></span></a></nav></div></footer>'''
 
 

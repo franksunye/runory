@@ -4,9 +4,20 @@ This directory owns the bilingual marketing site served by the existing Cloudfla
 
 ## Demo entry
 
-The primary header action opens `/en/demo/` or `/zh/demo/`. The public tour in `demo.py` uses Northline examples from the synthetic Acme fixture and compact WebP versions of the three existing Demo portraits. Its controls live in the browser tab. With JavaScript disabled the steps remain readable. The two homepages and six repair pages render static navigation. The 58 older Next.js pages get a header link after hydration through `legacy_demo.py`.
+All public pages link directly to the read-only Acme workspace at `/en/demo/` or `/zh/demo/`. The static viewer reuses the Cloud Planning and avatar components with fictional data, local civil dates and pre-sized portraits. Filters and selection live in memory and reset on reload, explicit reset or 30 minutes of inactivity. No guest accounts, server calls, outbound actions or credentials are needed. The browser policy blocks connections to APIs. The optional `/demo/tour/` under each language simulates a single repair on the page and remains readable without JavaScript. Both experiences stay out of the sitemap and discovery file.
 
-Only the labeled live workspace link leads to the protected [role selector](https://demo.getrunory.com/demo). Keep Vercel Authentication enabled. Do not embed role sessions, invitation links or credentials in this site. Both tour pages use noindex and stay out of the discovery files. The [Demo runbook](../../docs/operations/demo-environment.md) describes authenticated access.
+Keep the internal [role selector](../../docs/operations/demo-environment.md) protected and separate. Do not link public visitors to it, embed an authenticated URL or proxy its sessions.
+
+After editing viewer sources or deliberately adopting a newer revision of the Cloud components, run these commands from the repository root with Node 24 and dependencies installed via `pnpm install --frozen-lockfile`.
+
+```sh
+pnpm exec tsc -p deploy/website/viewer/tsconfig.json
+node deploy/website/viewer/bundle.mjs
+python3 -B deploy/website/build.py
+python3 -B deploy/website/viewer/test_viewer.py
+```
+
+The optional last step uses Python Playwright and its Chromium browser, or an executable supplied via `CHROMIUM`. Commit the source, release.json and both compressed assets together. The release manifest records the app input snapshot. The offline build verifies viewer sources and assets without coupling unrelated Cloud releases to the website.
 
 ## Repair workflow pages
 
@@ -36,4 +47,4 @@ Use the existing Worker and domain when connecting Git. Cloudflare runs the buil
 
 The original public site was built from the Runory app’s public routes and deployed with Wrangler. Its reviewed source revision was `61721a037e71b43f62da1110a45cf359db16e3d4`, based on public main commit `0952d4938ef11c86520d3c0231cb633972fc96f0`. The complete production static export from that release, including its Next.js assets, headers and redirects, is stored in `legacy/site.zip`. Only public assets are unpacked. Changes to the homepage run independently of the product app.
 
-The original website source patch and export recipe are in [legacy/](legacy/README.md). Use them to edit or rebuild the inherited subpages, then commit the updated source recipe and checked export. Homepage-only changes do not require rebuilding the legacy Next.js site.
+The original recipe remains in [legacy/](legacy/README.md) for provenance. The website now renders each inherited route statically via `site_pages.py`. Edit `discovery_pages.py` for navigation hubs, `trust_pages.py` for release and commercial scope, and `editorial_pages.py` for industry and resource articles. The build rejects missing routes and strips obsolete Next.js bundles and Flight payloads. The templates shortcut redirects to the only published repair example until a collection is warranted.

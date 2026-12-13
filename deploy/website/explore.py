@@ -5,48 +5,42 @@ EXPLORE = {
     "zh": {
         "title": "深入了解 Runory",
         "destinations": (
-            ("agent", "Agent 接口"),
+            ("docs", "安装文档"),
             ("solutions", "行业解决方案"),
             ("resources", "全部资源"),
         ),
         "topics": (
             (
-                "服务覆盖", "从语音与短信接单，到 CRM、销售、现场服务、收款与客户留存。",
+                "一张维修工单", "从客户描述的故障开始，把地点、上门时间和维修记录放在一起。",
                 (
-                    ("接单与客户档案", "电话、短信、网页与人工录入的需求，关联同一位客户和服务地点。"),
-                    ("报价与工单", "销售团队编制维修方案和费用明细，经负责人审批、客户确认后，将同一项工作交给现场团队。"),
-                    ("完工与后续服务", "现场团队回传服务记录，管理者据此跟进收款、回访与后续服务。"),
+                    ("接单", "核对联系人和服务地点，记下故障现象、现场设备和临时进场要求。"),
+                    ("预约", "查看负责技师的日历。只有时段、人员和预约结果都核对无误，才能向客户确认时间。"),
                 ),
-                (),
+                (("product", "查看工单流程"),),
             ),
             (
-                "语音接单", "在参考架构中，Twilio 接入电话，Retell AI 处理对话，Runory 执行业务操作。",
+                "办公室与现场", "调度员在电脑上安排上门，技师在手机上查看任务并提交完工记录。",
                 (
-                    ("Twilio", "提供电话号码、公共电话网接入和 SIP 路由。"),
-                    ("Retell AI", "进行实时语音对话，按需要调用工具。"),
-                    ("Runory", "匹配客户和服务地点，把通话中的需求关联到工单、预约和跟进记录。"),
+                    ("现场技师", "到场后核对设备，记录维修内容和测试结果，按表单要求提交现场凭证。"),
+                    ("负责人", "对照客户最初的要求审核完工记录，决定是否需要补充报价或再次上门。"),
                 ),
-                (("voice/#architecture", "查看语音架构"),),
+                (("demo", "体验 Demo"),),
             ),
             (
-                "业务如何交给 Agent", "负责人设定目标和规则，外部 Agent 发起操作，Runory 校验权限、执行并记录结果。",
+                "智能体的权限", "通过 MCP 连接自己的智能体，先查看它在工作区可以执行哪些操作。",
                 (
-                    ("配置", "在授权范围内调整字段、表单、角色、流程与报表。"),
-                    ("运营", "按业务指令创建记录、分派工作、更新线索、报价或工单状态。"),
-                    ("调度", "按时间或条件安排检查、提醒和后续动作。"),
-                    ("治理", "Runory Runtime 根据身份、权限和业务规则校验指令。需要确认的变更交由负责人审核。执行结果可追溯。"),
+                    ("操作前", "核实目标工作区、角色和可用工具。让智能体先提出安排，等你确认再预约。"),
+                    ("操作后", "检查工单上的上门任务与技师日历。若预约仍是暂定状态，请先核实再答复客户。"),
                 ),
-                (),
+                (("agent", "了解智能体接口"),),
             ),
             (
-                "团队角色与业务成果", "客服、销售、调度、现场团队、管理者及 Agent 共用业务记录，减少交接和重复录入。",
+                "按需配置", "先查看业务包提供的记录和表单，再决定团队是否需要额外字段。",
                 (
-                    ("接单与销售", "客服识别客户、需求和紧急程度，销售与顾问跟进勘查、报价和签约。"),
-                    ("调度与现场", "调度协调人员、区域与时段，技术员通过手机提交表单、现场凭证和完工记录。"),
-                    ("管理者与 Agent", "管理者查看异常、转化与履约结果，外部 Agent 在获准范围内协助运营并跟进任务。"),
-                    ("业务成果", "从电话、消息和网页承接更多需求，加快从接单到履约的交接，并保留关键操作的审批和审计记录。"),
+                    ("业务包", "现场服务业务包提供工单、技师和上门任务等关联记录。请核对所用版本的功能清单。"),
+                    ("工作区扩展", "例如，给工单增加一栏临时进场说明。先预览新字段在表单上的位置，批准后再应用。"),
                 ),
-                (),
+                (("platform", "了解工作区配置"),),
             ),
         ),
         "readings_label": "平台与工程",
@@ -59,48 +53,42 @@ EXPLORE = {
     "en": {
         "title": "Explore Runory",
         "destinations": (
-            ("agent", "Agent interface"),
+            ("docs", "Installation docs"),
             ("solutions", "Industry solutions"),
             ("resources", "All resources"),
         ),
         "topics": (
             (
-                "Service operations", "Voice and SMS intake, CRM, sales, field service, payments and customer retention.",
+                "The work order", "Keep the customer’s request, service address, visit and repair notes together.",
                 (
-                    ("Intake and CRM", "Connect requests from calls, text, web or manual entry to the same customer and service site."),
-                    ("Quotes and work orders", "Sales prepares the scope and line items. The manager approves, the customer accepts, and the field team receives the same job."),
-                    ("Closeout and follow-up", "The field team submits its service record. Managers can use it to follow up on payments and future work."),
+                    ("Intake", "Match the caller to the service site. Record the fault, the equipment involved and any special instructions for this visit."),
+                    ("Booking", "Check the technician’s calendar. Match the person, time and confirmed reservation before promising a slot to the customer."),
                 ),
-                (),
+                (("product", "See how a work order moves"),),
             ),
             (
-                "Voice intake", "The reference architecture uses Twilio for calls, Retell AI for dialogue and Runory for business operations.",
+                "Office and field", "Dispatchers plan visits on desktop. Technicians open assignments and submit repair notes on mobile.",
                 (
-                    ("Twilio", "Phone numbers, public telephone network access and SIP routing."),
-                    ("Retell AI", "Real-time conversation and tool calls during the conversation."),
-                    ("Runory", "Match customers and service sites, then connect the request to work orders, appointments and follow-up."),
+                    ("Technician", "Check the equipment on site. Record the work, test results and evidence requested on the completion form."),
+                    ("Owner", "Compare the service record with the original request. Decide whether the customer needs a new quote or a return visit."),
                 ),
-                (("voice/#architecture", "See the voice architecture"),),
+                (("demo", "Explore live demo"),),
             ),
             (
-                "How agents operate", "The owner sets goals and rules. An external agent initiates a task. Runory checks permission, executes and records the result.",
+                "Agent permissions", "Connect your own agent through MCP and check what it can do in the workspace.",
                 (
-                    ("Configure", "Adapt fields, forms, roles, workflows and reports within the workspace’s permissions."),
-                    ("Operate", "Create records, assign work and update leads, quotes and work orders through business commands."),
-                    ("Schedule", "Set recurring checks, reminders and actions triggered by business conditions."),
-                    ("Control", "Runory Runtime checks identity, permissions and business rules, routes changes for approval when needed and records the outcome."),
+                    ("Before booking", "Check the workspace, roles and available tools. Ask the agent to propose a visit and wait for approval."),
+                    ("After booking", "Compare the visit with the technician’s calendar. If the slot is tentative, verify the reservation before replying to the customer."),
                 ),
-                (),
+                (("agent", "Explore the agent interface"),),
             ),
             (
-                "Teams and outcomes", "Service, sales, dispatch, field teams, managers and agents share the same record across handoffs.",
+                "Customization", "Check the records and forms in a business pack before adding fields for your team.",
                 (
-                    ("Service and sales", "Service staff identify the customer, request and urgency. Sales follows up on inspections, estimates and contracts."),
-                    ("Dispatch and field teams", "Dispatch coordinates people, territories and availability. Technicians capture forms, evidence and closeout records on mobile."),
-                    ("Managers and agents", "Managers review exceptions, conversion and delivery. External agents operate and follow up within scoped permissions."),
-                    ("Business outcomes", "Capture more demand across channels, shorten handoffs and reduce repeat entry while retaining approval and audit records for important changes."),
+                    ("Business packs", "The Field Service pack connects work orders, technicians and visits. Check the inventory for your release."),
+                    ("Workspace extensions", "For example, add a field for temporary access notes on a repair order. Preview its position on the form before approving the change."),
                 ),
-                (),
+                (("platform", "See how a workspace is configured"),),
             ),
         ),
         "readings_label": "Platform and engineering",
@@ -141,10 +129,10 @@ def render_explore(lang):
     repairs = (
         ("solutions/repair-job-management", "Repair job management" if lang == "en" else "维修工单管理"),
         ("templates/repair-work-order", "Work order template" if lang == "en" else "维修工单模板"),
-        ("guides/assemble-repair-software-with-ai", "AI setup guide" if lang == "en" else "AI 配置指南"),
+        ("guides/assemble-repair-software-with-ai", "AI setup guide" if lang == "en" else "AI 搭建指南"),
     )
     repair_links = "".join(render_link(lang, path, label) for path, label in repairs)
-    repair_label = "Try a sample repair" if lang == "en" else "用一笔报修试试 Runory"
+    repair_label = "Try a sample repair" if lang == "en" else "从一张维修工单开始"
     topics = "".join(render_topic(lang, topic) for topic in section["topics"])
     reading_links = "".join(render_link(lang, path, name) for path, name in section["readings"])
     return (

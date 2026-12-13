@@ -1,0 +1,20 @@
+{
+  "sources": {
+    "bundle.mjs": "35974f854be3c660730ba9f25b6a3d238bc3cbc9a21b278f8b6f895fa777e947",
+    "workspace.css": "63b4d3dc39ba58795df6e8e34215351f3db551412f6a57ac5f39f1f5cc365103",
+    "../../../apps/cloud/src/app/w/[workspaceId]/planning/PlanningAgenda.tsx": "720b04ae98d27795a5086e4c5b9754678c4339af170814f6ac98d4eb0dd6a461",
+    "../../../apps/cloud/src/app/w/[workspaceId]/planning/PlanningAppointment.tsx": "683a5f87d2067de3add22187577672693cdd7ae9fca7c2d73dde0a18b362d506",
+    "../../../apps/cloud/src/app/w/[workspaceId]/planning/PlanningTimeZone.tsx": "89b6e9e0582537a12f3be96059d6ca38758f78ce17383a338be315412862d210",
+    "../../../apps/cloud/src/app/w/[workspaceId]/planning/ResourceSchedule.tsx": "47eaca4555edc34b9800866ee8bca0c4e7b761567b57067df08cebd650df41a2",
+    "../../../apps/cloud/src/app/w/[workspaceId]/planning/planning-presentation.ts": "48309b658c038539b7a52a7d40292e329869bb3344046b2ed439d4d4b843e2de",
+    "../../../apps/cloud/src/components/UserAvatar.tsx": "32719977b6a03ac2a5d0e4de4e9c985779b73fee95c9ac76aa25792ce9a48594",
+    "../../../apps/cloud/src/components/layout/PageHeader.tsx": "e50c615f3e52d8d71d10ff902a35ba1f39b084069010a4bc12204dcce7000701",
+    "adapters.ts": "462d50d40d9bd56af41235aa9a05ab5547a54e135b5513a079ad80bf70865369",
+    "records.ts": "b07197b7ca5f6cb9a69d7933da3de398cdea8d75da9ac0cb960013d796f70bb6",
+    "workspace.tsx": "5baa598e2b4a6a54cac0db305e911227d22d8e076584fe3599e350ba5869239b"
+  },
+  "assets": {
+    "workspace.js": "b85ffe0c1273d5bedc1ba9a0c946d0d78a9a3aee2768bc75afabc00e991e007d",
+    "workspace.css": "262a81824312c5fdf09873a52adb1acd2ae684d72c1321d3f6a71c1239259102"
+  }
+}

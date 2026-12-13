@@ -10,8 +10,8 @@ from zipfile import ZipFile
 
 from homepage import FIGURES, STATIC, UI, render
 from repairs import ORIGIN, write_repairs
-from check_repair import verify_repair
-from legacy_demo import add_legacy_demo
+from check_repair import RepairPage, verify_repair
+from site_pages import write_content
 from demo import write_demo
 from check_demo import verify_demo
 
@@ -84,6 +84,8 @@ def verify_site(site):
     urls = {e.text for e in ElementTree.parse(site / "sitemap.xml").findall(".//{*}loc")}
     if not {f"{ORIGIN}/{locale}/" for locale in UI} <= urls:
         raise ValueError("Sitemap must contain both language homepages")
+    seen = {"title": set(), "description": set()}
+    incoming = set()
     for url in sorted(urls):
         parsed = urlsplit(url)
         route = parsed.path
@@ -93,6 +95,21 @@ def verify_site(site):
         for other in UI:
             if ORIGIN + route.replace(f"/{locale}/", f"/{other}/", 1) not in urls:
                 raise ValueError(f"Missing {other} counterpart for {url}")
+        content = RepairPage(site, route)
+        for name, values in (("title", content.headings["title"]), ("description", content.descriptions)):
+            if len(values) != 1 or not values[0] or values[0] in seen[name]:
+                raise ValueError(f"Missing or duplicate {name} at {url}")
+            seen[name].add(values[0])
+        if len(content.headings["h1"]) != 1 or not content.headings["h1"][0].strip():
+            raise ValueError(f"Expected a single heading at {url}")
+        expected = {key: ORIGIN + route.replace(f"/{locale}/", f"/{lang}/", 1)
+                    for key, lang in (("en", "en"), ("zh-CN", "zh"), ("x-default", "en"))}
+        if len(content.alternates) != 3 or dict(content.alternates) != expected:
+            raise ValueError(f"Invalid language alternates at {url}")
+        incoming.update(link for link in content.links if link != url and link.startswith(f"{ORIGIN}/{locale}/"))
+        if "/resources/" in route and route.count("/") > 3 and not any(
+                node.get("mainEntity", {}).get("@type") == "Article" for node in content.schemas):
+            raise ValueError(f"Missing article metadata at {url}")
         page = Page()
         page.feed((site / route.lstrip("/") / "index.html").read_text(encoding="utf-8"))
         if page.canonical != url or page.language != UI[locale]["lang"]:
@@ -107,6 +124,8 @@ def verify_site(site):
             dest = site / path.lstrip("/")
             if not (dest.is_file() or (dest / "index.html").is_file() or path in redirects):
                 raise ValueError(f"Missing local destination {ref} at {url}")
+    if urls - incoming:
+        raise ValueError(f"Pages without a same-language inbound link: {sorted(urls - incoming)}")
     return len(urls)
 
 
@@ -115,9 +134,9 @@ def main():
         site = Path(staging) / "assets"
         unpack_release(site)
         write_homepages(site)
+        write_content(site)
         write_repairs(site)
         write_demo(site)
-        add_legacy_demo(site)
         routes = verify_site(site)
         verify_repair(site)
         verify_demo(site)
@@ -126,7 +145,7 @@ def main():
         if out.exists():
             out.rename(Path(staging) / "previous")
         site.rename(out)
-    print(f"Built {routes} sitemap pages and two demo tours in {out}.")
+    print(f"Built {routes} sitemap pages and two read-only workspaces and two guided tours in {out}.")
 
 
 if __name__ == "__main__":
