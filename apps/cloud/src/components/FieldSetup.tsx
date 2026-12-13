@@ -76,7 +76,7 @@ export default function FieldSetup({ workspaceId }: { workspaceId: string }) {
     {state?.ready && <div className="flex flex-wrap gap-3">
       <Link className="app-button-secondary" href={`/w/${workspaceId}/companies/new?${returnQuery}`}>1 · Add customer</Link>
       <Link className="app-button-secondary" href={`/w/${workspaceId}/service-sites/new?${returnQuery}`}>2 · Add site</Link>
-      <Link className="app-button-secondary" href={`/w/${workspaceId}/work-orders/new`}>3 · Create work order</Link>
+      <Link className="app-button-secondary" href={`/w/${workspaceId}/work-orders/new?${returnQuery}`}>3 · Create work order</Link>
       <Link className="app-button-secondary" href={`/w/${workspaceId}/planning`}>View planning</Link>
     </div>}
   </section>;
