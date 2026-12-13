@@ -1,0 +1,35 @@
+.content, .message {
+  margin: 0 20px;
+  padding: 17px 0 calc(104px + env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+.meta, .heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.meta { color: #697086; font-size: 11px; }
+.meta span:first-child { display: inline-flex; gap: 5px; align-items: center; padding: 4px 9px; border-radius: 16px; font-weight: 650; }
+.delivered { background: #eaf7f1; color: #107353; }
+.other { background: #fff3dc; color: #86511c; }
+.submittedAt, .heading span { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #686f84; }
+.submittedAt { margin-top: 8px; }
+.original { background: white; border: 1px solid var(--field-line); border-radius: 18px; margin-top: 18px; padding: 16px 18px 18px; }
+.heading { padding-bottom: 14px; border-bottom: 1px solid #eef0f6; }
+.heading h2, .reason h2 { font-size: 13px; line-height: 20px; font-weight: 700; }
+.heading span { font-size: 10px; }
+.row, .sectionTitle { margin: 16px 0 0; font-size: 15px; line-height: 1.65; color: #33394c; }
+.row dt, .row h3, .evidence h3 { font-size: 11px; line-height: 18px; color: #6b7186; font-weight: 650; }
+.row dd, .row p, .reason p { white-space: pre-wrap; margin-top: 5px; }
+.sectionTitle { font-weight: 700; }
+.check { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid #eef0f6; }
+.check dt, .check dd { color: var(--field-ink); font-size: 14px; margin: 0; }
+.check .notes, .notes, .row time { grid-column: 1 / -1; font-size: 13px; margin-top: 4px; color: #60667a; }
+.evidence { border-top: 1px solid #eef0f6; padding-top: 15px; margin-top: 20px; display: flex; align-items: center; gap: 11px; color: #6a7188; font-size: 12px; }
+.evidence a { display: flex; min-height: 44px; align-items: center; color: var(--field-brand); font-size: 14px; font-weight: 600; text-decoration: underline; }
+.states, .reason { margin-top: 15px; padding: 13px 15px; color: #62697c; font-size: 12px; border-radius: 14px; background: #eef0f6; border: 1px solid var(--field-line); }
+.states dl { display: grid; grid-template-columns: 1fr 1fr; }
+.states dl div + div { border-left: 1px solid #dfe2ec; padding-left: 15px; }
+.states dt, .states p { font-size: 11px; }
+.states dd { margin-top: 4px; font-weight: 650; }
+.states p { margin-top: 10px; }
+.reason { background: #fff6e7; color: #854805; font-size: 14px; }
+.message { padding-top: 60px; text-align: center; font-size: 14px; color: #565e74; }
+.message button { margin-top: 12px; min-height: 44px; padding: 0 20px; border-radius: 12px; background: white; color: var(--field-brand); font-weight: 600; }
+@media (max-width: 360px) { .content, .message { margin: 0 16px; } }

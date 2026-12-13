@@ -608,7 +608,7 @@ export async function fillServiceVisitCompletionForm(
   workItemId: string,
   workPerformed: string,
 ) {
-  await expect(page.getByRole("button", { name: /^(Submit Form|提交表单)$/ })).toBeVisible({
+  await expect(page.getByRole("button", { name: /^(Submit record|提交记录)$/ })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -624,7 +624,7 @@ export async function fillServiceVisitCompletionForm(
   // Match the real user path: the visible picker stays disabled while the
   // deployment's upload policy loads. Setting the hidden input directly can
   // otherwise bypass that gate and create failed entries without an upload.
-  await expect(page.getByRole("button", { name: "Attach File", exact: true }).first()).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Choose photo", exact: true }).first()).toBeEnabled({ timeout: 30_000 });
   const galleryInput = page.locator('input[type="file"][multiple]').first();
   // The maintained FSM 1.1.0 default requires one condition/result photo.
   await galleryInput.setInputFiles([
@@ -641,7 +641,7 @@ export async function fillServiceVisitCompletionForm(
     (el as HTMLElement).style.display = "none";
   }).catch(() => undefined);
 
-  const submitButton = page.getByRole("button", { name: /^(Submit Form|提交表单)$/ });
+  const submitButton = page.getByRole("button", { name: /^(Submit record|提交记录)$/ });
   // The mobile flow saves the form and then completes its work item. Register
   // both listeners before clicking so navigation cannot race the second POST.
   await Promise.all([
@@ -674,7 +674,11 @@ export async function fillServiceVisitCompletionForm(
     }),
     submitButton.click(),
   ]);
-  await expect(page.getByRole("heading", { name: /^(Form submitted|表单已提交)$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: /^(Submitted original|提交原文)$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(workPerformed, { exact: true })).toBeVisible();
+  await expect(page.getByText("G2 Field Customer", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^(Attachment|附件) 1$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^(Back to Visit|返回上门详情)$/ })).toBeVisible();
 }
 
 /** Triage → dispatch → field form → supervisor complete for a quote-sourced WO. */
@@ -756,8 +760,8 @@ export async function dispatchAndCompleteWorkOrder(
     await page.goto(`/m/w/${workspace.workspaceSlug}/work/${workItemId}/form`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(page.getByRole("button", { name: /^(Submit Form|提交表单)$/ })).toBeVisible({ timeout: 30_000 });
-    const attachFile = page.getByRole("button", { name: "Attach File", exact: true }).first();
+    await expect(page.getByRole("button", { name: /^(Submit record|提交记录)$/ })).toBeVisible({ timeout: 30_000 });
+    const attachFile = page.getByRole("button", { name: "Choose photo", exact: true }).first();
     await expect(attachFile).toBeDisabled();
     releaseUploadPolicy();
     await expect(attachFile).toBeEnabled({ timeout: 30_000 });

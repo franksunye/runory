@@ -1,0 +1,90 @@
+.renderer {
+  --dock-space: var(--mobile-form-dock-height, calc(100px + env(safe-area-inset-bottom)));
+  padding-bottom: calc(var(--dock-space) + 18px);
+  overflow-wrap: anywhere;
+}
+
+.body { margin: 0 20px; }
+.body :is(input, textarea, select, button, summary, [data-error-key]) {
+  scroll-margin-block: calc(80px + env(safe-area-inset-top)) calc(var(--dock-space) + 12px);
+}
+.body :is(button, summary) { min-height: 44px; touch-action: manipulation; }
+.body :is(input:not([type="checkbox"]), textarea, select) { font-size: 16px; max-width: 100%; }
+.body :is(button, summary):focus-visible { outline: 2px solid var(--field-brand); outline-offset: 2px; }
+.body svg { flex-shrink: 0; }
+
+.formState { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 47px; padding: 8px 2px; font-size: 12px; }
+.draftStatus { display: inline-flex; gap: 5px; align-items: center; color: #486b5e; }
+.statusError { color: #b42318; }
+.statusUnsaved { color: #945414; }
+.requiredProgress { margin-left: auto; text-align: right; color: #6a7083; }
+.requiredProgress strong { font-weight: 650; color: #545a70; }
+
+.fieldGroup, .card, .optionalEvidence, .deviceBody {
+  min-width: 0;
+  background: white;
+  border: 1px solid var(--field-line);
+  border-radius: 18px;
+}
+.fieldGroup, .card { padding: 18px 17px; }
+.fieldGroup, .card, .optionalEvidence { margin-bottom: 12px; }
+.fieldGroup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.fieldLabel { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: #34394b; font-size: 13px; line-height: 20px; font-weight: 650; }
+.qualifier { flex: none; color: #71768b; font-weight: 400; font-size: 11px; }
+.input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  color: #33384d;
+  font-size: 16px;
+  line-height: 1.55;
+  background: #fbfbfe;
+  border: 1px solid #dce0eb;
+  border-radius: 10px;
+}
+.input:focus { border-color: #9993ef; outline: 3px solid #eeedfc; }
+.input[aria-invalid="true"] { border-color: #dc625e; }
+.noteInput { height: 88px; resize: vertical; }
+.resultInput { height: 108px; resize: vertical; }
+.noteInput::placeholder { color: #666d83; font-size: 13px; line-height: 18px; }
+
+.optionalEvidence { border-radius: 15px; margin-bottom: 6px; }
+.optionalEvidence summary, .deviceRecovery summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  color: #666d83;
+}
+.body summary::-webkit-details-marker { display: none; }
+.optionalEvidence summary { min-height: 69px; padding: 12px 15px; }
+.evidenceIcon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--field-line); border-radius: 10px; }
+.summaryCopy { display: grid; gap: 1px; }
+.summaryTitle { color: var(--field-ink); font-size: 13px; font-weight: 650; }
+.summaryHint, .deviceValue, .draftHelp { font-size: 11px; color: #6c7389; }
+.chevron, .deviceValue { margin-left: auto; }
+.deviceRecovery .chevron { margin-left: 0; transform: rotate(-90deg); }
+.body details[open] > summary .chevron { transform: rotate(180deg); }
+.evidenceBody { padding: 0 14px 15px; }
+.previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(122px, 100%), 1fr)); gap: 8px; margin-top: 12px; }
+.previews > div { min-height: 160px; max-height: 220px; }
+.previews .remove { width: 44px; height: 44px; }
+.previews .failure { padding: 48px 5px 21px; gap: 4px; }
+.failure > span, .failure button { font-size: 12px; }
+.failure > svg { display: none; }
+.failure button { min-width: 76px; justify-content: center; flex-shrink: 0; }
+.deviceRecovery summary { padding: 0 4px; }
+.deviceBody { padding: 15px; font-size: 12px; line-height: 1.6; color: #565e74; }
+.deviceBody p { margin-top: 10px; }
+.deviceChoice { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; color: var(--field-ink); }
+.deviceChoice input { flex: none; accent-color: var(--field-brand); }
+.draftHelp { margin: 8px 3px 0; }
+.submitHelp { margin: 7px 0 0; text-align: center; font-size: 10px; line-height: 14px; color: #6a7085; }
+@media (max-width: 360px) {
+  .body { margin: 0 16px; }
+  .fieldGroup, .card { padding: 16px 14px; }
+}
