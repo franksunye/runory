@@ -50,12 +50,14 @@ Team is **not** a current product requirement. It is reserved as a future Organi
 `/w/[workspaceId]/api-keys` (UI)
 `/api/workspaces/[id]/api-keys` and `/api/workspaces/[id]/api-keys/[keyId]/rotate` (API)
 
-Workspace API keys authenticate external Agents and MCP clients against the governed APIs. Keys support:
+Workspace API keys authenticate external Agents and MCP clients against the governed APIs. Keys expire in 90 days by default. The API also accepts an expiry date. Keys stop working immediately when revoked or when the creator loses workspace access. Rotation preserves the original scopes and expiry and immediately disables the old key.
 
-- creation with explicit scope and expiry;
-- rotation (rotate a key without dropping the caller);
-- revocation;
-- immediate invalidation when the key creator loses access.
+To connect an Agent as a workspace administrator, open the **Account and workspace menu** → **Administration** → **Developer access**. Give the key a recognizable name. Leave both checkboxes clear to start with read-only discovery. After reviewing the Agent’s plan, create a separate key with only the extra access you approve.
+
+- **Configure workspace** adds `extensions:manage` for setup. Revoke this key when setup is complete.
+- **Write records** adds `records:write` for permitted business changes. These can include deleting records, dispatching visits, granting customer access and processing payments.
+
+Select **Create key**. Save the value shown once as `RUNORY_API_KEY` in your MCP client’s secure storage and use the displayed `RUNORY_WORKSPACE_ID`. Keep the key out of chat and screenshots. Select **I have saved it** to dismiss the value. Use **Rotate** to replace it, or **Revoke** to end access as soon as the work is complete. Changing the access level requires a new key.
 
 A key is sent as `Authorization: Bearer <key>`. The Runory MCP server reads it from `RUNORY_API_KEY`. See [MCP / Skill Usage](./mcp-skill-usage.md).
 

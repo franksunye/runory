@@ -19,16 +19,9 @@ concurrency:
 
 jobs:
   tests:
-    name: Tests (${{ matrix.package }})
+    name: Package tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      # Save runner slots for the longer browser jobs. All four packages
-      # still run in fresh checkouts, even if one of them fails.
-      max-parallel: 1
-      matrix:
-        package: [contracts, cloud, mcp, sdk-testing]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -39,17 +32,26 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @runory/${{ matrix.package }} test
+      # One checkout and one queue slot. Each process still gets its own test
+      # context. An earlier failure must not suppress the remaining packages.
+      - name: Run contracts, Cloud, MCP and SDK testing
+        run: |
+          failed=0
+          for package in contracts cloud mcp sdk-testing; do
+            pnpm --filter "@runory/$package" --fail-if-no-match test || failed=1
+          done
+          exit "$failed"
 
   core-tests:
-    name: Core tests (${{ matrix.shard }}/4)
+    name: Core tests (shards ${{ matrix.shards }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 2
+      # Pair a shorter shard with the slowest rather than re-queueing
+      # the second wave behind unrelated browser and packaging jobs.
       matrix:
-        shard: [1, 2, 3, 4]
+        shards: ["4 1", "3 2"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -60,9 +62,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @runory/platform-core exec vitest run --shard=${{ matrix.shard }}/4 --maxWorkers=1
+      - name: Run all assigned shards against separate temporary databases
         env:
-          RUNORY_TEST_DATABASE_URL: file:${{ runner.temp }}/core-${{ matrix.shard }}.db
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          failed=0
+          for shard in $SHARDS; do
+            RUNORY_TEST_DATABASE_URL="file:$RUNNER_TEMP/core-$shard.db" \
+              pnpm --filter @runory/platform-core --fail-if-no-match exec vitest run --shard="$shard/4" --maxWorkers=1 || failed=1
+          done
+          exit "$failed"
 
   build:
     name: Types and production build
@@ -128,7 +137,7 @@ jobs:
         run: node scripts/plan-release.mjs
 
   journeys:
-    name: Local G1 G2 and recovery (${{ matrix.browser }}, ${{ matrix.group }})
+    name: Local G1 G2 and recovery (${{ matrix.profile }}, ${{ matrix.group }})
     needs: journey-plan
     if: needs.journey-plan.outputs.scope != 'static'
     runs-on: ubuntu-latest
@@ -137,7 +146,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.journey-plan.outputs.matrix) }}
     env:
-      RUNORY_BROWSER_PROJECT: ${{ matrix.browser }}
       RUNORY_BROWSER_GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -150,14 +158,19 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @runory/cloud exec playwright install --with-deps chromium
-      - run: pnpm verify:release:local
+      - name: Verify assigned browser coverage
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          if [[ "$PROFILE" != both ]]; then export RUNORY_BROWSER_PROJECT="$PROFILE"; fi
+          pnpm verify:release:local
       # The harness admits only synthetic local data and no provider credentials.
       # Keep traces even when a retry passes, so intermittent failures are diagnosable.
       - name: Retain synthetic verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: local-release-evidence-${{ matrix.browser }}-${{ matrix.group }}
+          name: local-release-evidence-${{ matrix.profile }}-${{ matrix.group }}
           if-no-files-found: error
           path: |
             apps/cloud/test-results/release/**/*-result.json

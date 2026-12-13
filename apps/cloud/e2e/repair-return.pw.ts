@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   chooseLookup, clickAndAwaitPost, createCustomerParties, expectRecordStatus,
-  fillField, getRecord, saveFormAndWaitForCreate, selectField, uniqueDispatchWindow,
+  fillField, getRecord, saveFormAndWaitForCreate, selectField, uniqueDispatchWindow, type WorkspaceContext,
 } from "./_helpers";
 
 // Opt-in local production build. Start Next on 127.0.0.1:3210 with the
@@ -11,7 +11,10 @@ import {
 test.skip(process.env.RUNORY_TEST_REPAIR_EMAIL !== "1", "Requires the isolated production-mode mail fixture");
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
-test("a new owner books a repair, signs out and finds the same visit after email sign-in", async ({ page, baseURL }) => {
+async function withEmailOwner(
+  page: Page, baseURL: string | undefined,
+  run: (initial: WorkspaceContext, logout: Locator, signInAgain: () => Promise<WorkspaceContext>) => Promise<void>,
+) {
   test.setTimeout(210_000);
   expect(baseURL).toBe("http://127.0.0.1:3210");
   expect(process.env.PLATFORM_MAIL_PROVIDER_URL).toBe("http://127.0.0.1:3211/mail");
@@ -21,7 +24,6 @@ test("a new owner books a repair, signs out and finds the same visit after email
 
   const name = "independentrepairbusinessowner" + Date.now();
   const email = name + "@example.test";
-  const title = "First repair " + Date.now();
   let deliveries = 0;
   let code = "";
   const inbox = createServer(async (request, response) => {
@@ -77,6 +79,20 @@ test("a new owner books a repair, signs out and finds the same visit after email
     const initial = await login(true);
     await workspace.click();
     await expect(page).toHaveURL(/dashboard\?starter=repair/);
+    await run(initial, logout, async () => {
+      const second = await login(false);
+      expect(deliveries).toBe(2);
+      return second;
+    });
+  } finally {
+    inbox.closeAllConnections();
+    await new Promise<void>(resolve => inbox.close(() => resolve()));
+  }
+}
+
+test("a new owner books a repair, signs out and finds the same visit after email sign-in", async ({ page, baseURL }) => {
+  const title = "First repair " + Date.now();
+  await withEmailOwner(page, baseURL, async (initial, logout, signInAgain) => {
     await page.getByRole("button", { name: "Apply Field Service starter" }).click({ timeout: 30_000 });
     await page.getByRole("button", { name: "Use me as technician" }).click({ timeout: 30_000 });
     await expect(page.getByText("Ready to plan a visit")).toBeVisible();
@@ -118,9 +134,8 @@ test("a new owner books a repair, signs out and finds the same visit after email
     expect((await (await page.request.get("/api/auth/me")).json()).data.authenticated).toBe(false);
     expect((await page.request.get(base + "/objects/work_order/records/" + workOrderId)).status()).toBe(401);
     await page.goto("/en/login");
-    const second = await login(false);
+    const second = await signInAgain();
     expect(second.workspaceId).toBe(initial.workspaceId);
-    expect(deliveries).toBe(2);
     await page.goto("/w/" + second.workspaceId + "/dashboard?starter=repair&unrelated=discard");
     await expect(page).toHaveURL("/w/" + slug + "/dashboard?starter=repair");
     await expect(page.getByText("Ready to plan a visit")).toBeVisible();
@@ -136,8 +151,66 @@ test("a new owner books a repair, signs out and finds the same visit after email
     await page.goto("/m/w/" + slug + "/visits/" + visit.id);
     await page.reload();
     await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
-  } finally {
-    inbox.closeAllConnections();
-    await new Promise<void>(resolve => inbox.close(() => resolve()));
-  }
+  });
+});
+
+test("an owner chooses key access, rotates it and revokes it without staff setup", async ({ page, baseURL }) => {
+  await withEmailOwner(page, baseURL, async ({ workspaceId, workspaceSlug }) => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    if (page.viewportSize()!.width < 768) await button("Open navigation").click();
+    await button("Account and workspace menu").click();
+    await page.getByRole("link", { name: "Administration", exact: true }).click();
+    await page.locator("main").getByRole("link", { name: /Developer access/ }).click();
+    await expect(page).toHaveURL(`/w/${workspaceSlug}/api-keys`);
+
+    const configure = page.getByRole("checkbox", { name: "Configure workspace", exact: true });
+    const write = page.getByRole("checkbox", { name: "Write records", exact: true });
+    const endpoint = `/api/workspaces/${workspaceSlug}/api-keys`;
+    // Keep tokens in memory. Verify them without the owner's authenticated cookie.
+    const probe = async (token: string) => {
+      const response = await fetch(`${baseURL}/api/workspaces/${workspaceId}/field-starter/plan`, {
+        headers: { Authorization: "Bearer " + token },
+      });
+      return response.status;
+    };
+    const issue = async (action: "Create key" | "Confirm rotate", scopes: string[]) => {
+      const pending = page.waitForResponse(r => r.request().method() === "POST" &&
+        r.url().endsWith(action === "Create key" ? endpoint : "/rotate"));
+      await button(action).click();
+      const response = await pending;
+      expect(response.ok()).toBe(true);
+      const { data } = await response.json();
+      expect(data.scopes.sort()).toEqual(scopes.slice().sort());
+      expect(data.workspaceId).toBe(workspaceId);
+      await expect(page.getByText(`RUNORY_WORKSPACE_ID=${workspaceId}`, { exact: true })).toBeVisible();
+      await expect(configure).not.toBeChecked();
+      await expect(write).not.toBeChecked();
+      expect(await probe(data.token)).toBe(200);
+      await button("I have saved it").click();
+      return data.token as string;
+    };
+
+    for (const [setup, records] of [[false, false], [true, false], [false, true], [true, true]]) {
+      await expect(configure).not.toBeChecked();
+      await expect(write).not.toBeChecked();
+      const scopes = ["workspace:read"];
+      await page.getByLabel("Key name", { exact: true }).fill("Agent trial");
+      if (setup) { await configure.check(); scopes.push("extensions:manage"); }
+      if (records) { await write.check(); scopes.push("records:write"); }
+      const first = await issue("Create key", scopes);
+      const list = await page.request.get(endpoint);
+      expect(list.ok()).toBe(true);
+      expect((await list.text()).includes(first)).toBe(false);
+      await button("Rotate").click();
+      const replacement = await issue("Confirm rotate", scopes);
+      expect(await probe(first)).toBe(401);
+      await button("Revoke").click();
+      await button("Confirm revoke").click();
+      await expect(button("Revoke")).toHaveCount(0);
+      expect(await probe(replacement)).toBe(401);
+    }
+    await page.reload();
+    await expect(configure).not.toBeChecked();
+    await expect(write).not.toBeChecked();
+  });
 });

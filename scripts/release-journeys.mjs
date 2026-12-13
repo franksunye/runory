@@ -24,8 +24,18 @@ const files = {
   "g2-s3-invoice-sandbox-pay.pw.ts": ["billing", 1],
   "field-starter.pw.ts": ["assembly", 2],
 };
-// Queue long groups first across both profiles, leaving the short ones last.
-export const groups = ["customer", "calls", "billing", "invoice-access", "dispatch", "sales", "mobile", "assembly"];
+// Start the longest combined groups first, leaving short groups last.
+export const groups = ["billing", "customer", "mobile", "invoice-access", "calls", "dispatch", "sales", "assembly"];
+// Run the slowest pairs on separate runners. The remaining groups amortize
+// Playwright installation and server startup across both profiles.
+export function browserJobs(selected) {
+  const split = new Set(["customer", "invoice-access", "calls"]);
+  return selected.flatMap(group => {
+    assert(groups.includes(group), "Unknown browser group");
+    return (split.has(group) ? projects : ["both"]).map(profile => ({ group, profile }));
+  });
+}
+
 
 // Only narrow a PR when every path is understood. A change to the runtime,
 // schema, authorization, shared UI, a fixture or CI itself needs all groups.
@@ -58,15 +68,19 @@ export function planJourneys(event, paths) {
 
 function cases(report, project) {
   assert.deepEqual(report.errors, [], "Playwright reported suite errors");
+  const devices = project ? [project] : projects;
   const entries = [];
   function visit(suite, titles) {
     for (const spec of suite.specs) {
-      assert.equal(spec.tests.length, 1, "Run exactly one project per group");
-      const [test] = spec.tests;
-      assert.equal(test.projectName, project);
-      assert.equal(test.expectedStatus, "passed", "Release scenarios must be enabled");
+      // Playwright emits one spec with one test per selected profile. A
+      // desktop pass cannot substitute for a missing, skipped or failed phone case.
+      assert.deepEqual(spec.tests.map(test => test.projectName).sort(), [...devices].sort(),
+        "Release test has missing, unexpected or duplicate browser projects");
+      for (const test of spec.tests) {
+        assert.equal(test.expectedStatus, "passed", "Release scenarios must be enabled");
+      }
       const selector = [spec.file, ...titles, spec.title].join(" › ");
-      entries.push({ spec, test, selector });
+      entries.push({ spec, selector });
     }
     for (const child of suite.suites ?? []) visit(child, [...titles, child.title]);
   }
@@ -102,7 +116,9 @@ export function checkResults(expected, report, project) {
   const actual = cases(report, project);
   assert.deepEqual(actual.map(({ spec }) => spec.id).sort(), expected.map(item => item.id).sort(),
     "Executed release tests differ from the plan");
-  for (const { test, selector } of actual) {
-    assert.equal(test.results.at(-1)?.status, "passed", `No passing result for ${selector}`);
+  for (const { spec, selector } of actual) {
+    for (const test of spec.tests) {
+      assert.equal(test.results.at(-1)?.status, "passed", `No passing result for ${test.projectName}: ${selector}`);
+    }
   }
 }

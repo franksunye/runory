@@ -13,15 +13,15 @@ import { checkResults, filters, groups, partition, projects } from "./release-jo
 const root = path.resolve(import.meta.dirname, "..");
 const cloud = path.join(root, "apps/cloud");
 const require = createRequire(import.meta.url);
-// Each CI browser project gets its own server, database and upload directory.
-// Without a selection, local verification continues to run both projects.
+// Each group gets a new server, database and upload directory. As in a
+// complete local run, both browser projects use a single Playwright worker.
 const browserProject = process.env.RUNORY_BROWSER_PROJECT;
-if (browserProject && !projects.includes(browserProject)) {
+if (browserProject !== undefined && !projects.includes(browserProject)) {
   throw new Error("RUNORY_BROWSER_PROJECT must name a configured release browser project");
 }
 const browserGroup = process.env.RUNORY_BROWSER_GROUP;
-if (browserGroup !== undefined && (!browserProject || !groups.includes(browserGroup))) {
-  throw new Error("A release group requires a known group and a single browser project");
+if (browserGroup !== undefined && !groups.includes(browserGroup)) {
+  throw new Error("Unknown release browser group");
 }
 const expectedCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 function assertCleanCommit() {
@@ -158,7 +158,7 @@ try {
     const list = path.join(run, "tests.txt");
     writeFileSync(list, expected.map(item => item.selector).join("\n") + "\n");
     args.push("--test-list", list);
-    console.log(`Running ${browserProject}/${browserGroup}: ${expected.length} tests`);
+    console.log(`Running ${browserProject ?? projects.join("+")}/${browserGroup}: ${expected.length * (browserProject ? 1 : projects.length)} tests`);
   }
   await execute(process.execPath, args, cloud);
   if (expected) {

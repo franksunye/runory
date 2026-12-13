@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkResults, groups, partition, planJourneys, projects } from "./release-journeys.mjs";
+import { browserJobs, checkResults, groups, partition, planJourneys, projects } from "./release-journeys.mjs";
 
 // Independent baseline for the 52 release cases at 6c03e36 and 2 assembly cases. A discovery
 // change should be reviewed together with its coverage impact.
@@ -35,6 +35,34 @@ test("both projects run every scenario once, including new tests in existing fil
     specs.push({ ...specs[0], id: "new", title: "another test" });
     assert.equal(Object.values(partition(discovery, project)).flat().length, 55);
   }
+});
+
+test("grouped runs require the exact case list and both projects for every ID", () => {
+  const discovery = report(projects[0]);
+  const specs = discovery.suites.flatMap(suite => suite.suites[0].specs);
+  for (const spec of specs) {
+    spec.tests.push({ ...spec.tests[0], projectName: projects[1] });
+  }
+  const plan = partition(discovery);
+  assert.deepEqual(Object.keys(plan), groups);
+  const expected = Object.values(plan).flat();
+  assert.equal(expected.length, specs.length);
+  const verify = () => checkResults(expected, discovery);
+  verify();
+  const tests = specs[0].tests;
+  const mobile = tests.pop();
+  assert.throws(() => partition(discovery), /projects/);
+  assert.throws(verify, /projects/);
+  tests.push(tests[0]);
+  assert.throws(verify, /projects/);
+  tests[1] = mobile;
+  assert.throws(() => partition(discovery, projects[0]), /projects/);
+  mobile.results = [{ status: "skipped" }];
+  assert.throws(verify, /No passing result for mobile-chromium/);
+  mobile.results = [{ status: "failed" }, { status: "passed" }];
+  verify();
+  tests[0].results = [];
+  assert.throws(verify, /No passing result for desktop-chromium/);
 });
 
 test("an unassigned file, missing test, empty group or wrong device fails discovery", () => {
@@ -104,4 +132,16 @@ test("focused PRs retain assembly and the union of affected real browser behavio
   assert.deepEqual(select(field + "work-orders/[workOrderId]/page.tsx").group.sort(),
     ["assembly", "calls", "invoice-access", "mobile"]);
   assert.deepEqual(select(office + "planning/page.tsx").group.sort(), ["assembly", "calls", "dispatch", "mobile"]);
+});
+
+test("mixed runner plan covers every requested browser exactly once", () => {
+  for (const selected of [groups, ["mobile", "customer"], ["calls"], ["assembly"], []]) {
+    const jobs = browserJobs(selected);
+    const pairs = jobs.flatMap(({ group, profile }) =>
+      (profile === "both" ? projects : [profile]).map(project => [group, project]));
+    assert.deepEqual(pairs, selected.flatMap(group => projects.map(project => [group, project])));
+    assert.equal(new Set(jobs.map(job => job.group + "/" + job.profile)).size, jobs.length);
+  }
+  assert.equal(browserJobs(groups).length, 11);
+  assert.throws(() => browserJobs(["unknown"]));
 });

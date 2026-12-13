@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { planJourneys, projects } from "./release-journeys.mjs";
+import { browserJobs, planJourneys } from "./release-journeys.mjs";
 
 function prPaths(base) {
   if (!/^[0-9a-f]{40}$/.test(base ?? "")) return [];
@@ -20,7 +20,7 @@ function prPaths(base) {
 const { GITHUB_EVENT_NAME: event, PR_BASE, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
 const paths = event === "pull_request" ? prPaths(PR_BASE) : [];
 const { scope, group } = planJourneys(event, paths);
-const matrix = JSON.stringify({ group, browser: projects });
+const matrix = JSON.stringify({ include: browserJobs(group) });
 appendFileSync(GITHUB_OUTPUT, `scope=${scope}\nmatrix=${matrix}\n`);
 appendFileSync(GITHUB_STEP_SUMMARY, [
   "### Browser coverage",

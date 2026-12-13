@@ -171,6 +171,8 @@ jobs:
               and (.checks | index("real_chromium_owner_login_secure_cookie"))
               and (.checks | index("bundled_packs_and_first_business_record"))
               and (.checks | index("company_visible_in_browser"))
+              and (.checks | index("owner_scoped_starter_preview_and_application"))
+              and (.checks | index("bundled_stdio_mcp_confirmed_booking_and_replay"))
               and (.checks | index("bundled_stdio_mcp_scoped_readback_and_revocation"))
             ' "$evidence/consumer.json" >/dev/null
             jq -e --arg sha "$SOURCE_COMMIT" --arg image "$image_id" --arg artifact "$id" --arg browser "$browser" '
@@ -180,7 +182,11 @@ jobs:
               .tenMinuteTargetMet==(.elapsedSeconds<=600)
             ' "$evidence/install.json" >/dev/null
           done
-          jq -e '.status=="PASS" and .scope=="same_schema_and_catalog" and .preCutoverRollback==true' "$bundle/upgrade-scope.json" >/dev/null
+          jq -e --arg sha "$SOURCE_COMMIT" '.status=="PASS" and .scope=="same_schema_and_catalog"
+            and .preCutoverRollback==true and .toCommit==$sha
+            and .fromCommit=="6c03e36faf145e92d9a56084730b9de27267c1d7" and .fromCommit!=$sha
+            and (.source=="verified_prior_artifact" or .source=="reconstructed_prior_source_not_original_image")
+            ' "$bundle/upgrade-scope.json" >/dev/null
           # Archive exactly the verified build artifact; no rebuild or execution
           # of its scripts is performed in this privileged publishing job.
           tar -C "$bundle" -czf "$assets/runory-self-host-linux-amd64.tar.gz" "${files[@]}"
