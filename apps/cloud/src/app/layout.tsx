@@ -1,3 +1,5 @@
+import CloudMeasurement from "@/components/CloudMeasurement";
+import { cloudMeasurementEnabled } from "@/lib/cloud-measurement";
 import type { Metadata } from "next";
 import { getPublicSiteOrigin, isPublicDiscoveryEnabled } from "@/lib/public-site";
 import "./globals.css";
@@ -79,6 +81,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body data-runory-demo={isDemo || undefined}>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
+        {!isDemo && cloudMeasurementEnabled() && <CloudMeasurement />}
         <LocaleProvider initialLocale={DEFAULT_LOCALE}>
           <SWRProvider>
             {isDemo && <DemoBanner />}

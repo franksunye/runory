@@ -179,7 +179,9 @@ def footer(lang):
         ('product', u['links']['product']), ('templates/repair-work-order', u['template']),
         ('agent', u['agent']), ('docs', u['docs']), ('security', u['security']), ('open-source', u['opensource']),
     ))
-    return f'''<footer><div class="wrap footer-inner">{brand(lang,u)}<nav aria-label="{u['footer']}">{footerlinks}<a href="{REPO}">GitHub <span class="external-icon" aria-hidden="true"></span></a></nav></div></footer>'''
+    privacy = "Analytics settings" if lang == "en" else "统计设置"
+    return f'''<footer><div class="wrap footer-inner">{brand(lang,u)}<nav aria-label="{u['footer']}">{footerlinks}<a href="{REPO}">GitHub <span class="external-icon" aria-hidden="true"></span></a>
+<button type="button" data-runory-privacy hidden>{privacy}</button></nav></div></footer>'''
 
 
 def render(lang):

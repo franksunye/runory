@@ -18,6 +18,28 @@ from check_demo import verify_demo
 ROOT = Path(__file__).resolve().parent
 
 
+def write_analytics(site):
+    """Keep a site-only Worker checkout usable and reject a stale tag in CI."""
+    repo = ROOT.parent.parent
+    tag = "runory-analytics.js"
+    source = repo / "apps/cloud/public" / tag
+    release = ROOT / "static" / tag
+    if (repo / "apps/cloud").exists() or (repo / "pnpm-workspace.yaml").exists():
+        if source.read_bytes() != release.read_bytes():
+            raise ValueError(f"Copy {source} to {release} before building the website")
+    shutil.copyfile(release, site / tag)
+    shutil.copyfile(ROOT / "static/site-events.js", site / "marketing/site-events.js")
+    # Both scripts run after parsing. Listen for consent before the tag starts.
+    scripts = ('<script defer src="/marketing/site-events.js"></script>'
+               '<script defer src="/runory-analytics.js"></script>')
+    for lang in UI:
+        for page in (site / lang).rglob("index.html"):
+            html = page.read_text(encoding="utf-8")
+            if html.count("</head>") != 1 or "runory-analytics.js" in html or "site-events.js" in html:
+                raise ValueError(f"Expected a single uninstrumented page head at {page}")
+            page.write_text(html.replace("</head>", scripts + "</head>"), encoding="utf-8")
+
+
 def unpack_release(site):
     archive = ROOT / "legacy/site.zip"
     expected = (ROOT / "legacy/site.sha256").read_text().split()[0]
@@ -137,6 +159,7 @@ def main():
         write_content(site)
         write_repairs(site)
         write_demo(site)
+        write_analytics(site)
         routes = verify_site(site)
         verify_repair(site)
         verify_demo(site)

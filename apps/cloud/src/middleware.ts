@@ -1,3 +1,4 @@
+import { CLOUD_HOST, cloudMeasurementEnabled } from "@/lib/cloud-measurement";
 import { NextRequest, NextResponse } from "next/server";
 import { publicPageLocales } from "@/lib/public-marketing-routes";
 import { isPrivateDiscoveryPath, isPublicDiscoveryEnabled } from "@/lib/public-site";
@@ -81,12 +82,15 @@ export function middleware(request: NextRequest) {
   const isDev = process.env.NODE_ENV !== "production";
 
   // ── Security Headers ──
+  const analytics = cloudMeasurementEnabled() && (request.headers.get("host") ?? request.nextUrl.host) === CLOUD_HOST;
+  const tagSource = analytics ? " https://www.googletagmanager.com" : "";
+  const analyticsHosts = analytics ? " https://*.google-analytics.com https://www.googletagmanager.com https://www.google.com" : "";
   const scriptSrc = isDev
     ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
     : "script-src 'self' 'unsafe-inline'";
   response.headers.set(
     "Content-Security-Policy",
-    `default-src 'self'; ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'none'`
+    `default-src 'self'; ${scriptSrc}${tagSource}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org${analyticsHosts}; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'none'`
   );
 
   if (!isDev) {

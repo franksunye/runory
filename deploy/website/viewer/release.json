@@ -96,10 +96,10 @@
     "planning-data.ts": "26bce1ed46903b2b266dc908e9076926fe7b288a22ffcbf8f430803c074ea3b5",
     "record-hooks.ts": "946500bc81260ed00c85609b5f028f8e391624ddbb61c155c3b063b292a9582d",
     "records.ts": "b07197b7ca5f6cb9a69d7933da3de398cdea8d75da9ac0cb960013d796f70bb6",
-    "workspace.tsx": "9cc89348bb35c65dd7cbdeec2658781ea9a84d4438bddbd25dcfd03d4b7a786b"
+    "workspace.tsx": "42460378ee74ac798a480dac2aa86a86865881222cbe778ff67f008c72a66c56"
   },
   "assets": {
-    "workspace.js": "6d61b798b44c3e08ee942d2f574e9e0c39995b7591cc48d663428ebda53ee5bf",
+    "workspace.js": "22098a5485d8b36d04c02297539df5695992637fecd9d8f4d5a67f8f926eb9d4",
     "workspace.css": "0f92c9f08eb0e4aad13c03dd3db9f0b09e881d4a89460762fc3da22e977b1c46"
   }
 }

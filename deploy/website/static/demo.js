@@ -21,6 +21,7 @@ function show(index, focus = true) {
     panels[index].querySelector("h2").focus({preventScroll: true});
     if (tour.getBoundingClientRect().top < 0) tour.scrollIntoView({block: "start", behavior: "instant"});
   }
+  if (index === panels.length - 1) window.runoryTrack?.("demo_complete");
 }
 
 panels.forEach((panel, i) => {
