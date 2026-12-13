@@ -16,7 +16,7 @@
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/page.tsx": "baa83176bf7ee6aeadfc386e30fcf5443b7626849b390b3fb685c5ee951e8bc9",
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/planning-presentation.ts": "48309b658c038539b7a52a7d40292e329869bb3344046b2ed439d4d4b843e2de",
     "../../../apps/cloud/src/components/DemoBanner.tsx": "b5c62f5b90dbc6a368d15d99fa7c5ffca957444e321891032bd118d706495773",
-    "../../../apps/cloud/src/components/FieldSetup.tsx": "c6a832f5cbe86b1c5b0e0a2f385a55f78916c9e7c87001d9199bf4cc857edf5c",
+    "../../../apps/cloud/src/components/FieldSetup.tsx": "e97e8d5a77f1243018365b26c9608520337b0f68bc0f0c226c2ca33dc1bdb256",
     "../../../apps/cloud/src/components/NavigationShell.tsx": "fa3404510896ea5ab0d3543d018569c7bc64ff1c6700f503616b35f1500596d7",
     "../../../apps/cloud/src/components/ObjectDetailPage.tsx": "77c0dbfbe5e3c561680eeeee12c473f29f1028be943fc4920fae9ca342c9ef7a",
     "../../../apps/cloud/src/components/ObjectListPage.tsx": "761baa8c81b6c9dcd78a8be25dac45a493ef42c1e0a3f735e87d63072c1ebf38",
@@ -100,7 +100,7 @@
     "workspace.tsx": "42460378ee74ac798a480dac2aa86a86865881222cbe778ff67f008c72a66c56"
   },
   "assets": {
-    "workspace.js": "6c3c4b394c6c2dfc467520d54edda2580d86251329ae6aef1392044de7e912fb",
+    "workspace.js": "53985a9c7ab7864c0dd9f82ddf7f56bc18fd16c4aa6be65f2dd846b75f496afb",
     "workspace.css": "0f92c9f08eb0e4aad13c03dd3db9f0b09e881d4a89460762fc3da22e977b1c46"
   }
 }
