@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 
 export const projects = ["desktop-chromium", "mobile-chromium"];
-export const filters = ["g2-", "release-evidence.pw.ts", "mobile-device-draft-recovery.pw.ts", "mobile-field-record.pw.ts"];
+export const filters = ["g2-", "release-evidence.pw.ts", "mobile-device-draft-recovery.pw.ts", "mobile-field-record.pw.ts", "field-starter.pw.ts"];
 
 // A file is assigned to exactly one group unless a long scenario opts into
 // its own runner. Minimums protect existing coverage when a file is renamed
@@ -22,8 +22,39 @@ const files = {
   "g2-s2-call-dispatch-continuity.pw.ts": ["calls", 1],
   "g2-s2-dispatch-field-completion.pw.ts": ["dispatch", 1],
   "g2-s3-invoice-sandbox-pay.pw.ts": ["billing", 1],
+  "field-starter.pw.ts": ["assembly", 2],
 };
-export const groups = [...new Set(Object.values(files).map(([group]) => group)), "invoice-access"];
+// Queue long groups first across both profiles, leaving the short ones last.
+export const groups = ["customer", "calls", "billing", "invoice-access", "dispatch", "sales", "mobile", "assembly"];
+
+// Only narrow a PR when every path is understood. A change to the runtime,
+// schema, authorization, shared UI, a fixture or CI itself needs all groups.
+function affectedGroups(file) {
+  if (file.startsWith("docs/") || file.startsWith("deploy/website/") ||
+      ["README.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md"].includes(file)) return [];
+  if (file.startsWith("apps/mcp/") || file.startsWith("apps/cli/") || file.startsWith("skills/")) return ["assembly"];
+  const office = "apps/cloud/src/app/w/[workspaceId]/";
+  if (file.startsWith(office + "calls/")) return ["assembly", "calls"];
+  if (file.startsWith(office + "planning/")) return ["assembly", "calls", "mobile", "dispatch"];
+  const field = "apps/cloud/src/app/m/w/[workspaceId]/";
+  if (file === field + "work-orders/[workOrderId]/page.tsx") return ["assembly", "mobile", "calls", "invoice-access"];
+  // Completion forms and receipts are shared by billing, dispatch, access
+  // and customer journeys. Never match them via a broad mobile prefix.
+  if (["schedule/page.tsx", "customers/page.tsx", "customers/[companyId]/page.tsx",
+    "quotes/page.tsx", "quotes/[quoteId]/page.tsx", "visits/[visitId]/page.tsx",
+    "work-orders/page.tsx", "account/page.tsx", "explore/page.tsx"].some(page => file === field + page)) {
+    return ["assembly", "mobile"];
+  }
+  return groups;
+}
+
+export function planJourneys(event, paths) {
+  if (event !== "pull_request" || !paths?.length) return { scope: "full", group: groups };
+  const selected = new Set(paths.flatMap(affectedGroups));
+  const group = groups.filter(name => selected.has(name));
+  assert.equal(group.length, selected.size, "Unknown release group");
+  return { scope: group.length === groups.length ? "full" : group.length ? "focused" : "static", group };
+}
 
 function cases(report, project) {
   assert.deepEqual(report.errors, [], "Playwright reported suite errors");
@@ -47,16 +78,23 @@ function cases(report, project) {
 export function partition(discovery, project) {
   const plan = Object.fromEntries(groups.map(group => [group, []]));
   const counts = new Map();
+  const roleGroups = new Set();
   for (const { spec, selector } of cases(discovery, project)) {
     assert(Object.hasOwn(files, spec.file), `Assign new release file ${spec.file} to a group`);
     counts.set(spec.file, (counts.get(spec.file) ?? 0) + 1);
-    const group = spec.tags.includes("invoice-access") ? "invoice-access" : files[spec.file][0];
+    let group = files[spec.file][0];
+    if (spec.file === "g2-s5-role-denial.pw.ts") {
+      if (spec.tags.includes("invoice-access")) group = "invoice-access";
+      if (spec.tags.includes("dispatch-access")) group = "calls";
+      roleGroups.add(group);
+    }
     plan[group].push({ id: spec.id, selector });
   }
   for (const [file, [, minimum]] of Object.entries(files)) {
     assert(counts.get(file) >= minimum, `Missing release coverage in ${file} (expected at least ${minimum})`);
   }
   for (const group of groups) assert(plan[group].length, `Empty release group: ${group}`);
+  assert.deepEqual(roleGroups, new Set(["calls", "sales", "invoice-access"]), "Missing role denial coverage");
   return plan;
 }
 

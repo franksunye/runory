@@ -105,7 +105,7 @@ test.describe("G2-S5 role denial smoke", () => {
     await expectRecordStatus(page, workspace.workspaceId, "quote", denyQuoteId, "in_review");
   });
 
-  test("technician cannot read, triage or dispatch an unassigned work order", async ({ page }) => {
+  test("technician cannot read, triage or dispatch an unassigned work order", { tag: "@dispatch-access" }, async ({ page }) => {
     const runToken = `G2S5-Dispatch-${Date.now()}`;
     const workspace = await roleWorkspace(page);
     const { workOrderId } = await createConvertedWorkOrder(page, workspace, `${runToken}-WO`);

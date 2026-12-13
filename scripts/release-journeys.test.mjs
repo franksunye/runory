@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkResults, groups, partition, projects } from "./release-journeys.mjs";
+import { checkResults, groups, partition, planJourneys, projects } from "./release-journeys.mjs";
 
-// Independent baseline for the 52 release cases at 6c03e36. A discovery
+// Independent baseline for the 52 release cases at 6c03e36 and 2 assembly cases. A discovery
 // change should be reviewed together with its coverage impact.
 const baseline = {
-  "g2-mobile-reading": 10, "g2-mobile-ui": 4, "g2-pwa-field-safety": 11,
+  "field-starter": 2, "g2-mobile-reading": 10, "g2-mobile-ui": 4, "g2-pwa-field-safety": 11,
   "mobile-device-draft-recovery": 5, "mobile-field-record": 8, "release-evidence": 5,
   "g2-s0-crm-foundation": 1, "g2-s1-quote-commercial-loop": 1,
   "g2-s2-call-dispatch-continuity": 1, "g2-s2-dispatch-field-completion": 1,
@@ -16,7 +16,7 @@ function report(projectName) {
   return { errors: [], suites: Object.entries(baseline).map(([name, size]) => ({
     title: name, specs: [], suites: [{ title: "scenario", specs: Array.from({ length: size }, (_, i) => ({
       title: String(i), file: name + ".pw.ts", id: name + i,
-      tags: name === "g2-s5-role-denial" && i === 2 ? ["invoice-access"] : [],
+      tags: name === "g2-s5-role-denial" ? [[], ["dispatch-access"], ["invoice-access"]][i] : [],
       tests: [{ projectName, expectedStatus: "passed", results: [{ status: "passed" }] }],
     })) }],
   })) };
@@ -28,12 +28,12 @@ test("both projects run every scenario once, including new tests in existing fil
   for (const project of projects) {
     const discovery = report(project);
     const plan = partition(discovery, project);
-    assert.equal(Object.values(plan).flat().length, 52);
+    assert.equal(Object.values(plan).flat().length, 54);
     assert.equal(plan["invoice-access"].length, 1);
     checkResults(Object.values(plan).flat(), discovery, project);
     const specs = discovery.suites[0].suites[0].specs;
     specs.push({ ...specs[0], id: "new", title: "another test" });
-    assert.equal(Object.values(partition(discovery, project)).flat().length, 53);
+    assert.equal(Object.values(partition(discovery, project)).flat().length, 55);
   }
 });
 
@@ -42,6 +42,9 @@ test("an unassigned file, missing test, empty group or wrong device fails discov
   const discovery = report(project);
   const specs = discovery.suites.at(-1).suites[0].specs;
   assert.throws(() => partition(discovery, projects[1]), /project|chromium/);
+  specs[1].tags = [];
+  assert.throws(() => partition(discovery, project), /role denial/);
+  specs[1].tags = ["dispatch-access"];
   specs[2].tags = [];
   assert.throws(() => partition(discovery, project), /Empty/);
   specs.pop();
@@ -72,4 +75,33 @@ test("retries need a real pass and cannot replace another test", () => {
   assert.throws(verify, /Duplicate/);
   specs.shift();
   assert.throws(verify, /differ/);
+});
+
+test("only explicit PR paths narrow coverage, never a release candidate", () => {
+  const select = (...paths) => planJourneys("pull_request", paths);
+  const full = { scope: "full", group: groups };
+  const docs = ["docs/README.md", "deploy/website/homepage.py"];
+  assert.deepEqual(select(...docs), { scope: "static", group: [] });
+  for (const event of ["push", "workflow_dispatch", undefined]) {
+    assert.deepEqual(planJourneys(event, docs), full);
+  }
+  assert.deepEqual(select(), full);
+  const field = "apps/cloud/src/app/m/w/[workspaceId]/";
+  for (const file of ["new.ts", "schema/change.sql", "apps/cloud/src/app/layout.tsx",
+    "apps/cloud/src/app/api/auth/route.ts", "catalog/packs/new.json", ".github/workflows/release-gate.yml",
+    field + "work/[workItemId]/form/page.tsx", field + "visits/[visitId]/records/[submissionId]/page.tsx"]) {
+    assert.deepEqual(select(...docs, "apps/mcp/src/index.ts", file), full);
+  }
+});
+
+test("focused PRs retain assembly and the union of affected real browser behaviors", () => {
+  const select = (...paths) => planJourneys("pull_request", paths);
+  const field = "apps/cloud/src/app/m/w/[workspaceId]/";
+  const office = "apps/cloud/src/app/w/[workspaceId]/";
+  assert.deepEqual(select("apps/mcp/src/index.ts", "skills/test/SKILL.md"), { scope: "focused", group: ["assembly"] });
+  assert.deepEqual(select("README.md", field + "schedule/page.tsx", office + "calls/page.tsx").group.sort(),
+    ["assembly", "calls", "mobile"]);
+  assert.deepEqual(select(field + "work-orders/[workOrderId]/page.tsx").group.sort(),
+    ["assembly", "calls", "invoice-access", "mobile"]);
+  assert.deepEqual(select(office + "planning/page.tsx").group.sort(), ["assembly", "calls", "dispatch", "mobile"]);
 });

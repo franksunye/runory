@@ -111,21 +111,26 @@ jobs:
     name: Validate browser matrix
     runs-on: ubuntu-latest
     outputs:
+      scope: ${{ steps.plan.outputs.scope }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Check partition and result validation
         run: node --test scripts/release-journeys.test.mjs
+      - name: Check the public website offline
+        run: python3 -B deploy/website/build.py
       - id: plan
-        run: |
-          node --input-type=module -e 'import { projects, groups } from "./scripts/release-journeys.mjs";
-            console.log("matrix=" + JSON.stringify({ browser: projects, group: groups }))' >> "$GITHUB_OUTPUT"
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/plan-release.mjs
 
   journeys:
     name: Local G1 G2 and recovery (${{ matrix.browser }}, ${{ matrix.group }})
     needs: journey-plan
+    if: needs.journey-plan.outputs.scope != 'static'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -173,4 +178,14 @@ jobs:
         env:
           CHECK_RESULTS: ${{ toJSON(needs) }}
         run: |
-          node -e 'const checks=JSON.parse(process.env.CHECK_RESULTS); if(Object.values(checks).some(check=>check.result!=="success")) process.exit(1);'
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const checks = JSON.parse(process.env.CHECK_RESULTS);
+          const scope = checks["journey-plan"].outputs.scope;
+          const pr = process.env.GITHUB_EVENT_NAME === "pull_request";
+          assert(scope === "full" || (pr && ["focused", "static"].includes(scope)));
+          for (const [name, check] of Object.entries(checks)) {
+            const skipped = name === "journeys" && pr && scope === "static";
+            assert.equal(check.result, skipped ? "skipped" : "success", name);
+          }
+          NODE
