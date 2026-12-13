@@ -35,6 +35,8 @@ In the Field Service starter, **Add customer** and **Add site** return you to se
 
 Select **Create work order** and save the request. The new order opens automatically. Select **Accept for planning**, then **Plan & dispatch**. Choose a technician and appointment window, select **Dispatch visit**, and check that the schedule is confirmed. If you start from the work order list, saving returns you to that list.
 
+To check the booking later, open **Work Order** and select **View visits** on the order. Each visit has its own technician and appointment window. Open the visit to see the start and end in your device’s local time, including the time zone. Check **Planning** for confirmation and conflicts.
+
 ## Navigation
 
 The workspace navigation shell reads its entries from the navigation API. Only installed pack objects appear — there are no legacy array fallbacks. Pack terminology overlays can relabel navigation entries (for example showing "Customers" instead of "Companies" in an FSM workspace).

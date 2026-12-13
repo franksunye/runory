@@ -272,8 +272,9 @@ export default function DashboardPage() {
     );
   }
 
-  // ── Empty State: Pack installed but no data ──
-  if (!hasData) {
+  // An empty company read may reflect the new member's visibility. Only a
+  // manager of an installed CRM Lite pack can use this sample-data action.
+  if (!hasData && navigationData?.canManage && navigationData.packs.some(p => p.packId === CRM_LITE_PACK_ID)) {
     return (
       <div className="space-y-6">
         <header>

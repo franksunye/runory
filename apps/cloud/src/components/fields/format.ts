@@ -32,17 +32,45 @@ export function parseDate(raw: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-/** Formats a date value for the active locale using a short month, numeric day, and year. */
-export function formatDateValue(value: unknown, locale: string): string | null {
+const zoneSuffix = /(Z|[+-]\d{2}:?\d{2})$/i;
+const visitTimes = new Set(["scheduled_start", "scheduled_end", "actual_start", "actual_end"]);
+const localClock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
+const zonedClock = { ...localClock, timeZoneName: "short" } as const;
+
+/** Visit instants share the date field type with calendar dates. Preserve their
+ * minute and browser-local zone, as Planning does, without inventing a time
+ * for a date-only value or a zone for an unqualified timestamp. */
+export function formatDateValue(
+  value: unknown, locale: string, field?: { objectKey: string; fieldKey: string },
+): string | null {
   if (value === null || value === undefined || value === "") return null;
   const raw = String(value);
   const parsed = parseDate(raw);
   if (!parsed) return raw;
+  const visitTime = field?.objectKey === "service_visit" && visitTimes.has(field.fieldKey)
+    && !/^\d{4}-\d{2}-\d{2}$/.test(raw);
+  if (visitTime && !zoneSuffix.test(raw)) return raw;
   return new Intl.DateTimeFormat(intlLocale(locale), {
     month: "short",
     day: "numeric",
     year: "numeric",
+    ...(visitTime ? zonedClock : {}),
   }).format(parsed);
+}
+
+/** On the mobile Visit the start date has its own line. Include both zones
+ * when a clock change falls inside the window, and name an overnight end. */
+export function formatVisitTimeRange(start: string, end: string, locale: string): string {
+  if (!zoneSuffix.test(start)) return start.match(/T(\d{2}:\d{2})/)?.[1] ?? "";
+  const from = new Date(start);
+  if (!Number.isFinite(from.getTime())) return "";
+  const to = new Date(end);
+  const language = intlLocale(locale);
+  if (!zoneSuffix.test(end) || !Number.isFinite(to.getTime()) || to < from) return from.toLocaleTimeString(language, zonedClock);
+  const first = from.toLocaleTimeString(language, from.getTimezoneOffset() === to.getTimezoneOffset() ? localClock : zonedClock);
+  const endDay = from.toDateString() === to.toDateString() ? ""
+    : to.toLocaleDateString(language, { weekday: "short", month: "short", day: "numeric" }) + " ";
+  return `${first} – ${endDay}${to.toLocaleTimeString(language, zonedClock)}`;
 }
 
 /** Formats a numeric value for the active locale. Returns the raw string for non-numeric input. */
