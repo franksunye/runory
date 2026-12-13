@@ -260,8 +260,10 @@ export function NotificationsSettings({ workspaceId }: { workspaceId?: string })
     }
   }, [workspaceId, t]);
 
-  const pushEnabled = Boolean(currentSubscriptionId) && notificationPermission === "granted" && Boolean(preferences?.globalEnabled);
-  const vapidConfigured = config?.configured ?? false;
+  // A device registration can survive the server turning Web Push off.
+  const vapidConfigured = Boolean(config?.configured && config.publicKey);
+  const pushEnabled = vapidConfigured && pushSupported && Boolean(currentSubscriptionId)
+    && notificationPermission === "granted" && Boolean(preferences?.globalEnabled);
 
   if (!workspaceId) {
     return <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
@@ -400,7 +402,7 @@ export function NotificationsSettings({ workspaceId }: { workspaceId?: string })
           )}
 
           {/* Action buttons */}
-          {!loading && pushSupported && (
+          {!loading && (pushSupported || currentSubscriptionId) && (
             <div className="mt-4 space-y-2">
               {!currentSubscriptionId ? (
                 <button
@@ -435,7 +437,7 @@ export function NotificationsSettings({ workspaceId }: { workspaceId?: string })
               {pushEnabled && (
                 <button
                   onClick={() => void handleSendTest()}
-                  disabled={actionLoading || !vapidConfigured || !preferences?.globalEnabled || !preferences?.approvalReadyEnabled}
+                  disabled={actionLoading || !preferences?.approvalReadyEnabled}
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition active:bg-slate-50 disabled:opacity-50"
                 >
                   {actionLoading ? (
