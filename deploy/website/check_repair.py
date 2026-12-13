@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 from xml.etree import ElementTree
 
 from repair_copy import COPY
-from repairs import ORIGIN, PATHS
+from repairs import ORIGIN, PACK, PATHS, TEMPLATE
 
 
 class RepairPage(HTMLParser):
@@ -96,6 +96,8 @@ def verify_repair(site: Path):
                 raise ValueError(f"Missing sitemap or llms.txt entry for {path}")
             if page.url not in homes[lang] or ORIGIN + other not in page.links:
                 raise ValueError(f"Missing homepage link or language switch for {path}")
+            if not {f"{ORIGIN}/{lang}/demo/", f"{ORIGIN}/{lang}/demo/tour/"} <= page.links:
+                raise ValueError(f"Missing localized schedule or guided repair at {path}")
             if len(page.alternates) != 3 or dict(page.alternates) != alternates:
                 raise ValueError(f"Incorrect hreflang links at {path}")
             for tag, values in page.headings.items():
@@ -108,6 +110,8 @@ def verify_repair(site: Path):
             if not any(isinstance(node, dict) and node.get("url") == page.url for node in page.schemas):
                 raise ValueError(f"Missing JSON-LD page URL at {path}")
             if kind == "template":
+                if not {TEMPLATE, PACK} <= page.links:
+                    raise ValueError(f"Missing source manifests at {path}")
                 for marker in ("evaluation-brief", "owner-brief", "dispatcher-brief"):
                     if page.ids.count(marker) != 1:
                         raise ValueError(f"Missing or duplicate #{marker} at {path}")

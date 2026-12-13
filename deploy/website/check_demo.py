@@ -6,10 +6,9 @@ import re
 from urllib.parse import unquote, urljoin
 
 from homepage import UI
-from repairs import ORIGIN, PATHS
+from repairs import ORIGIN
 
 
-LIVE = "https://demo.getrunory.com/demo"
 PRIVATE = re.compile(
     r"\bvercel\.(?:com|app)\b|x-vercel-protection-bypass|_vercel_share|"
     r"[?&](?:token|password|share|access_token)=|"
@@ -51,26 +50,29 @@ class DemoPage(HTMLParser):
 
 
 def verify_demo(site: Path):
-    entrances = {site / lang / "demo/index.html" for lang in ("en", "zh")}
     discovery = (site / "sitemap.xml", site / "llms.txt")
-    # Also inspect archived pages and enhancements without requiring static
-    # navigation markup in Next.js exports that hydrate their own header.
     for file in (*discovery, site / "_redirects", *site.rglob("*.html"), *(site / "marketing").rglob("*.js")):
         text = unquote(unescape(file.read_text(encoding="utf-8")))
-        if PRIVATE.search(text):
-            raise ValueError(f"Unexpected hosting URL or credential in {file}")
+        if PRIVATE.search(text) or "demo.getrunory.com" in text.lower() or "vercel" in text.lower():
+            raise ValueError(f"Unexpected protected Demo, hosting URL or credential in {file}")
         if file in discovery and re.search(r"/demo(?=[/?#<)\s]|$)", text, re.I):
             raise ValueError(f"Demo entrance included in {file}")
-        expected = 1 if file in entrances else 0
-        if text.lower().count("demo.getrunory.com") != expected:
-            raise ValueError(f"Unexpected protected Demo reference in {file}")
 
     for lang, other in (("en", "zh"), ("zh", "en")):
-        page = DemoPage(site, f"/{lang}/demo/")
-        if not page.noindex or not page.heading.strip() or page.language != UI[lang]["lang"]:
-            raise ValueError(f"Invalid language, heading or robots directive at {page.url}")
-        if page.links.count(LIVE) != 1 or f"{ORIGIN}/{other}/demo/" not in page.links:
-            raise ValueError(f"Missing protected entry or language switch at {page.url}")
-        for path in [f"/{lang}/", *(f"/{lang}/{slug}/" for slug in PATHS.values())]:
-            if page.url not in DemoPage(site, path).links:
+        entry = f"/{lang}/demo/"
+        for suffix in ("", "tour/"):
+            page = DemoPage(site, entry + suffix)
+            if not page.noindex or not page.heading.strip() or page.language != UI[lang]["lang"]:
+                raise ValueError(f"Invalid language, heading or robots directive at {page.url}")
+            if f"{ORIGIN}/{other}/demo/{suffix}" not in page.links:
+                raise ValueError(f"Missing language switch at {page.url}")
+            counterpart = "" if suffix else "tour/"
+            if ORIGIN + entry + counterpart not in page.links:
+                raise ValueError(f"Missing workspace or tour at {page.url}")
+        viewer = (site / lang / "demo/index.html").read_text(encoding="utf-8")
+        if "connect-src 'none'" not in viewer or "-workspace.js" not in viewer:
+            raise ValueError(f"Invalid read-only workspace at {entry}")
+        for file in (site / lang).rglob("index.html"):
+            path = "/" + str(file.parent.relative_to(site)) + "/"
+            if path != entry and ORIGIN + entry not in DemoPage(site, path).links:
                 raise ValueError(f"Missing localized Demo link at {path}")

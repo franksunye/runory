@@ -1,0 +1,13 @@
+{
+  "extends": "../../../apps/cloud/tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "paths": {
+      "@/*": ["../../../apps/cloud/src/*"],
+      "react": ["../../../apps/cloud/node_modules/@types/react"],
+      "react-dom/*": ["../../../apps/cloud/node_modules/@types/react-dom/*"],
+      "lucide-react": ["../../../apps/cloud/node_modules/lucide-react"]
+    }
+  },
+  "include": ["*.ts", "*.tsx"]
+}

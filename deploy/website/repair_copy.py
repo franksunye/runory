@@ -40,8 +40,8 @@ COPY = {
             "title": "Repair Work Order Template and AI Setup Briefs | Runory",
             "description": "Explore customer, service site, job and appointment fields in Runory’s repair work order template. Copy an AI brief for an owner or a dispatcher.",
             "label": "Repair work order template",
-            "heading": "What belongs on a repair work order?",
-            "intro": "Start with the official Small Business Field Service template. Keep the customer’s usual details on file and record what changes for each repair on the work order and visit.",
+            "heading": "Repair work order template",
+            "intro": "Use this public example of Runory’s Small Business Field Service template to plan a plumbing repair. Keep customer and site details on file, then link each visit to its work order.",
             "steps": [
                 ("Customer and site", "Store the customer name and phone, link the contact and add the service address. Use the site’s access notes for standing instructions."),
                 ("Work order", "Give the job a title, description and priority. Link the customer, contact and service site so the next repair at the same address can have its own history."),
@@ -49,7 +49,7 @@ COPY = {
             ],
             "sections": [
                 ("Add a note for this job", "“Use the side entrance today” applies to one repair. Preview an optional Access notes field on the work order form as a Workspace Extension. Review the proposed form change before approval. After applying it, check the field on desktop and mobile."),
-                ("Keep scheduling accountable", "The official template and Pack in the source catalog are small-business-field-service@1.0.0 and fsm-pack@1.2.0. Check your release before using either brief. Use the authorized triage and dispatch actions. Editing a status field cannot reserve a time."),
+                ("How do I confirm a booking?", "An authorized dispatcher or owner reviews the job and assigns a technician. Check that the calendar shows one confirmed reservation for the agreed time. Editing a work order’s status alone cannot reserve a slot."),
             ],
             "briefs": [
                 ("I handle my own repairs", f"{_EN_START}\n\n"
@@ -88,8 +88,8 @@ COPY = {
             "title": "维修工单模板、字段说明与 AI 配置示例 | Runory",
             "description": "查看维修工单中的客户、联系人、服务地点、技师和预约字段。根据老板亲自上门或调度员派工两种分工，复制对应的 AI 配置指令。",
             "label": "维修工单模板",
-            "heading": "一张维修工单要记哪些信息？",
-            "intro": "从官方 Small Business Field Service 模板开始。客户和地点的常用信息可以复用，每次报修的具体问题和上门安排分别记在工单和上门记录里。",
+            "heading": "维修工单模板",
+            "intro": "这张水槽漏水工单是 Runory 官方现场服务模板的公开示例。客户和服务地点可以复用，每次报修单独建单，关联相应的上门记录。",
             "steps": [
                 ("客户与服务地点", "保存客户名称和电话，关联联系人，登记服务地址。长期适用的进门说明放在服务地点的备注里。"),
                 ("维修工单", "填写标题、问题描述和优先级，关联客户、联系人和服务地点。同一地址下次再报修时可以单独建单，保留历次维修记录。"),
@@ -97,7 +97,7 @@ COPY = {
             ],
             "sections": [
                 ("只对这次维修有效的提醒放在哪里？", "例如“今天请走侧门”，可以通过工作区扩展，在工单表单上增加选填的“进门说明”。审批前预览工单表单的变更，应用后再核对电脑和手机上的显示位置。"),
-                ("派工要经过哪些操作？", "源码目录中的官方模板为 small-business-field-service@1.0.0，业务包为 fsm-pack@1.2.0。使用下方指令前先核对安装版本。由有权限的人或 Agent 按流程受理并派工，单独改工单状态无法预留时段。"),
+                ("怎样确认已预留上门时段？", "有权限的调度员或负责人受理工单并指派技师后，还要核实技师日历中有且仅有一条对应的预约，状态为已确认，且时间与约定一致。单独改工单状态无法预留时段。"),
             ],
             "briefs": [
                 ("我自己接单并上门", f"{_ZH_START}\n\n"
