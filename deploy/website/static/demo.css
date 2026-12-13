@@ -1,0 +1,87 @@
+.tour { max-width: 1280px; --accent: #564188; --tint: #f0ecfa; --rule: #e3e3dd; }
+.tour button { border: 0; }
+.tour [hidden] { display: none; }
+.tour-intro, .workspace-bar, .team li, .job dl div, .tour-controls, .verify { display: flex; align-items: center; }
+.tour-intro { justify-content: space-between; gap: 30px; padding-block: clamp(32px, 4.5vw, 64px) 36px; }
+.tour h1 { font: 400 clamp(40px, 5.1vw, 74px)/1.05 var(--serif); letter-spacing: -.057em; text-wrap: balance; }
+.tour-intro p { margin-top: 14px; line-height: 1.5; color: var(--muted); font-size: 17px; }
+.live { flex-shrink: 0; text-align: center; }
+.live .button { color: var(--ink); background: transparent; border: 1px solid #8c8b83; font-size: 15px; min-height: 46px; padding-inline: 22px; }
+.live .button:hover { background: white; border-color: var(--ink); }
+.live small { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.workspace { background: white; border-radius: 20px; border: 1px solid var(--line); box-shadow: 0 8px 32px #35312e08; overflow: hidden; scroll-margin-top: 12px; }
+.workspace-bar { padding: 8px 28px; min-height: 62px; border-bottom: 1px solid var(--rule); gap: 14px; }
+.workspace-bar strong { font-size: 17px; letter-spacing: -.04em; }
+.workspace-bar span { color: var(--accent); background: var(--tint); font-size: 12px; font-weight: 560; border-radius: 6px; padding: 5px 8px; }
+.workspace-bar button, [data-back] { min-height: 44px; padding: 0; font-size: 14px; font-weight: 540; color: var(--muted); }
+.workspace-bar button { margin-left: auto; }
+.workspace-bar button:hover, [data-back]:hover { text-decoration: underline; text-underline-offset: .25em; }
+.tour-grid { display: grid; grid-template-columns: minmax(248px, 30%) 1fr; }
+.team { list-style: none; margin: 0; padding: 24px 18px; background: #fbfbf9; border-right: 1px solid var(--rule); }
+.team li { gap: 15px; align-items: flex-start; margin-bottom: 10px; padding: 18px 15px; border-radius: 12px; line-height: 1.45; }
+.team img { width: 44px; height: 44px; border-radius: 50%; }
+.team strong, .team small, .team span { display: block; }
+.team small { color: var(--muted); font-size: 13px; }
+.team li span { margin-top: 7px; font-size: 14px; }
+.team li[aria-current] { color: #3f2b66; background: var(--tint); }
+.job { min-width: 0; padding: 36px clamp(28px, 5vw, 78px); font-size: 15px; line-height: 1.45; }
+.workspace:not(.active) .job section + section { margin-top: 32px; }
+.kicker { color: var(--accent); font-size: 12px; font-weight: 640; letter-spacing: .08em; text-transform: uppercase; }
+.job h2 { margin-block: 12px 5px; font-size: clamp(24px, 2.18vw, 34px); letter-spacing: -.04em; line-height: 1.18; }
+.job h2:focus { outline: 0; }
+.context, .job dt, .sample-note { color: var(--muted); }
+.job dl { margin-block: 22px 24px; border-block: 1px solid var(--rule); padding-block: 11px; }
+.job dl div { align-items: baseline; gap: 14px; padding-block: 6px; }
+.job dt { min-width: 25%; font-size: 14px; }
+.job dd { margin: 0; font-weight: 530; }
+.job fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.job legend { padding: 0; font-weight: 600; margin-bottom: 12px; }
+.job label { cursor: pointer; }
+.job fieldset label, .verify { padding: 12px 15px; border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.job label:has(:checked) { color: #402d68; background: #f8f6ff; border-color: var(--accent); }
+.job input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); flex-shrink: 0; }
+.tour-controls { margin-top: 26px; gap: 20px; }
+.job .button { min-height: 46px; font-size: 15px; padding-inline: 22px; }
+.job .button:disabled { color: #626561; background: #ecece9; cursor: not-allowed; }
+.sample-note { margin: 18px 0 clamp(40px, 6vw, 86px); text-align: center; font-size: 13px; line-height: 1.55; }
+html:lang(zh) .tour h1, html:lang(zh) .job h2 { letter-spacing: -.025em; line-height: 1.28; }
+@media (max-width: 900px) {
+  .tour-intro { align-items: flex-start; }
+  .tour-grid { grid-template-columns: 1fr; }
+  .team { display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px; gap: 6px; border: 0; border-bottom: 1px solid var(--rule); }
+  .team li { align-items: center; margin: 0; padding: 12px; gap: 9px; font-size: 14px; }
+  .team li span { display: none; }
+  .job { padding: 28px; }
+}
+@media (max-width: 700px) {
+  .tour-intro { display: block; padding-block: 22px; }
+  .tour h1 { font-size: clamp(33px, 8.1vw, 44px); }
+  .tour-intro p { font-size: 15px; margin-top: 9px; }
+  .live { display: flex; gap: 12px; margin-top: 14px; align-items: center; text-align: left; }
+  .live .button { font-size: 13px; padding-inline: 16px; flex-shrink: 0; min-height: 44px; }
+  .live small { margin-top: 0; line-height: 1.4; }
+  .workspace { border-radius: 14px; }
+  .workspace-bar { padding: 4px 16px; min-height: 52px; gap: 8px; flex-wrap: wrap; }
+  .workspace-bar strong { font-size: 14px; }
+  .workspace-bar button { font-size: 12px; }
+  .workspace-bar span { font-size: 11px; padding: 4px 6px; }
+  .team { padding: 8px; gap: 3px; }
+  .team li { flex-direction: column; padding: 8px 1px; gap: 5px; text-align: center; border-radius: 9px; }
+  .team img { width: 34px; height: 34px; }
+  .team li strong { font-size: 12px; letter-spacing: -.035em; }
+  .team li small { font-size: 11px; }
+  .job { padding: 20px 16px; font-size: 14px; }
+  .job dl { margin-block: 16px; padding-block: 8px; }
+  .job dt { font-size: 13px; }
+  .job h2 { font-size: 22px; margin-top: 8px; }
+  .job fieldset { gap: 7px; }
+  .job fieldset label { padding: 12px 6px; gap: 6px; font-size: 13px; justify-content: center; flex: 1 1 auto; }
+  .job input { width: 15px; height: 15px; }
+  .job .button { font-size: 14px; padding-inline: 16px; }
+  .tour-controls { margin-top: 18px; gap: 12px; flex-wrap: wrap; }
+  .tour-controls .button { flex-grow: 1; }
+  .sample-note { font-size: 12px; }
+}
+@media (max-width: 375px) {
+  .workspace-bar span { display: none; }
+}

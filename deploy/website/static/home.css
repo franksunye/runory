@@ -369,3 +369,26 @@ html:lang(zh) .chapter-description { line-height: 1.65; }
 .explore-repair h3 { font-size: 18px; font-weight: 560; letter-spacing: -.02em; margin: 0 0 4px; }
 .explore-repair nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
 .explore-repair a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: .3em; font-size: 15px; }
+
+/* The demo stays visible outside the mobile menu. */
+.top-demo { gap: 9px; white-space: nowrap; }
+.top-demo span { width: 0; height: 0; border-block: 5px solid transparent; border-left: 8px solid currentColor; }
+.hero-links { display: flex; align-items: center; flex-wrap: wrap; column-gap: 24px; }
+.hero-links a + a { color: var(--muted); }
+@media (max-width: 700px) {
+  .header-inner, .header-actions { gap: 10px; }
+  .top-demo { padding-inline: 13px; gap: 7px; }
+  .hero-links { column-gap: 18px; }
+  .hero-links .text-action { font-size: 13px; }
+}
+@media (max-width: 420px) {
+  .mobile-nav summary { font-size: 0; gap: 0; padding: 17px 12px; margin-right: -9px; }
+  .brand { gap: 6px; font-size: 20px; }
+  .header-inner, .header-actions { gap: 6px; }
+  .top-demo { min-height: 40px; padding-inline: 12px; }
+}
+@media (max-width: 360px) {
+  .top-demo span { display: none; }
+  .brand { font-size: 18px; }
+  .top-demo { padding-inline: 10px; }
+}
