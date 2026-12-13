@@ -8,12 +8,13 @@ import { resolveCustomerAccessContext } from "./customer-access-context";
 import { exchangeCustomerAccessToken, resolveCustomerAccessSession } from "./customer-access-session";
 import { execute, genId, now, queryAll } from "./db";
 import { actOnFieldHandoff, getFieldHandoff } from "./field-handoff";
-import { acceptFormSubmission, createFormBinding, publishFormDefinition, reviseFormSubmission, submitForm } from "./forms";
+import { acceptFormSubmission, createFormBinding, publishFormDefinition, reviseFormSubmission, saveFormDraft, submitForm } from "./forms";
 import { installModule } from "./installer";
 import { createRecord, updateRecord, deleteRecord } from "./metadata";
 import { runMigrations } from "./migrations";
 import { assignPackPermissionGroup, getPackPermissionGroups, syncPackPermissionGroups } from "./permission-groups";
 import { completeWorkItem } from "./workflow";
+import { visitAttachment } from "./test/visit-attachment";
 
 const workspaceId = genId("ws");
 const userId = genId("usr");
@@ -199,7 +200,12 @@ describe("field report handoff", () => {
       VALUES (?,?,?,?,'human_task','service_visit',?,'user',?,?,?,?)`,
       [itemId,workspaceId,"visit_execution:"+visitId,requirementId,visitId,technicianId,bindingId,ts,ts]);
     const bound = {formDefinitionId: formId, formVersionId, workItemId: itemId, subjectType: "service_visit", subjectId: visitId, bindingId};
-    const {submissionId} = await submitForm(workspaceId, {...bound, submittedBy: technicianId, answers: {work_performed: "Verified pressure."}});
+    const draft = await saveFormDraft(workspaceId, { ...bound, submittedBy: technicianId, answers: {} });
+    const photo = await visitAttachment(workspaceId, technicianId, { submissionId: draft.submissionId });
+    const pdf = await visitAttachment(workspaceId, technicianId, { contentType: "application/pdf" });
+    const evidence = { photos: { attachments: [photo, pdf] } };
+    const {submissionId} = await submitForm(workspaceId, { ...bound, submittedBy: technicianId,
+      draftSubmissionId: draft.submissionId, answers: {work_performed: "Verified pressure.", ...evidence} });
     expect((await getFieldHandoff(owner, workOrderId)).sources).toEqual([]);
     const other = await submitForm(workspaceId, {...bound, submittedBy: userId, answers: {work_performed: "Another member's note."}});
     await completeWorkItem(workspaceId, itemId, {type: "user", id: technicianId}, 1);
@@ -216,7 +222,8 @@ describe("field report handoff", () => {
     }
     const edited = await reviseFormSubmission(workspaceId, submissionId, technicianId, "Add pressure reading");
     await submitForm(workspaceId, {...bound, submittedBy: technicianId, draftSubmissionId: edited.draftSubmissionId,
-      answers: {work_performed: "Verified 2 bar."}});
+      answers: {work_performed: "Verified 2 bar.", ...evidence}});
+    expect((await getFieldHandoff(owner, workOrderId)).sources[0].photos).toEqual([{ id: photo, name: photo + ".jpg" }]);
     expect((await getFieldHandoff(owner, workOrderId)).sources.map(s => s.submissionId)).toEqual([edited.draftSubmissionId]);
     await actOnFieldHandoff(agent, workOrderId, {action: "prepare", submissionId: edited.draftSubmissionId});
     const save = {action: "save", submissionId: edited.draftSubmissionId, expectedVersion: 1,

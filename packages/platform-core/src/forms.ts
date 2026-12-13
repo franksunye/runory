@@ -19,6 +19,7 @@ import {
 } from "./db";
 import { resolveRecordVisibility, type VisibilityScope } from "./visibility";
 import { TABLES, businessTable } from "./contracts";
+import { visitEvidenceGuards } from "./visit-evidence";
 import { AuthorizationError, BusinessError, NotFoundError, InvalidInputError } from "./context";
 import { ERROR_CODES } from "./errors";
 import {
@@ -683,6 +684,7 @@ export async function submitFormHandler(
     if (correction && (!pinned || !guards.length)) {
       throw new AuthorizationError("Only the assigned technician can submit this Visit correction.");
     }
+    guards.push(...await visitEvidenceGuards(workspaceId, params, versionRow.id, draft, pinned ? schema : undefined));
     return {
       statements: [
         ...guards,
@@ -749,6 +751,7 @@ export async function submitFormHandler(
     throw new InvalidInputError("Submit the dispatched revision using its draft.");
   }
   const statements: BatchStatement[] = [
+    ...await visitEvidenceGuards(workspaceId, params, versionRow.id, null, pinned ? schema : undefined),
     {
       sql: params.supersedesSubmissionId
         ? `INSERT INTO ${TABLES.formSubmissions}
@@ -899,8 +902,8 @@ export async function saveFormDraftHandler(
   const pinned = await dispatchedFormVersion(workspaceId, params);
   // Visit corrections can be opened by a supervisor and completed by the
   // assigned technician. A correction takes precedence over any old initial draft.
-  const existing = await queryOne<Pick<FormSubmissionRow, "id" | "answers_json">>(
-    `SELECT id, answers_json FROM ${TABLES.formSubmissions}
+  const existing = await queryOne<Pick<FormSubmissionRow, "id" | "answers_json" | "work_item_id" | "binding_id" | "form_version_id">>(
+    `SELECT id, answers_json, work_item_id, binding_id, form_version_id FROM ${TABLES.formSubmissions}
      WHERE workspace_id = ? AND form_definition_id = ? AND status = 'draft'
        AND (submitted_by = ? OR (? IS NOT NULL AND supersedes_submission_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM ${TABLES.workItems} item WHERE item.workspace_id = ? AND item.id = ?
@@ -914,6 +917,7 @@ export async function saveFormDraftHandler(
 
   const guards = await visitWriteGuards(workspaceId, params, pinned);
   if (existing) {
+    guards.push(...await visitEvidenceGuards(workspaceId, params, pinned ?? existing.form_version_id, existing));
     // Update the existing draft's answers in place
     return {
       statements: [
@@ -976,6 +980,7 @@ export async function saveFormDraftHandler(
   // Create a new draft submission. submitted_at is NULL until the draft is
   // formally submitted via submitForm.
   const submissionId = genId("fsub");
+  guards.push(...await visitEvidenceGuards(workspaceId, params, pinned ?? def.active_version_id, null));
 
   return {
     statements: [

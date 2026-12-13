@@ -16,7 +16,7 @@
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/page.tsx": "baa83176bf7ee6aeadfc386e30fcf5443b7626849b390b3fb685c5ee951e8bc9",
     "../../../apps/cloud/src/app/w/[workspaceId]/planning/planning-presentation.ts": "48309b658c038539b7a52a7d40292e329869bb3344046b2ed439d4d4b843e2de",
     "../../../apps/cloud/src/components/DemoBanner.tsx": "b5c62f5b90dbc6a368d15d99fa7c5ffca957444e321891032bd118d706495773",
-    "../../../apps/cloud/src/components/FieldSetup.tsx": "cd36f5100123ab128f70a7aa3569ef71c6527a89b544ffea36c88cad86b74c43",
+    "../../../apps/cloud/src/components/FieldSetup.tsx": "c6a832f5cbe86b1c5b0e0a2f385a55f78916c9e7c87001d9199bf4cc857edf5c",
     "../../../apps/cloud/src/components/NavigationShell.tsx": "fa3404510896ea5ab0d3543d018569c7bc64ff1c6700f503616b35f1500596d7",
     "../../../apps/cloud/src/components/ObjectDetailPage.tsx": "832faaa1b5d07cce350c2c76d91030fa47513a92e165ec93073f06045efe531e",
     "../../../apps/cloud/src/components/ObjectListPage.tsx": "761baa8c81b6c9dcd78a8be25dac45a493ef42c1e0a3f735e87d63072c1ebf38",
@@ -64,7 +64,7 @@
     "../../../apps/cloud/src/components/widgets/WidgetRenderer.tsx": "edc0c7f924308bfc46db33cf217565052331f672379ccc7e029bf7fddb251e0f",
     "../../../apps/cloud/src/i18n/config.ts": "6c6486e138b1c442a8661048f421a994eeab49d56769a2ba34c401ee415f664b",
     "../../../apps/cloud/src/i18n/locale-provider.tsx": "e482797e9586db8f78fddea370acf4ea2390c2b263895a05e2d73a80de5b468c",
-    "../../../apps/cloud/src/i18n/messages.ts": "8ce3ce44d40de43c629d5131dcf2ebc135c86d4eae0470abbc99a53b9fee1fe2",
+    "../../../apps/cloud/src/i18n/messages.ts": "5a0e0bf5ca4dadafb6aa53232fc540937cd8d7dd1ed314089d9930e9c4bd661b",
     "../../../apps/cloud/src/lib/activity-display.ts": "e32f60a8cb0750437ab9b2a3070dd0043b55e051104ca2af6d6e77f4467a9d81",
     "../../../apps/cloud/src/lib/business-record-context.ts": "bb41280a10c31ffd013b89dd6b7011d0886acbc99bb6de67973e8c4bb18a3695",
     "../../../apps/cloud/src/lib/command-icons.tsx": "42ab24845025d808b81753498714b56b82f13f027b1224675c4559f55d3ad735",
@@ -99,7 +99,7 @@
     "workspace.tsx": "9cc89348bb35c65dd7cbdeec2658781ea9a84d4438bddbd25dcfd03d4b7a786b"
   },
   "assets": {
-    "workspace.js": "d41651c476f9cb00e27f36e7bca37ab5d2b9956826dee24e7f90590f759e13da",
+    "workspace.js": "6d61b798b44c3e08ee942d2f574e9e0c39995b7591cc48d663428ebda53ee5bf",
     "workspace.css": "0f92c9f08eb0e4aad13c03dd3db9f0b09e881d4a89460762fc3da22e977b1c46"
   }
 }
