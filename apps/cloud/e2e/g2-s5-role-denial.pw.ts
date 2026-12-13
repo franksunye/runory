@@ -177,7 +177,7 @@ test.describe("G2-S5 role denial smoke", () => {
     expect((await visitsAfter.json()).data, "denied dispatch creates no visit").toEqual([]);
   });
 
-  test("technician can read assigned completed work but cannot issue an invoice", async ({ page }) => {
+  test("technician can read assigned completed work but cannot issue an invoice", { tag: "@invoice-access" }, async ({ page }) => {
     const workspace = await roleWorkspace(page);
     const { workOrderId } = await createCompletedQuoteWorkOrder(page, workspace, `G2S5-Invoice-${Date.now()}`);
     await expectRecordStatus(page, workspace.workspaceId, "work_order", workOrderId, "completed");
