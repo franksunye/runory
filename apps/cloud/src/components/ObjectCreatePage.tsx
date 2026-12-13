@@ -12,7 +12,7 @@ import {
 } from "@/lib/api-hooks";
 import { notifyWorkspaceDataChanged } from "@/lib/workspace-events";
 import { useI18n } from "@/i18n/locale-provider";
-import { apiPost } from "@/lib/api-fetch";
+import { apiPost, type ApiResult } from "@/lib/api-fetch";
 
 export interface ObjectCreatePageProps {
   objectKey: string;
@@ -62,13 +62,19 @@ export default function ObjectCreatePage({
     setSubmitting(true);
     setError(null);
     try {
-      const json = await apiPost<{ success: boolean; error?: { message: string } }>(
+      const json = await apiPost<ApiResult<{ id: string }>>(
         `/api/workspaces/${workspaceId}/objects/${objectKey}/records`,
         { ...data, ...contextValues }
       );
       if (json.success) {
         notifyWorkspaceDataChanged();
-        router.push(returnTo);
+        // The starter continues with triage on this exact order. Cancel and Back still return to setup.
+        const starterOrder = objectKey === "work_order" && returnTo === `/w/${workspaceId}/dashboard?starter=repair`;
+        if (starterOrder && json.data?.id) {
+          router.replace(`${basePath}/${encodeURIComponent(json.data.id)}`);
+        } else {
+          router.push(returnTo);
+        }
         router.refresh();
       } else {
         setError(json.error?.message ?? t("workspace.createFailed"));

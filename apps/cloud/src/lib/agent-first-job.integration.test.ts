@@ -28,6 +28,8 @@ import { GET as getRecordRoute, PUT as updateRecordRoute } from "@/app/api/works
 import { GET as capabilitiesRoute } from "@/app/api/workspaces/[id]/capabilities/route";
 import { GET as recordCommandsRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/[recordId]/commands/route";
 import { GET as timelineRoute } from "@/app/api/workspaces/[id]/timeline/route";
+import { calculateBundleQuote, verifyQuoteSurface, verifyReadOnlyQuote, verifyRevokedQuote } from "../../scripts/bundle-quote-checks.mjs";
+import { GET as quoteDocument } from "@/app/api/workspaces/[id]/quotes/[quoteId]/document/route";
 import { GET as planningRoute } from "@/app/api/workspaces/[id]/planning/entries/route";
 
 // Only omit Next's build-time marker. Authentication, scope/record/business
@@ -49,6 +51,7 @@ interface ToolResult { isError?: boolean; content: Array<{ type: string; text?: 
 interface McpClient {
   connect(transport: unknown, options: { timeout: number }): Promise<void>;
   callTool(input: { name: string; arguments: Record<string, unknown> }): Promise<ToolResult>;
+  getServerVersion(): { name: string; version: string } | undefined;
   listTools(): Promise<{ tools: Array<{ name: string }> }>;
   close(): Promise<void>;
 }
@@ -105,6 +108,9 @@ async function route(request: NextRequest) {
   if (family === "field-starter") return (request.method === "GET" ? readiness : applyStarter)(request, { params: Promise.resolve({ id }) });
   if (family === "commands" && request.method === "POST") return commandRoute(request, { params: Promise.resolve({ id, commandType: first }) });
   if (family === "capabilities") return capabilitiesRoute(request, context);
+  if (family === "quotes" && second === "document" && request.method === "GET") {
+    return quoteDocument(request, { params: Promise.resolve({ id, quoteId: first }) });
+  }
   if (family === "timeline") return timelineRoute(request, context);
   if (family === "planning" && first === "entries") return planningRoute(request, context);
   if (family === "objects" && second === "records") {
@@ -301,6 +307,38 @@ it("lists only this workspace's installed packs without publishing a Catalog or 
     installed: true, packVersion: "1.2.0", updateAvailable: false,
   });
   expect(await listCatalogItems({ itemType: "pack" })).toEqual([]);
+});
+
+it("rejects an older MCP image or a missing commercial tool in the bundle consumer", async () => {
+  const server = reader.getServerVersion();
+  const { tools } = await reader.listTools();
+  expect(verifyQuoteSurface(server, tools)).toBe("0.10.0");
+  expect(() => verifyQuoteSurface({ ...server, version: "0.9.0" }, tools)).toThrow("wrong_mcp_version");
+  for (const name of ["quote.next_step", "quote.recalculate", "quote.submit_for_approval",
+    "quote.convert_to_work_order", "quote.inspect_document", "invoice.inspect"]) {
+    expect(() => verifyQuoteSurface(server, tools.filter(tool => tool.name !== name))).toThrow("missing_quote_tools");
+  }
+});
+
+it("runs the bundle draft check through real stdio, isolated HTTP routes and SQLite", async () => {
+  const { id } = await createWorkspace("Packaged quote", undefined, {
+    externalId: ownerExternalId, email: "owner@first-job.test", displayName: "Synthetic owner",
+  });
+  await installPack(id, "fsm-pack");
+  await installPack(id, "sales-quote-pack");
+  const writable = await createApiKey(id, ownerId, { name: "Quote writer", scopes: ["workspace:read", "records:write"] });
+  const readOnly = await createApiKey(id, ownerId, { name: "Quote reader", scopes: ["workspace:read"] });
+  const agent = await connect(writable.token, id);
+  const customer = await record("company", { name: "Synthetic customer", lifecycle_stage: "customer" }, agent);
+  const site = await record("service_site", { company_id: customer.id, name: "Kitchen", address: "1 Example Lane" }, agent);
+  const quote = await calculateBundleQuote(agent, customer.id, site.id);
+  await expect(verifyRevokedQuote(agent, quote)).rejects.toThrow("expected_quote_denial");
+  await revokeApiKey(writable.id, id, ownerId);
+  await verifyRevokedQuote(agent, quote);
+  const check = await connect(readOnly.token, id);
+  await verifyReadOnlyQuote(check, quote);
+  await revokeApiKey(readOnly.id, id, ownerId);
+  await verifyRevokedQuote(check, quote);
 });
 
 it("checks the self-hosted pack lock on both preview and application", async () => {

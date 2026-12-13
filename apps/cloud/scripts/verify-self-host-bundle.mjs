@@ -1,6 +1,7 @@
 // CI harness only. Runs on a fresh host against the extracted artifact, with
 // synthetic identity and business records. Never capture OTPs, keys, browser
 // storage, provider bodies, raw error objects or screenshots in evidence.
+import { calculateBundleQuote, verifyQuoteSurface, verifyReadOnlyQuote, verifyRevokedQuote } from "./bundle-quote-checks.mjs";
 import { chromium, devices } from "@playwright/test";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -122,6 +123,7 @@ try {
       await button("Confirm revoke").click();
       assert((await deleted).ok(),"key_revoke_failed");
       assert((await call("pack.list")).code==="AUTH_REQUIRED","revoked_key_not_denied");
+      if (result?.quote) await verifyRevokedQuote(client, result.quote);
       return result;
     } finally {
       await client.close().catch(()=>{});
@@ -132,15 +134,17 @@ try {
   stage="bundle-pack-install";
   const available=await request(ws+"/packs");
   assert(available.length===2 && ["fsm-pack","sales-quote-pack"].every(id=>available.some(p=>p.packId===id&&!p.installed)), "bundled_catalog_scope");
-  const starter=await withKey("discovery",null,async(call,client)=>{
+  const {starter,mcpVersion}=await withKey("discovery",null,async(call,client)=>{
     stage="bundled-starter-preview";
     const {tools}=await client.listTools({}, {timeout:20_000});
     assert(["pack.list","record.list","extension.preview","starter.plan","starter.apply","starter.readiness",
       "technician.create_dispatchable","work_order.triage","work_order.create_visit"].every(name=>tools.some(t=>t.name===name)), "missing_bundled_tools");
+    const mcpVersion=verifyQuoteSurface(client.getServerVersion(), tools);
+    pass("bundled_stdio_mcp_quote_tools");
     const plan=await call("starter.plan");
     assert(plan.workspaceId===workspaceId&&plan.canApply&&plan.pack.id==="fsm-pack"&&
       !plan.pack.includeDemoData&&plan.modules.length>0&&plan.modules.every(m=>m.action==="install"),"unsafe_starter_preview");
-    return {id:plan.template.id,version:plan.template.version};
+    return {starter:{id:plan.template.id,version:plan.template.version},mcpVersion};
   });
   await withKey("setup",{label:"Configure workspace",scope:"extensions:manage"},async call=>{
     stage="bundled-starter-install";
@@ -152,7 +156,7 @@ try {
   });
   pass("owner_scoped_starter_preview_and_application");
 
-  const record=await withKey("booking",{label:"Write records",scope:"records:write"},async call=>{
+  const {record,quote}=await withKey("booking",{label:"Write records",scope:"records:write"},async(call,client)=>{
     stage="bundled-technician";
     const setup=await call("technician.create_dispatchable",{idempotencyKey:"bundle-tech"});
     const ready=await call("starter.readiness");
@@ -169,6 +173,10 @@ try {
     }
     const customer=await create("company",{name:companyName,lifecycle_stage:"customer"});
     const site=await create("service_site",{company_id:customer.id,name:"Synthetic kitchen",address:"1 Example Lane"});
+    stage="bundled-quote-recalculation";
+    const quote=await calculateBundleQuote(client,customer.id,site.id);
+    pass("bundled_stdio_mcp_quote_recalculation_and_replay");
+    stage="bundled-order";
     const order=await create("work_order",{company_id:customer.id,service_site_id:site.id,title:"Synthetic repair",source:"manual",priority:"high"});
     stage="bundled-first-triage";
     const triage=await call("work_order.triage",{workOrderId:order.id,expectedVersion:order.aggregate_version,idempotencyKey:"bundle-triage"});
@@ -183,12 +191,12 @@ try {
     const retry=await call("work_order.create_visit",input);
     const visits=await call("record.list",{objectKey:"service_visit"});
     assert(retry.readBack?.schedule?.id===r.schedule.id&&visits.length===1&&visits[0].id===r.visit.id,"booking_replay_mismatch");
-    return customer;
+    return {record:customer,quote};
   });
   pass("bundled_packs_and_first_business_record");
   pass("bundled_stdio_mcp_confirmed_booking_and_replay");
 
-  await withKey("verification",null,async call=>{
+  await withKey("verification",null,async(call,client)=>{
     stage="bundled-mcp";
     const packs=await call("pack.list");
     assert(Array.isArray(packs)&&packs.length===2&&packs.every(p=>p.installed),"mcp_pack_readback_failed");
@@ -196,7 +204,11 @@ try {
     assert(Array.isArray(records)&&records.some(r=>r.id===record.id&&r.name===companyName),"mcp_record_readback_failed");
     const denied=await call("record.create",{objectKey:"company",data:JSON.stringify({name:"Denied"})});
     assert(!denied.id&&denied.code==="AUTH_FORBIDDEN","read_key_mutation_not_denied");
+    stage="bundled-read-only-quote";
+    await verifyReadOnlyQuote(client,quote);
+    return {quote};
   });
+  pass("bundled_stdio_mcp_quote_readback_and_revocation");
   pass("bundled_stdio_mcp_scoped_readback_and_revocation");
 
   stage="browser-business-readback";
@@ -221,7 +233,7 @@ try {
   pass("company_visible_in_browser");
 
   await writeFile(reportPath,JSON.stringify({format:"runory.self-host.bundle-consumer/v1",status:"PASS",
-    sourceCommit:commit,imageId,candidateArtifactId:artifactId,checks,independentAgentTrial:false,
+    sourceCommit:commit,imageId,candidateArtifactId:artifactId,mcpVersion,checks,independentAgentTrial:false,
     browser:browserProfile,providerAcceptance:false},null,2)+"\n",{flag:"wx",mode:0o600});
 } catch {
   console.error(JSON.stringify({stage,status:"FAIL",checks}));

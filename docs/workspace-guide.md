@@ -31,7 +31,9 @@ The dashboard is composed from the installed pack's widget layout. Each pack dec
 
 When no pack is installed the dashboard shows empty-state guidance and next-step prompts. After loading demo data, the dashboard reflects the sample records immediately.
 
-In the Field Service starter, **Add customer** and **Add site** return you to the setup steps when you save or cancel. Save your first work order, then open it from the work order list to plan a visit.
+In the Field Service starter, **Add customer** and **Add site** return you to setup when you save. You can also choose **Cancel** or **Back** from any step to return to setup without saving.
+
+Select **Create work order** and save the request. The new order opens automatically. Select **Accept for planning**, then **Plan & dispatch**. Choose a technician and appointment window, select **Dispatch visit**, and check that the schedule is confirmed. If you start from the work order list, saving returns you to that list.
 
 ## Navigation
 
