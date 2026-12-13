@@ -16,7 +16,7 @@
 // responses. Deployment MUST set sw.js to no-cache, no-store, must-revalidate,
 // clean old named caches, and expose a safe update/reload path.
 
-const SW_VERSION = "runory-v0.9.2-push-contract-1";
+const SW_VERSION = "runory-v0.9.2-field-protection-2";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const APP_SHELL_CACHE = `${SW_VERSION}-shell`;
 
@@ -291,6 +291,9 @@ self.addEventListener("notificationclick", (event) => {
       // remains network-only and the destination enforces session/record auth.
       for (const client of sameOriginClients) {
         try {
+          // A field form can contain local-only files and pending answers.
+          // Leave it open and route the notification in a different window.
+          if (/\/work\/[^/]+\/form\/?$/.test(new URL(client.url).pathname)) continue;
           const navigatedClient = await client.navigate(targetUrl.href);
           if (navigatedClient) return await navigatedClient.focus();
         } catch (_error) {

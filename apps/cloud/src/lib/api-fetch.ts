@@ -47,8 +47,11 @@ export async function apiFetch<T = unknown>(
   if (res.headers.get("X-Runory-Clear-UI-State") === "true"
     || (res.ok && init?.method?.toUpperCase() === "POST" && ["/api/auth/logout", "/api/auth/sessions"].includes(url))) {
     clearDeviceDrafts();
-  } else if (res.status === 401 && /^\/api\/(workspaces\/|auth\/)/.test(url)) {
+  } else if (res.status === 401 && /^\/api\/(workspaces(?:\/|$|\?)|auth\/)/.test(url)) {
     suspendDeviceDrafts();
+    if (typeof window !== "undefined" && url.startsWith("/api/workspaces")) {
+      window.dispatchEvent(new Event("runory:workspace-session-expired"));
+    }
   } else if ((res.status === 403 || res.status === 404) && (!init?.method || init.method.toUpperCase() === "GET")) {
     const workspace = url.match(/^\/api\/workspaces\/([^/?]+)\/?(?:\?.*)?$/)?.[1];
     if (workspace) clearWorkspaceDeviceDrafts(decodeURIComponent(workspace));

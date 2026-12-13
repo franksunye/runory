@@ -105,7 +105,8 @@ function Toggle({
 // ── Main component ──
 
 export function NotificationsSettings({ workspaceId }: { workspaceId?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [installation, setInstallation] = useState<"apple" | "android" | "other">("other");
 
   // Browser capability state
   const [pushSupported, setPushSupported] = useState(false);
@@ -170,6 +171,8 @@ export function NotificationsSettings({ workspaceId }: { workspaceId?: string })
       setNotificationPermission(Notification.permission);
     }
     setStandalone(isStandalonePWA());
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) setInstallation("apple");
+    else if (/Android/.test(navigator.userAgent)) setInstallation("android");
 
     void loadAll();
   }, [loadAll]);
@@ -355,7 +358,11 @@ export function NotificationsSettings({ workspaceId }: { workspaceId?: string })
                   className="mt-0.5 shrink-0 text-blue-500"
                 />
                 <p className="text-xs leading-relaxed text-blue-700">
-                  {t("mobile.notificationsInstallPWA")}
+                  {installation === "apple"
+                    ? (locale === "zh" ? "用 Safari 打开本页，点「分享」→「添加到主屏幕」。从主屏幕打开 Runory 后再启用通知。" : "In Safari, tap Share → Add to Home Screen. Open Runory from the Home Screen to enable notifications.")
+                    : installation === "android"
+                      ? (locale === "zh" ? "在 Chrome 菜单中选择「添加到主屏幕」或「安装应用」，然后从主屏幕打开 Runory。" : "In Chrome, open the menu and choose Add to Home screen or Install app. Launch Runory from your Home screen.")
+                      : t("mobile.notificationsInstallPWA")}
                 </p>
               </div>
             )}

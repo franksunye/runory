@@ -403,9 +403,80 @@ export function MobileFormRenderer({
     return () => clearInterval(interval);
   }, [draftEnabled, doSaveDraft]);
 
-  // Flush any pending debounced save + clear timers on unmount.
+  // A server draft contains attachment IDs, never files awaiting upload.
+  // Guard ordinary navigation as well as the shell's service-worker refresh.
+  useEffect(() => {
+    const atRisk = () => !identityEndedRef.current && (submitting || dirtyRef.current
+      || draftSaveInFlight.current || (deviceDraftInitiallyEnabled && draftStatus !== "saved")
+      || schema.blocks.some(block => block.block_type === "evidence"
+        && Array.isArray(answersRef.current[block.id])
+        && (answersRef.current[block.id] as EvidenceEntry[]).some(file => file.status !== "uploaded")));
+    const unload = (event: BeforeUnloadEvent) => {
+      if (!atRisk()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const update = (event: Event) => { if (atRisk()) event.preventDefault(); };
+    const confirmExit = (event: Event) => {
+      if (event.defaultPrevented || !atRisk()) return;
+      if (submitting || !window.confirm(zh ? "尚有未保存的内容或照片。确定离开？" : "Some answers or photos aren’t saved. Leave this form?")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const follow = (event: MouseEvent) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(link instanceof HTMLAnchorElement) || link.target === "_blank" || link.hasAttribute("download")) return;
+      if (link.origin === location.origin && link.pathname !== location.pathname) confirmExit(event);
+    };
+    const formUrl = location.href;
+    const formState = history.state;
+    let traversalConfirmed = false;
+    const traverse = (event: Event) => {
+      if (event.cancelable && (event as Event & { navigationType?: string }).navigationType === "traverse") {
+        confirmExit(event);
+        traversalConfirmed = !event.defaultPrevented;
+      }
+    };
+    // Some browsers have no cancellable Navigation API. Intercept the
+    // same-document transition before Next replaces the form on popstate.
+    const onPopState = (event: Event) => {
+      if (traversalConfirmed || location.href === formUrl) {
+        traversalConfirmed = false;
+        return;
+      }
+      const exit = new Event("leave", { cancelable: true });
+      confirmExit(exit);
+      if (exit.defaultPrevented) {
+        event.preventDefault();
+        history.pushState(formState, "", formUrl);
+      }
+    };
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    window.addEventListener("beforeunload", unload);
+    window.addEventListener("runory:before-update", update);
+    document.addEventListener("click", follow, true);
+    navigation?.addEventListener("navigate", traverse);
+    window.addEventListener("runory:field-history", onPopState);
+    return () => {
+      window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("runory:before-update", update);
+      document.removeEventListener("click", follow, true);
+      navigation?.removeEventListener("navigate", traverse);
+      window.removeEventListener("runory:field-history", onPopState);
+    };
+  }, [deviceDraftInitiallyEnabled, draftStatus, submitting, schema.blocks, zh]);
+
+  // Stop timers and in-flight transfers on unmount.
   useEffect(() => {
     return () => {
+      for (const xhr of Object.values(xhrRefs.current)) {
+        if (!xhr) continue;
+        xhr.onabort = null;
+        xhr.abort();
+      }
+      xhrRefs.current = {};
       if (debounceRef.current) {
         clearTimeout(debounceRef.current);
         debounceRef.current = null;
@@ -627,9 +698,17 @@ export function MobileFormRenderer({
       const formData = new FormData();
       formData.append("file", file);
       xhr.open("POST", `/api/workspaces/${workspaceId}/uploads`);
+      xhr.timeout = 90_000;
+      xhr.ontimeout = () => {
+        if (xhrRefs.current[localId] !== xhr) return;
+        delete xhrRefs.current[localId];
+        patchEvidenceEntry(blockId, localId, {
+          status: "error", errorMessage: zh ? "上传超时，请重试。" : "Upload timed out. Please retry.",
+        });
+      };
       xhr.send(formData);
     },
-    [workspaceId, patchEvidenceEntry, uploadPolicy]
+    [workspaceId, patchEvidenceEntry, uploadPolicy, zh]
   );
 
   const handleFilesSelected = useCallback(
