@@ -142,6 +142,6 @@ test("mixed runner plan covers every requested browser exactly once", () => {
     assert.deepEqual(pairs, selected.flatMap(group => projects.map(project => [group, project])));
     assert.equal(new Set(jobs.map(job => job.group + "/" + job.profile)).size, jobs.length);
   }
-  assert.equal(browserJobs(groups).length, 11);
+  assert.equal(browserJobs(groups).length, 13);
   assert.throws(() => browserJobs(["unknown"]));
 });
