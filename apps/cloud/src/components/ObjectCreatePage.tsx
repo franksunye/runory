@@ -51,6 +51,8 @@ export default function ObjectCreatePage({
   const parentId = searchParams.get("parentId");
   const requestedReturnTo = searchParams.get("returnTo");
   const returnTo = requestedReturnTo?.startsWith(`/w/${workspaceId}/`) ? requestedReturnTo : basePath;
+  const returnLabel = backLabel ?? (parentField ? t("workspace.backToParent")
+    : returnTo === basePath ? t("workspace.backToList", { title }) : t("workspace.back"));
   const contextValues = parentField && parentId ? { [parentField]: parentId } : {};
 
   const handleSubmit = async (data: Record<string, any>) => {
@@ -96,7 +98,7 @@ export default function ObjectCreatePage({
           onClick={() => router.push(returnTo)}
           className="text-xs font-semibold text-slate-500 transition hover:text-slate-800"
         >
-          ← {backLabel ?? (parentField ? t("workspace.backToParent") : t("workspace.backToList", { title }))}
+          ← {returnLabel}
         </button>
         <h1 className="mt-2 text-3xl font-bold tracking-[-.025em] text-slate-950">{t("workspace.createTitle", { title })}</h1>
         {(subtitle ?? t("workspace.createSubtitle")) && (
