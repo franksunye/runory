@@ -25,11 +25,11 @@ const files = {
   "field-starter.pw.ts": ["assembly", 2],
 };
 // Start the longest combined groups first, leaving short groups last.
-export const groups = ["billing", "customer", "mobile", "invoice-access", "calls", "dispatch", "sales", "assembly"];
+export const groups = ["mobile", "sales", "dispatch", "billing", "customer", "calls", "invoice-access", "assembly"];
 // Run the slowest pairs on separate runners. The remaining groups amortize
 // Playwright installation and server startup across both profiles.
 export function browserJobs(selected) {
-  const split = new Set(["customer", "invoice-access", "calls"]);
+  const split = new Set(["customer", "invoice-access", "calls", "billing", "dispatch"]);
   return selected.flatMap(group => {
     assert(groups.includes(group), "Unknown browser group");
     return (split.has(group) ? projects : ["both"]).map(profile => ({ group, profile }));
