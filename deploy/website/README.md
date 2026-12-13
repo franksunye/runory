@@ -4,11 +4,13 @@ This directory owns the bilingual marketing site served by the existing Cloudfla
 
 ## Demo entry
 
-All public pages link directly to the read-only Acme workspace at `/en/demo/` or `/zh/demo/`. The static viewer reuses the Cloud Planning and avatar components with fictional data, local civil dates and pre-sized portraits. Filters and selection live in memory and reset on reload, explicit reset or 30 minutes of inactivity. No guest accounts, server calls, outbound actions or credentials are needed. The browser policy blocks connections to APIs. The optional `/demo/tour/` under each language simulates a single repair on the page and remains readable without JavaScript. Both experiences stay out of the sitemap and discovery file.
+All public pages link directly to the read-only Acme workspace at `/en/demo/` or `/zh/demo/`. Both the authenticated Demo and the offline visitor entry use the Cloud navigation shell, demo banner, locale provider, styles and complete Planning, Dashboard, dynamic object list and detail pages. Keep page markup and behavior in `apps/cloud`. The guest entry supplies a limited set of visible modules and local adapters for routing, permissions, queries and synthetic data. It has no map coordinates or live integrations. No second page implementation or guest-specific representation of a product feature belongs here.
+
+List navigation uses URL fragments. Reset or 30 minutes of inactivity returns the visitor to Planning. No guest accounts, server calls, outbound actions or credentials are needed. The browser policy blocks connections to APIs. The optional `/demo/tour/` under each language simulates a single repair on the page and remains readable without JavaScript. Both experiences stay out of the sitemap and discovery file.
 
 Keep the internal [role selector](../../docs/operations/demo-environment.md) protected and separate. Do not link public visitors to it, embed an authenticated URL or proxy its sessions.
 
-After editing viewer sources or deliberately adopting a newer revision of the Cloud components, run these commands from the repository root with Node 24 and dependencies installed via `pnpm install --frozen-lockfile`.
+After editing the adapters or any shared Cloud input listed in viewer/release.json, run these commands from the repository root with Node 24 and dependencies installed via `pnpm install --frozen-lockfile`.
 
 ```sh
 pnpm exec tsc -p deploy/website/viewer/tsconfig.json
@@ -17,7 +19,7 @@ python3 -B deploy/website/build.py
 python3 -B deploy/website/viewer/test_viewer.py
 ```
 
-The optional last step uses Python Playwright and its Chromium browser, or an executable supplied via `CHROMIUM`. Commit the source, release.json and both compressed assets together. The release manifest records the app input snapshot. The offline build verifies viewer sources and assets without coupling unrelated Cloud releases to the website.
+The optional last step uses Python Playwright and its Chromium browser, or an executable supplied via `CHROMIUM`. Commit the source, release.json and both compressed assets together. The offline CI build checks the digests of the actual imported product sources, shared styles and viewer files. A stale asset or source blocks the release until regenerated. In an isolated website-only checkout, Worker builds check the local adapter sources and asset integrity. The shared product code and the public artifacts must ship in the same PR.
 
 ## Repair workflow pages
 

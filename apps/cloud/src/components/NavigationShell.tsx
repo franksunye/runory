@@ -41,6 +41,8 @@ interface NavigationShellProps {
   platformSurfaces: WorkspaceSurfaceKey[];
   workspaceId: string;
   workspaceName: string;
+  /** Public sample workspace without a signed-in account or device preferences. */
+  visitor?: boolean;
   role?: string;
   currentUser?: {
     userId: string;
@@ -228,6 +230,7 @@ export default function NavigationShell({
   platformSurfaces,
   workspaceId,
   workspaceName,
+  visitor = false,
   role = "member",
   currentUser,
   children,
@@ -243,9 +246,9 @@ export default function NavigationShell({
   const [loggingOut, setLoggingOut] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountMenuButtonRef = useRef<HTMLButtonElement>(null);
-  const canManage = role === "owner" || role === "admin";
+  const canManage = !visitor && (role === "owner" || role === "admin");
   const hasFsm = packs.some((p) => p.category === "field_service");
-  const administrationContext = isAdministrationPath(pathname, workspaceId);
+  const administrationContext = !visitor && isAdministrationPath(pathname, workspaceId);
 
   const isActiveRoute = (route: string) => {
     const href = `/w/${workspaceId}${route}`;
@@ -254,13 +257,15 @@ export default function NavigationShell({
 
   // Persist collapsed state
   useEffect(() => {
+    if (visitor) return;
     const saved = localStorage.getItem("runory:sidebar-collapsed");
     if (saved === "true") setCollapsed(true);
-  }, []);
+  }, [visitor]);
 
   useEffect(() => {
+    if (visitor) return;
     localStorage.setItem("runory:sidebar-collapsed", String(collapsed));
-  }, [collapsed]);
+  }, [collapsed, visitor]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -320,6 +325,7 @@ export default function NavigationShell({
   };
 
   const handleLogout = async () => {
+    if (visitor) return;
     clearDeviceDrafts();
     setLoggingOut(true);
     try {
@@ -541,7 +547,7 @@ export default function NavigationShell({
       )}
 
       {/* Compact identity / workspace utility menu. */}
-      <div ref={accountMenuRef} className="relative border-t border-slate-200/80 p-2">
+      {!visitor && <div ref={accountMenuRef} className="relative border-t border-slate-200/80 p-2">
         <button
           ref={accountMenuButtonRef}
           type="button"
@@ -636,7 +642,7 @@ export default function NavigationShell({
 
           </div>
         )}
-      </div>
+      </div>}
     </>
   );
 

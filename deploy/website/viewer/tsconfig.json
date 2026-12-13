@@ -9,5 +9,6 @@
       "lucide-react": ["../../../apps/cloud/node_modules/lucide-react"]
     }
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": ["*.ts", "*.tsx"],
+  "files": ["../../../apps/cloud/node_modules/next/types/global.d.ts"]
 }

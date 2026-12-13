@@ -684,7 +684,7 @@ export default function PlanningPage() {
                 type="button"
                 aria-pressed={rangeMode === mode}
                 onClick={() => setRangeMode(mode)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                className={`rounded-md px-2 py-1.5 text-xs font-semibold transition sm:px-3 ${
                   rangeMode === mode
                     ? "bg-slate-900 text-white"
                     : "text-slate-500 hover:text-slate-800"
@@ -700,38 +700,40 @@ export default function PlanningPage() {
               </button>
             ))}
           </div>
-          <button
-            onClick={() =>
-              setAnchorDate((d) =>
-                rangeMode === "month"
-                  ? addMonths(d, -1)
-                  : addDays(d, rangeMode === "day" ? -1 : -7)
-              )
-            }
-            className="app-button-ghost"
-            aria-label={t("planning.previousRange")}
-          >
-            <ChevronLeft size={18} />
-          </button>
-          <button
-            onClick={() => setAnchorDate(calendarDateForInstant(new Date(), calendarTimeZone))}
-            className="app-button-secondary"
-          >
-            {t(currentRangeKey)}
-          </button>
-          <button
-            onClick={() =>
-              setAnchorDate((d) =>
-                rangeMode === "month"
-                  ? addMonths(d, 1)
-                  : addDays(d, rangeMode === "day" ? 1 : 7)
-              )
-            }
-            className="app-button-ghost"
-            aria-label={t("planning.nextRange")}
-          >
-            <ChevronRight size={18} />
-          </button>
+          <div className="flex items-center gap-1 sm:gap-2">
+            <button
+              onClick={() =>
+                setAnchorDate((d) =>
+                  rangeMode === "month"
+                    ? addMonths(d, -1)
+                    : addDays(d, rangeMode === "day" ? -1 : -7)
+                )
+              }
+              className="app-button-ghost"
+              aria-label={t("planning.previousRange")}
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              onClick={() => setAnchorDate(calendarDateForInstant(new Date(), calendarTimeZone))}
+              className="app-button-secondary"
+            >
+              {t(currentRangeKey)}
+            </button>
+            <button
+              onClick={() =>
+                setAnchorDate((d) =>
+                  rangeMode === "month"
+                    ? addMonths(d, 1)
+                    : addDays(d, rangeMode === "day" ? 1 : 7)
+                )
+              }
+              className="app-button-ghost"
+              aria-label={t("planning.nextRange")}
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
         </div>
       </div>
 
