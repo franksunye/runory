@@ -68,7 +68,7 @@ const assignmentRow = {
 };
 
 const workItemRow = {
-  resource_id: "res-2",
+  membership_id: "mem-1",
   subject_type: "work_order",
   subject_id: "wo-1",
 };
@@ -230,16 +230,14 @@ describe("triggerPushForCommand — schedule.cancel", () => {
     expect(result.dispatched).toBe(1);
     const call = mockedDispatch.mock.calls[0][0];
     expect(call.category).toBe("schedule_change");
-    // Cancel always uses scheduleRoute, not visitRoute
-    expect(call.route).toBe(`/m/w/${WS_ID}/schedule`);
+    expect(call.route).toBe(`/m/w/${WS_ID}/visits/sv-2`);
   });
 });
 
 describe("triggerPushForCommand — work_item.return", () => {
   it("dispatches push with work_returned category", async () => {
     mockedQueryOne
-      .mockResolvedValueOnce(workItemRow)
-      .mockResolvedValueOnce(membershipRow);
+      .mockResolvedValueOnce(workItemRow);
 
     const result = await triggerPushForCommand({
       workspaceId: WS_ID,
@@ -254,9 +252,9 @@ describe("triggerPushForCommand — work_item.return", () => {
     expect(call.route).toBe(`/m/w/${WS_ID}/work/wi-1`);
   });
 
-  it("skips when work item has no resource_id", async () => {
+  it("skips when work item has no member", async () => {
     mockedQueryOne.mockResolvedValueOnce({
-      resource_id: null,
+      membership_id: null,
       subject_type: "work_order",
       subject_id: "wo-1",
     });
@@ -275,8 +273,7 @@ describe("triggerPushForCommand — work_item.return", () => {
 describe("triggerPushForCommand — approval.decide", () => {
   it("dispatches work_returned push when outcome is 'returned'", async () => {
     mockedQueryOne
-      .mockResolvedValueOnce(workItemRow)
-      .mockResolvedValueOnce(membershipRow);
+      .mockResolvedValueOnce(workItemRow);
 
     const result = await triggerPushForCommand({
       workspaceId: WS_ID,
@@ -316,21 +313,12 @@ describe("triggerPushForCommand — approval.decide", () => {
 });
 
 describe("triggerPushForCommand — work_item.claim", () => {
-  it("dispatches push with approval_ready category", async () => {
-    mockedQueryOne
-      .mockResolvedValueOnce(workItemRow)
-      .mockResolvedValueOnce(membershipRow);
-
+  it("does not treat a claim as an approval becoming ready", async () => {
     const result = await triggerPushForCommand({
-      workspaceId: WS_ID,
-      commandType: "work_item.claim",
-      aggregateId: "wi-1",
+      workspaceId: WS_ID, commandType: "work_item.claim", aggregateId: "wi-1",
     });
-
-    expect(result.dispatched).toBe(1);
-    const call = mockedDispatch.mock.calls[0][0];
-    expect(call.category).toBe("approval_ready");
-    expect(call.sourceType).toBe("work_item");
+    expect(result.dispatched).toBe(0);
+    expect(mockedDispatch).not.toHaveBeenCalled();
   });
 });
 

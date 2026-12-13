@@ -57,6 +57,7 @@ import {
   retryWorkflowSystemCommand,
   startWorkflow,
   triggerPushForCommand,
+  transactionalPushCommands,
   type CommandActor,
   type CommandHandlerResult,
   issueInvoiceFromWorkOrder,
@@ -748,19 +749,15 @@ export async function POST(
         return handleError(new Error(`Unknown command type: ${commandType}`), requestId);
     }
 
-    // ── v0.9.2 Push notification hooks (fire-and-forget) ──
-    // Trigger push notifications for P0 events after the command succeeds.
-    // Errors are caught and never block the command response.
-    triggerPushForCommand({
-      workspaceId,
-      commandType,
-      aggregateId: body.aggregateId,
-      result: result as Record<string, unknown>,
-      input: body,
-    }).catch(() => {
-      // Push dispatch failures are non-fatal; the Outbox handles retries.
-    });
-
+    // The command runtime already enqueues dispatched visits and work items.
+    // Finish other local enqueues before the serverless request ends.
+    if (!transactionalPushCommands.has(commandType)) {
+      const outcome = await triggerPushForCommand({
+        workspaceId, commandType, aggregateId: body.aggregateId,
+        result: result as Record<string, unknown>, input: body,
+      });
+      if (outcome.errors.length) console.warn("[push] enqueue failed", commandType);
+    }
     return successResponse(result, 200, ctx.requestId);
   } catch (e) {
     return handleError(e, requestId);

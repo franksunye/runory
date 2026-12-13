@@ -332,6 +332,12 @@ export async function revokeCustomerAccessGrant(
           args: [ts, actor.id, newVersion, ts, workspaceId, grantId, expectedVersion],
           expectedRowsAffected: 1,
         },
+        {
+          sql: `UPDATE ${TABLES.pushSubscriptions} SET status = 'revoked'
+                WHERE workspace_id = ? AND principal_type = 'customer_access_grant'
+                  AND principal_id = ? AND status = 'active'`,
+          args: [workspaceId, grantId],
+        },
       ];
 
       return {

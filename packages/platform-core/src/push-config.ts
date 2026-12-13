@@ -33,3 +33,8 @@ export function getVapidKeys(): { publicKey: string; privateKey: string; subject
 
   return { publicKey, privateKey, subject };
 }
+
+/** Turning the worker off must also stop new subscriptions and queued sends. */
+export function webPushEnabled() {
+  return process.env.RUNORY_WEB_PUSH_ENABLED === "1" && getPushConfig().configured;
+}

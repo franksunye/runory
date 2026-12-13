@@ -7,6 +7,7 @@ import { createPushSubscription, execute, getPushSubscriptionById, now, runMigra
 
 const { resolvePrincipal } = vi.hoisted(() => ({ resolvePrincipal: vi.fn() }));
 vi.mock("./_principal", () => ({ resolvePushPrincipal: resolvePrincipal }));
+import { POST as remoteTest } from "./test-remote/route";
 import { POST as subscribe } from "./subscribe/route";
 import { GET as status, POST as deviceStatus } from "./status/route";
 import { PATCH as preferences } from "./preferences/route";
@@ -17,7 +18,7 @@ const workspaceId = "ws-push-contract";
 const otherWorkspace = "ws-push-other";
 const principal = { workspaceId, principalType: "workspace_membership", principalId: "member-one", requestId: "push-contract-test" };
 const browserSubscription = {
-  endpoint: "https://push.example.test/device-contract",
+  endpoint: "https://fcm.googleapis.com/fcm/send/device-contract",
   expirationTime: null,
   keys: { p256dh: "BHJlcGFpci1wdWJsaWMta2V5", auth: "c3Vic2NyaXB0aW9uLWF1dGg" },
 };
@@ -46,6 +47,10 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.stubEnv("RUNORY_WEB_PUSH_ENABLED", "1");
+  vi.stubEnv("VAPID_PUBLIC_KEY", "test-public");
+  vi.stubEnv("VAPID_PRIVATE_KEY", "test-private");
+  vi.stubEnv("VAPID_SUBJECT", "mailto:push@example.invalid");
   resolvePrincipal.mockResolvedValue(principal);
 });
 
@@ -59,6 +64,18 @@ afterAll(() => {
 });
 
 describe("push subscription and device contracts", () => {
+  it("keeps customer grants outside the staff notification worker", async () => {
+    resolvePrincipal.mockResolvedValue({ ...principal, principalType: "customer_access_grant" });
+    expect((await subscribe(request("subscribe", "POST", browserSubscription))).status).toBe(403);
+    expect((await remoteTest(request("test-remote"))).status).toBe(403);
+  });
+
+  it("refuses registration and remote tests when the worker is disabled", async () => {
+    vi.stubEnv("RUNORY_WEB_PUSH_ENABLED", "0");
+    expect((await subscribe(request("subscribe", "POST", browserSubscription))).status).toBe(403);
+    expect((await remoteTest(request("test-remote"))).status).toBe(403);
+  });
+
   it("accepts browser JSON, derives ownership from auth, and returns only a safe view", async () => {
     const response = await subscribe(request("subscribe", "POST", {
       ...browserSubscription, workspaceId: otherWorkspace, principalId: "attacker-selected", principalType: "customer_access_grant",

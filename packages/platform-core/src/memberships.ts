@@ -1,3 +1,5 @@
+import { revokeMemberPushStatement } from "./push-subscriptions";
+import { _clearSessionCache } from "./auth";
 import { batch, execute, genId, now, queryAll, queryOne } from "./db";
 import { TABLES } from "./contracts";
 import {
@@ -228,7 +230,9 @@ export async function removeOrganizationMember(
            JSON.stringify({ role: target.role, workspacesRemoved: workspaceRows.length }), ts],
   });
 
+  statements.push(revokeMemberPushStatement(targetUserId));
   await batch(statements);
+  _clearSessionCache();
 }
 
 // ── Transfer Ownership ──
@@ -446,10 +450,10 @@ export async function removeWorkspaceAssignment(
   if (!ws) throw new NotFoundError("Workspace not found in this organization");
 
   const ts = now();
-  await execute(
-    `UPDATE ${TABLES.workspaceMemberships}
-     SET status = 'inactive', updated_at = ?
-     WHERE workspace_id = ? AND user_id = ? AND status = 'active'`,
-    [ts, workspaceId, userId]
-  );
+  await batch([{
+    sql: `UPDATE ${TABLES.workspaceMemberships}
+          SET status = 'inactive', updated_at = ?
+          WHERE workspace_id = ? AND user_id = ? AND status = 'active'`,
+    args: [ts, workspaceId, userId],
+  }, revokeMemberPushStatement(userId, workspaceId)]);
 }

@@ -15,8 +15,9 @@
  */
 
 import { NextRequest } from "next/server";
-import { createPushSubscription, toSafeSubscription } from "@runory/platform-core";
-import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
+import { createPushSubscription, toSafeSubscription, SESSION_COOKIE_NAME, pushEnrollmentSessionId, AuthenticationError, supportedPushEndpoint } from "@runory/platform-core";
+import { webPushEnabled } from "@runory/platform-core";
+import { forbidden, successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 import { resolvePushPrincipal } from "../_principal";
 import { parseSubscription } from "../_payload";
 
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const principal = await resolvePushPrincipal(request);
+    if (principal.principalType !== "workspace_membership" || !webPushEnabled()) return forbidden("Push notifications are disabled.", principal.requestId);
 
     let body: unknown;
     try {
@@ -35,14 +37,21 @@ export async function POST(request: NextRequest) {
     }
 
     const input = parseSubscription(body);
-    if (!input) {
+    if (!input || !supportedPushEndpoint(input.endpoint)) {
       return invalidInput(
         "A valid HTTPS endpoint and subscription keys are required",
         principal.requestId,
       );
     }
 
+    const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+    const sessionId = principal.principalType === "workspace_membership" && token
+      ? await pushEnrollmentSessionId(token, principal.workspaceId, principal.principalId) : undefined;
+    if (principal.principalType === "workspace_membership" && !sessionId && process.env.NODE_ENV === "production") {
+      throw new AuthenticationError("Sign in again before enabling notifications.");
+    }
     const subscription = await createPushSubscription({
+      sessionId,
       workspaceId: principal.workspaceId,
       principalType: principal.principalType,
       principalId: principal.principalId,
