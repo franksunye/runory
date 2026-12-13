@@ -4,6 +4,12 @@ This changelog covers Runory Cloud and the self-hosted engineering preview. Runo
 
 For the v0.1 release definition and acceptance matrix, see [v0.1.0 Cloud Early Access](./releases/v0.1.0-cloud-early-access.md). For concepts and terminology used here, see [Concepts](./concepts.md).
 
+## Self-hosted engineering preview — 2026-12-13
+
+The [published engineering preview](https://github.com/franksunye/runory/actions/runs/49083257714) supports a private Linux amd64 Docker Compose installation with Field Service Management and Sales Quote. Use an empty volume. Retain any November preview data separately. Follow the installation guide shipped with your download.
+
+[Desktop and mobile Chromium checks](https://github.com/franksunye/runory/actions/runs/49079896520) verified owner login, setup without sample records, a confirmed appointment, idempotent replay and key revocation through the packaged MCP server. The [public download trial](https://github.com/franksunye/runory/actions/runs/49100071253) used a scripted owner. Unassisted Agent installation and production support remain outside the verified scope.
+
 ## Product experience release candidate — 2026-12-11
 
 This candidate connects call intake, dispatch and field handoff in the existing product. Production promotion is tracked in [release issue #16](https://github.com/franksunye/runory/issues/16) and requires the exact commit's Release Gate and a verified production database backup.

@@ -3,7 +3,7 @@
 from html import escape
 from urllib.parse import quote
 
-from homepage import INSTALL, PREVIEW, REPO
+from homepage import INSTALL, PREVIEW, PREVIEW_COMMIT, REPO
 
 SOURCE = f"{REPO}/blob/main"
 CONTACT = "support@visutry.com"
@@ -52,12 +52,14 @@ def pages(lang):
     def local(path, en, cn):
         return f"/{lang}/{path}/", t(en, cn)
 
-    def doc(path, en, cn):
-        return f"{SOURCE}/{path}", t(en, cn)
+    def doc(path, en, cn, *, preview=False):
+        source = f"{REPO}/blob/{PREVIEW_COMMIT}" if preview else SOURCE
+        return f"{source}/{path}", t(en, cn)
 
     def pack(slug, en, cn, summary, translation):
         label = t(en, cn)
-        manifest = doc(f"catalog/packs/{slug}-pack/manifest.yaml", f"{en} manifest", f"查看{cn}清单")
+        manifest = doc(f"catalog/packs/{slug}-pack/manifest.yaml", f"{en} manifest", f"查看{cn}清单",
+                       preview=slug in {"fsm", "sales-quote"})
         return label, paragraph(t(summary, translation)) + actions(manifest)
 
     def plan(name, price, minutes, audience, scope):
@@ -273,8 +275,8 @@ def pages(lang):
                          "Build a price book for products and services and use it to prepare an itemized quote.",
                          "为产品和服务建立价目表，按明细编制报价单。"),
                 ),
-                paragraph(t("The links above show the latest manifests on the main branch. For the exact versions in your download, use the inventory included with that release.",
-                            "上方链接指向主分支的最新清单。下载版本具体包含哪些业务包及版本，请查看该发布包随附的清单。")),
+                paragraph(t("These manifests match the published preview linked below. For a different release, check the inventory in your download.",
+                            "上方清单与下方链接的预览版相符。若使用其他版本，请核对下载包内的清单。")),
                 actions(preview, demo),
             )
             + section(
@@ -313,7 +315,7 @@ def pages(lang):
                 paragraph(t("A pack defines the building blocks. A workspace template can arrange them into navigation and role-specific starting views. The repair work order template on this site is a worked example you can use to decide which fields and checks your team needs.",
                             "业务包提供基础功能，工作区模板可以据此组织导航和不同角色的首页。本站的维修工单模板则是一份具体示例，方便你判断团队需要记录哪些字段、执行哪些检查。")),
                 actions(repair, doc("catalog/templates/small-business-field-service/manifest.yaml",
-                                    "Field service workspace template", "现场服务工作区模板清单")),
+                                    "Field service workspace template", "现场服务工作区模板清单", preview=True)),
             ),
         ),
     }

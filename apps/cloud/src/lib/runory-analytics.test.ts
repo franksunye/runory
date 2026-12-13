@@ -149,6 +149,22 @@ describe("shared Runory analytics tag", () => {
     expect(JSON.stringify(tab.calls())).not.toContain("private-");
   });
 
+  it("counts Cloud link intent only on the public site and drops all link parameters", () => {
+    for (const slug of ["templates", "templates/field-service-report"]) {
+      const url = "/en/" + slug + "/";
+      const web = simulate(site + url + "?email=private-user#private-fragment", grant);
+      expect(web.window.runoryTrack?.("cloud_click", { url: cloud + "/en/login?starter=repair" })).toBe(true);
+      expect(web.events().map(event => event[1])).toEqual(["page_view", "cloud_click"]);
+      expect(web.events()[1][2]).toMatchObject({ page_location: site + url, content_group: "templates" });
+      expect(JSON.stringify(web.calls())).not.toMatch(/private-|starter=repair|vercel/);
+      expect(simulate(cloud + url, grant).loads).toEqual([]);
+    }
+    const login = simulate(cloud + "/en/login?starter=repair", grant);
+    expect(login.window.runoryTrack?.("cloud_click")).toBe(false);
+    expect(login.events().map(event => event[1])).toEqual(["page_view"]);
+    expect(login.events()[0][2].page_location).toBe(cloud + "/en/login/");
+  });
+
   it("pauses on sensitive paths, resumes on allowed SPA transitions and never sends private identifiers", () => {
     const tab = simulate(cloud + "/admin", grant);
     expect(tab.loads).toEqual([]);

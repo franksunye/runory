@@ -65,3 +65,33 @@
   .visit strong { font-size: 14px; }
   .actions { gap: 5px 20px; }
 }
+.collection { padding-block: clamp(32px, 4vw, 64px); }
+.collection > p { margin-top: 20px; font-size: clamp(17px, 1.4vw, 20px); }
+.sheet-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; margin-top: 36px; }
+.sheet-list p, .explanation p + p { margin-top: 16px; }
+.sheet-list a:hover { text-decoration: none; border-color: var(--muted); }
+.sheet-list a:hover h2 { text-decoration: underline; text-underline-offset: .16em; }
+.worksheet { border-top: 1px solid var(--line); padding-block: 32px; }
+.worksheet p { margin-block: 12px 20px; }
+.worksheet .actions[hidden] { display: none; }
+.worksheet .actions button:not(.button) { border: 0; padding: 0; min-height: 44px; text-decoration: underline; text-underline-offset: .3em; }
+.worksheet ol { padding: 0; margin: 24px 0 0; list-style: none; columns: 2; column-gap: 32px; }
+.worksheet li { break-inside: avoid; border-bottom: 1px solid var(--line); padding-block: 12px; }
+.worksheet small { display: block; margin-top: 16px; font-size: 14px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 700px) {
+  .sheet-list { grid-template-columns: 1fr; margin-top: 24px; gap: 14px; }
+  .worksheet ol { columns: 1; }
+}
+@media print {
+  body:has(.worksheet) { background: white; }
+  body:has(.worksheet) > :not(main), .repair:has(.worksheet) > :not(.worksheet),
+  .worksheet .actions, .worksheet p { display: none; }
+  .repair:has(.worksheet) { padding: 0; }
+  .worksheet { padding: 0; border: 0; }
+  .worksheet h2 { font-size: 20pt; }
+  .worksheet ol, .worksheet ol[hidden] { display: block; columns: 1; margin-top: 4mm; }
+  .worksheet li { font-size: 10pt; min-height: 13mm; padding-block: 4mm; border-color: #888; }
+  .worksheet li:nth-child(6), .worksheet li:nth-child(7),
+  .worksheet li:nth-child(9), .worksheet li:nth-child(12) { min-height: 18mm; }
+  .worksheet small { font-size: 10pt; }
+}

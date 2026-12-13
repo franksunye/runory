@@ -1,5 +1,5 @@
 import { REPAIR_GUIDE_PATH } from "@/lib/repair-workflow-content";
-import { isPublicDiscoveryEnabled, publicPageUrl } from "@/lib/public-site";
+import { isCloudMarketingMirror, isPublicDiscoveryEnabled, publicPageUrl } from "@/lib/public-site";
 
 export const dynamic = "force-static";
 
@@ -10,6 +10,12 @@ export function GET() {
       headers: { "content-type": "text/plain; charset=utf-8", "x-robots-tag": "noindex, nofollow" },
     });
   }
+  // Keep the release selection on the website. The repository guide can move
+  // ahead of the archive and must not be used as the installed version.
+  const mirror = isCloudMarketingMirror();
+  const installation = mirror
+    ? "Verify the archive against the checksums for that preview and follow the bundled AGENT-INSTALL.md."
+    : "Agent installation contract: https://github.com/franksunye/runory/blob/main/deploy/self-host/AGENT-INSTALL.md";
   const body = `# Runory
 
 Runory is a field service operating system for the Agent era, built from reusable business Packs and governed operations.
@@ -32,14 +38,14 @@ Agents propose and execute authorized operations. Runory enforces business data,
 - Guided repair setup with an AI Agent (source walkthrough, synthetic examples): ${publicPageUrl(REPAIR_GUIDE_PATH)}
 - Business Packs: ${publicPageUrl("/packs")}
 - Resources: ${publicPageUrl("/resources")}
-- Documentation: ${publicPageUrl("/docs")}
+- ${mirror ? "Current preview and matching installation guide" : "Documentation"}: ${publicPageUrl("/docs")}
 - Open source: ${publicPageUrl("/open-source")}
 
 The repair template offers owner and dispatcher evaluation briefs. In the v0.9.0 source interface, starter.plan previews dependencies and compatibility before starter.apply. Check the selected bundle and wait for owner approval. See https://github.com/franksunye/runory/blob/main/docs/mcp-skill-usage.md#repair-assembly-examples
 
 ## Verified installation path and current contracts
 - Official release index: https://github.com/franksunye/runory/releases
-- Agent installation contract: https://github.com/franksunye/runory/blob/main/deploy/self-host/AGENT-INSTALL.md
+- ${installation}
 - Agent entry point: https://github.com/franksunye/runory/blob/main/AGENTS.md
 - MCP usage and transport: https://github.com/franksunye/runory/blob/main/docs/mcp-skill-usage.md
 - Deployment profiles and portability: https://github.com/franksunye/runory/blob/main/docs/architecture/cloud-to-local-workspace.md

@@ -6,7 +6,7 @@ import re
 from urllib.parse import unquote, urljoin
 
 from homepage import UI
-from repairs import ORIGIN
+from repairs import ORIGIN, PATHS
 
 
 PRIVATE = re.compile(
@@ -62,12 +62,27 @@ class DemoPage(HTMLParser):
 
 
 def verify_demo(site: Path):
+    # Only these two surfaces may hand off to the hosted repair sign-in.
+    # Keep the read-only workspace, discovery files and redirects out of scope.
+    cloud_entries = {
+        site / lang / slug / "index.html": f"https://runory.vercel.app/{lang}/login?starter=repair"
+        for lang in UI for slug in (PATHS["template"], "demo/tour")
+    }
     discovery = (site / "sitemap.xml", site / "llms.txt")
     for file in (*discovery, site / "_redirects", *site.rglob("*.html"), *site.rglob("*.js")):
         text = unquote(unescape(file.read_text(encoding="utf-8")))
+        if file in cloud_entries:
+            expected = cloud_entries[file]
+            path = "/" + file.parent.relative_to(site).as_posix() + "/"
+            if DemoPage(site, path).links.count(expected) != 1:
+                raise ValueError(f"Expected one localized Cloud starter link at {path}")
+            text = text.replace(f'href="{expected}"', 'href=""', 1)
         if file == site / "runory-analytics.js":
             # The shared consent script also recognizes the public Cloud host.
             text = text.replace('"https://runory.vercel.app"', '""').replace('"runory.vercel.app"', '""')
+        elif file == site / "marketing/site-events.js":
+            # The click handler compares the public login destination locally.
+            text = text.replace('"https://runory.vercel.app"', '""', 1)
         if PRIVATE.search(text) or "demo.getrunory.com" in text.lower() or "vercel" in text.lower():
             raise ValueError(f"Unexpected protected Demo, hosting URL or credential in {file}")
         if file in discovery and re.search(r"/demo(?=[/?#<)\s]|$)", text, re.I):

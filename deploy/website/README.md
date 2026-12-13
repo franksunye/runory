@@ -10,6 +10,8 @@ List navigation uses URL fragments. Reset or 30 minutes of inactivity returns th
 
 Keep the internal [role selector](../../docs/operations/demo-environment.md) protected and separate. Do not link public visitors to it, embed an authenticated URL or proxy its sessions.
 
+The repair work order template and the final step of the guided tour link to the same-language Runory Cloud sign-in at `https://runory.vercel.app/{lang}/login?starter=repair`. The fixed starter choice survives email sign-in. The owner applies the Field Service starter inside their workspace. Acme records and visitor identifiers stay out of the link. The build rejects additional hosted links or parameters. This verifies the entry only. Track real inbox delivery and independent first bookings in [#36](https://github.com/franksunye/runory/issues/36).
+
 After editing the adapters or any shared Cloud input listed in viewer/release.json, run these commands from the repository root with Node 24 and dependencies installed via `pnpm install --frozen-lockfile`.
 
 ```sh
@@ -23,7 +25,9 @@ The optional last step uses Python Playwright and its Chromium browser, or an ex
 
 ## Repair workflow pages
 
-Edit the English and Chinese solution and template in `repair_copy.py` and the setup guide in `repair_guide.py`. The renderer in `repairs.py` adds all six pages to the static export, sitemap, redirects and `llms.txt`. The homepage links live in `explore.py`. Keep the prompts usable without JavaScript.
+Edit the English and Chinese solution and work order in `repair_copy.py`, the setup guide in `repair_guide.py`, and the template collection, service report and blank worksheets in `worksheets.py`. The renderer in `repairs.py` adds all ten pages to the static export, sitemap, redirects and `llms.txt`. The homepage links live in `explore.py`. The collection lives under Templates in the footer and Resources in the main navigation. Keep the prompts and worksheets usable without JavaScript.
+
+The worksheets use the same field list for display, copy and print. They collect no entries and install no workspace configuration. Keep the fictional report consistent with the guided tour and distinguish the paper fields from the actual visit checklist. After building, run `python3 -B deploy/website/test_worksheets.py` from the repository root with Playwright and Chromium. Check that print preview contains only the blank sheet.
 
 Run the normal build to check language alternates, homepage links, redirects, unique descriptions, structured data and both role-specific prompts. After a production build, verify the deployed Worker revision and check both locales on [getrunory.com](https://getrunory.com/en/).
 
@@ -37,6 +41,8 @@ The website sends fixed event names. Never send free text, prompt contents, reco
 | --- | --- |
 | `view_solution`, `view_template`, `view_guide` | A detail page was open with consent. |
 | `select_template`, `demo_click` | A visitor followed a template or workspace link. |
+| `cloud_click` | The visitor clicked the exact localized Cloud repair starter link. Only the sanitized source page is recorded. Count registrations separately with `sign_up` on Cloud. |
+| `copy_blank_form`, `print_form_click` | A blank worksheet was copied successfully or the visitor clicked Print. A canceled dialog cannot establish a completed print. |
 | `copy_agent_prompt` | Clipboard write succeeded. The prompt role is `owner` or `dispatcher`. |
 | `demo_start`, `demo_view_work_order` | The sample workspace mounted or a valid synthetic work order appeared. Hash navigation does not add document page views. |
 | `demo_tour_start`, `demo_complete` | The separate guided tour opened or the visitor reached its final approval screen. |
@@ -49,6 +55,12 @@ cp apps/cloud/public/runory-analytics.js deploy/website/static/runory-analytics.
 python3 -B deploy/website/build.py
 python3 -B deploy/website/test_analytics.py
 ```
+
+## Self-hosted preview links
+
+`PREVIEW_COMMIT` in [homepage.py](homepage.py) selects the public engineering preview. Before changing it, confirm the full tag and source commit on [GitHub Releases](https://github.com/franksunye/runory/releases). Verify the archive, included checksums and installation guide from that release. Compare the image ID and commit in `release.json` with `acceptance.json`, then check the named examples and manifests at that revision. A passing main build alone does not establish availability of a public download.
+
+The offline website build checks that both homepages, the documentation pages and `llms.txt` offer the matching preview and guide. It also checks references to the preview on indexed pages. Keep historical release records pinned to their original dates and versions.
 
 ## Build and publish
 
@@ -72,4 +84,4 @@ Use the existing Worker and domain when connecting Git. Cloudflare runs the buil
 
 The original public site was built from the Runory app’s public routes and deployed with Wrangler. Its reviewed source revision was `61721a037e71b43f62da1110a45cf359db16e3d4`, based on public main commit `0952d4938ef11c86520d3c0231cb633972fc96f0`. The complete production static export from that release, including its Next.js assets, headers and redirects, is stored in `legacy/site.zip`. Only public assets are unpacked. Changes to the homepage run independently of the product app.
 
-The original recipe remains in [legacy/](legacy/README.md) for provenance. The website now renders each inherited route statically via `site_pages.py`. Edit `discovery_pages.py` for navigation hubs, `trust_pages.py` for release and commercial scope, and `editorial_pages.py` for industry and resource articles. The build rejects missing routes and strips obsolete Next.js bundles and Flight payloads. The templates shortcut redirects to the only published repair example until a collection is warranted.
+The original recipe remains in [legacy/](legacy/README.md) for provenance. The website now renders each inherited route statically via `site_pages.py`. Edit `discovery_pages.py` for navigation hubs, `trust_pages.py` for release and commercial scope, and `editorial_pages.py` for industry and resource articles. The build rejects missing routes and strips obsolete Next.js bundles and Flight payloads.

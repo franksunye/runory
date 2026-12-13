@@ -7,9 +7,11 @@
 
 > **Tell it. Run it.**
 
-**Runory — Field Service Operating System for the Agent Era.** Runory is an Agent-first, self-hostable, composable Field Service Management (FSM) product. WordPress is a reference for its product form: easy discovery, independent installation, configuration, customization and optional managed hosting—not a broader business-software market positioning. External Agents are the primary adoption interface: discover Runory, select its reusable field-service capabilities, install or provision it, configure and customize it, operate it through governed interfaces, and verify and maintain the resulting system. Self-hosted and managed Cloud are first-class target product forms on one maintained business runtime.
+**Runory — Field Service Operating System for the Agent Era.** Runory is open-source field service management software for small repair teams. Connect your own AI agent through MCP to check a work order, schedule a technician and verify a confirmed appointment. People control access, approve changes and review the work.
 
-This repository contains the product and development baseline, not proof that every target capability is released. The independent Self-hosted distribution and complete Agent-led delivery journey are current productization objectives. The local development commands below are not a supported production installer. Consult the current release evidence, [Product Definition](docs/product/product-definition.md), and [Agent-first Product Strategy](docs/product/agent-first-product-strategy.md) for scope and acceptance. Consult the published Cloud offer for current commercial terms.
+[Website](https://getrunory.com/en/) · [Repair job workflow](https://getrunory.com/en/solutions/repair-job-management/) · [Work order template](https://getrunory.com/en/templates/repair-work-order/) · [Setup with your own AI](https://getrunory.com/en/guides/assemble-repair-software-with-ai/)
+
+Runory Cloud and the [self-hosted engineering preview](https://getrunory.com/en/docs/) share one runtime. This repository also contains work in progress. Check the [release notes](docs/release-notes.md) for availability, the [Product Definition](docs/product/product-definition.md) and [Agent-first Product Strategy](docs/product/agent-first-product-strategy.md) for planned capabilities, and the [Cloud offer](https://getrunory.com/en/pricing/) for commercial terms.
 
 ## What is in this repository
 
@@ -38,11 +40,11 @@ Runory ships business capabilities as **Packs** — declarative, versioned deliv
 | Sales Quote Pack | Sales | Available |
 | AI Visibility / GEO Seed Pack | AI Visibility | Exploratory |
 
-See [catalog/packs/](catalog/packs/) for manifests and demo data, or visit the public [Packs page](https://runory.dev/packs) for the product-facing overview.
+See [catalog/packs/](catalog/packs/) for manifests and demo data, or visit the public [Packs page](https://getrunory.com/en/packs/) for the product-facing overview.
 
 ## Documentation
 
-Start with the governed [Documentation Index](docs/README.md). It identifies each topic's authoritative source, current specifications, supporting material, historical plans, and release evidence. Public documentation is also surfaced on the [Docs page](https://runory.dev/docs).
+Start with the governed [Documentation Index](docs/README.md). It identifies each topic's authoritative source, current specifications, supporting material, historical plans, and release evidence. Public documentation is also surfaced on the [Docs page](https://getrunory.com/en/docs/).
 
 | Document | Description |
 | --- | --- |
@@ -65,11 +67,11 @@ Start with the governed [Documentation Index](docs/README.md). It identifies eac
 
 ## Self-hosted — engineering preview
 
-**Start here for Agent-led installation:** [AGENT-INSTALL.md](deploy/self-host/AGENT-INSTALL.md) · [Official release index](https://github.com/franksunye/runory/releases) · [Operator guide](deploy/self-host/README.md).
+Start with the [current preview and its installation guide](https://getrunory.com/en/docs/). The [official release index](https://github.com/franksunye/runory/releases) lists the available versions. Download the archive and `SHA256SUMS` from the same release. Verify the archive and its contents, then follow the included `AGENT-INSTALL.md`.
 
-Verified engineering bundles contain a prebuilt Linux amd64 Docker image, Compose configuration, installer and versioned Catalog. They need no source compilation or mandatory Runory Cloud account for the owner-only profile. Use only an exact verified release or approved engineering artifact; the index may not yet contain a published prerelease. The preview is not production-supported. The [previous verified engineering bundle](https://github.com/franksunye/runory/actions/runs/45364405125/artifacts/14906421579) is temporary, not a stable public release. Check the current [candidate CI](https://github.com/franksunye/runory/actions/workflows/self-hosted-candidate.yml) and exact source evidence.
+The prebuilt image includes Field Service Management and Sales Quote for one Linux amd64 host with Docker Compose, local SQLite and local attachments. The owner can sign in without a Cloud account or an external mail service. Use a new volume and synthetic records in a private environment. This preview has no production support.
 
-The independent bundle supports FSM and Sales Quote Packs. Other Pack manifests in this repository are not automatically part of the independent preview. Use the local development instructions below only for development.
+The [Agent safety contract](deploy/self-host/AGENT-INSTALL.md) and [operator reference](deploy/self-host/README.md) describe the source tree. Use the bundled guide and check the installed tools before making changes.
 
 ## Local development
 

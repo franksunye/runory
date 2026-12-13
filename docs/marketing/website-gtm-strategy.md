@@ -28,11 +28,11 @@ Explain the concrete job: customer request → work order → appointment → fi
 
 1. A user or search-enabled Agent finds an original solution explanation, useful template, or reproducible assembly guide.
 2. The page explains the intended user, actual workflow, reusable assets, operating limits, and supported deployment profile.
-3. The visitor evaluates real product evidence or follows the verified installation path. The shared Demo remains protected until an explicitly accepted public evaluation path exists.
+3. The visitor evaluates real product evidence or follows the verified installation path. The public sample uses the product’s read-only workspace components. The separate shared Demo stays protected.
 4. The visitor starts the supported self-serve flow. Cloud activation is accepted only after #36 proves a fresh user can create a persistent real work order and appointment without staff setup.
 5. Meaningful repeat use and later subscription adoption feed back into product and commercial decisions.
 
-Until a destination passes its gate, state its availability and link only to a verified alternative such as the release index and Agent installation contract. Existing pilot pages may remain as historical or specialist material while their copy is reconciled. They must not become a mandatory prerequisite for using the standard offer. No launch-time or production-readiness promise is inferred from a suggested timeline.
+The work order template and optional guided tour link to the hosted early-access sign-in with the repair starter selected. Keep a working example and the verified installation contract available to visitors who do not want an account. A successful sign-in alone cannot close #36. Existing pilot pages may remain as historical or specialist material while their copy is reconciled. They must not become a mandatory prerequisite for using the standard offer. No launch-time or production-readiness promise is inferred from a suggested timeline.
 
 ## One evidence-backed content set
 
@@ -46,6 +46,12 @@ Reuse existing URLs when they already serve the same purpose:
 | Versioned capability reference | Installed operations, dependencies, versions, and constraints | Current contracts and exact release evidence |
 
 Avoid near-identical trade pages or generic AI articles. Expand the set after observed intent and activation evidence. Screenshots and examples must come from the current implementation; label synthetic data.
+
+### Templates and guided setup
+
+The bilingual [template collection](https://getrunory.com/en/templates/) links intake and dispatch to the [field service report](https://getrunory.com/en/templates/field-service-report/). Visitors can copy or print a blank worksheet. A field report records what the technician observed and did. A person reviews the result. Neither worksheet creates a live customer record or installs a new Pack.
+
+The work order page lets the owner evaluate a sample, copy a scoped Agent brief or start Cloud setup. Cloud sign-in preserves only the selected starter. No sample data, record IDs or visitor identifiers are transferred in the link. Measure the template entry and the separate guided tour exit independently.
 
 ### First repair evaluation entry
 
@@ -61,13 +67,24 @@ In the Next.js implementation, the homepage's primary content action and the Plu
 
 The template describes maintained assets. Verify the actual versions and tools in the selected bundle before following the guide. Track independent Cloud activation in #36 and independent assembly acceptance in #38. Publication, crawlability, indexation, and user conversion require separate deployment and market evidence.
 
+### Repeatable installation evidence
+
+On 2026-12-13, [two fresh Linux amd64 runners](https://github.com/franksunye/runory/actions/runs/49107100096) downloaded [the public engineering archive](https://github.com/franksunye/runory/releases/tag/self-host-preview-636149ae839975e97141e68f48febe20a89b53ec). Each checked the release digest and internal files, loaded the packaged image and started an empty local installation. The [test harness](https://github.com/franksunye/runory/tree/6996b39b3d7d59ec23c226e22b8954b04f7bb5f8/apps/cloud/scripts) used a simulated operator, a separate stdio MCP client and synthetic records. It used no application source checkout for the server.
+
+| Chromium profile | Install and health check | Download through final read-back | Result after stop and restart |
+| --- | --- | --- | --- |
+| [1440 × 900](https://github.com/franksunye/runory/actions/runs/49107100096/job/151058108664) | 38 s | 67 s | One linked work order, one visit, one confirmed conflict-free reservation |
+| [430 × 932](https://github.com/franksunye/runory/actions/runs/49107100096/job/151058108958) | 42 s | 77 s | Same counts on a second clean host |
+
+Both runs checked exact dispatch replay, customer and service-site links, owner assignment, visible customer records, revocation of all three temporary keys over MCP and HTTP, and logout. The times are automated trial results. No real email delivery, installed mobile device, unassisted customer activation, or second business configuration was tested. Keep these runs out of [#32](https://github.com/franksunye/runory/issues/32) and [#36](https://github.com/franksunye/runory/issues/36) growth counts.
+
 ## Technical discovery contract
 
 - `NEXT_PUBLIC_SITE_URL` is the optional canonical marketing origin. It takes precedence over `NEXT_PUBLIC_APP_URL`, which continues to own application return URLs. Both must be absolute HTTP(S) origins without credentials, path, query, or fragment for marketing use.
-- The marketing Worker uses `https://getrunory.com` for public canonicals, alternates, the sitemap and Agent discovery. The `https://runory.vercel.app` fallback belongs to the separate Next.js deployment. Verify public releases on the Worker’s custom domain.
+- The marketing Worker uses `https://getrunory.com` for public canonicals, alternates, the sitemap and Agent discovery. On the official Cloud deployment, duplicate marketing pages use website canonicals with trailing slashes and request no indexing. Cloud keeps its sign-in, starter and workspace routes. Verify these origins independently after a release.
 - Public marketing routes already use `/en` and `/zh`. Canonicals, Open Graph URLs, sitemap locations, language alternates, and machine-readable product links must point to those served URLs rather than the unprefixed locale redirect. English is the `x-default` destination.
 - Include existing public pages only. Do not generate `lastModified` from the current time or deployment time. Add it when a meaningful content revision date is maintained.
-- The website Worker advertises all six localized repair pages in its sitemap and `llms.txt`. In the separate Next.js implementation the waterproofing-repair, repair-job-management, and repair-work-order template pages have English body copy only, so their duplicate /zh URLs canonicalize to /en and are not advertised as Chinese translations. Entry links to the new repair pages use their canonical English URLs. Locale URLs do not by themselves prove translation completeness or organic performance.
+- The website Worker advertises the bilingual workflow, guide, template collection and both template details in its sitemap and `llms.txt`. The official Cloud mirror omits sitemap advertising and emits an empty URL set. In the separate Next.js implementation the waterproofing-repair, repair-job-management, and repair-work-order template pages have English body copy only, so their duplicate /zh URLs canonicalize to /en and are not advertised as Chinese translations. Entry links to the new repair pages use their canonical English URLs. Locale URLs do not by themselves prove translation completeness or organic performance.
 - Keep application routes, account access, customer access, mobile work, and Demo out of the public sitemap and mark their responses `noindex`. Robots directives are indexing hints; authorization remains the data-access boundary.
 - Demo deployments and Vercel previews do not publish a sitemap or Agent discovery text and reject indexing. Never remove Demo authentication to make an SEO check pass.
 - Public explanation pages remain readable without sign-in. Structured data must describe visible content; never invent prices, ratings, reviews, release status, or customer outcomes.
@@ -77,6 +94,8 @@ The template describes maintained assets. Verify the actual versions and tools i
 Deployment verification must record the actual canonical origin, redirects, status, rendered metadata, robots, sitemap, private-surface authorization, and any access limitation. Search Console access and indexing are separate checks. Local source tests do not establish those live facts.
 
 ## Measurement and decisions
+
+Use the [search baseline](search-baseline-2026-12-13.md) for page-level checks and keyword opportunities. The [independent discovery trials](geo-discovery-2026-12-13.md) record the neutral tasks and the responses they produced.
 
 Track the funnel with raw counts and explicit unknowns:
 
@@ -96,6 +115,8 @@ Review weekly and at each delivery exit. Low exposure calls for crawl/intent inv
 
 ### Runory Web measurement
 
+Use the [weekly measurement review](measurement-weekly.md) for the date range, exclusions, handoff events and decisions.
+
 Use one GA4 web stream for the public site and the hosted product. The [shared client](../../apps/cloud/public/runory-analytics.js) only enables Google Analytics after a local opt-in on each origin. Keep enhanced measurement, advertising features and Google signals off. Check the consent control, policy and the [website events](../../deploy/website/README.md#optional-website-analytics) whenever a new entry page ships. The separate protected Demo, preview and customer installations stay outside this stream.
 
 Start with landing page, hostname and session source / medium. Referrers are limited to known origins. The tag drops raw URLs, query strings, fragments, record keys and customer content. Treat absent attribution as unknown. A visit from an AI domain is evidence of a referral only. With separate consent and cookies, a shared stream alone cannot connect a particular website visitor to a Cloud organization.
@@ -103,7 +124,7 @@ Start with landing page, hostname and session source / medium. Referrers are lim
 | Report | Interpretation |
 | --- | --- |
 | Discovery | Compare Search Console Web clicks to consented landing sessions by page, language and date. Keep the reporting time zone consistent. |
-| Evaluation | Segment visitors who reach a template, copy an Agent brief, open the public workspace and view a sample order. The guided tour is optional. |
+| Evaluation | Segment visitors who reach a template, copy an Agent brief, open the public workspace and view a sample order. The guided tour is optional. Count `cloud_click` on each supported entry separately from registrations. |
 | Cloud onboarding | Use an open funnel from `sign_up` through `template_installed` to `first_visit_scheduled`. Returning OTP sessions emit `login`. The default workspace comes with registration, so `workspace_created` only measures an additional manual creation. |
 | Repeat use | Compare returning activity with authorized aggregate business evidence in #32. Neither sign-in nor a GA returning browser establishes continued work by a company. |
 

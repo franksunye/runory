@@ -129,6 +129,7 @@ def render_explore(lang):
     repairs = (
         ("solutions/repair-job-management", "Repair job management" if lang == "en" else "维修工单管理"),
         ("templates/repair-work-order", "Work order template" if lang == "en" else "维修工单模板"),
+        ("templates/field-service-report", "Service report template" if lang == "en" else "现场服务报告模板"),
         ("guides/assemble-repair-software-with-ai", "AI setup guide" if lang == "en" else "AI 搭建指南"),
     )
     repair_links = "".join(render_link(lang, path, label) for path, label in repairs)

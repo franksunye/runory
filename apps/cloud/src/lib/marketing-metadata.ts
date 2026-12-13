@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { normalizeLocale, type Locale } from "@/i18n/config";
-import { publicPageLanguages, publicPageUrl } from "@/lib/public-site";
+import { isCloudMarketingMirror, publicPageLanguages, publicPageUrl } from "@/lib/public-site";
 import { publicPageLocales } from "@/lib/public-marketing-routes";
 
 type MarketingMetadataInput = {
@@ -13,12 +13,16 @@ type MarketingMetadataInput = {
 
 export function buildMarketingMetadata({ title, description, path, keywords = [], type = "website" }: MarketingMetadataInput, locale: Locale = "en"): Metadata {
   const locales = publicPageLocales(path);
-  const canonical = publicPageUrl(path, locales.includes(locale) ? locale : locales[0]);
+  const mirror = isCloudMarketingMirror();
+  // The legacy pilot is Cloud-only. Never point a crawler at a missing website URL.
+  const canonical = mirror && path === "/pilot" ? undefined
+    : publicPageUrl(path, locales.includes(locale) ? locale : locales[0]);
   return {
     title,
     description,
     keywords,
-    alternates: { canonical, languages: publicPageLanguages(path) },
+    ...(mirror && { robots: { index: false, follow: true } }),
+    alternates: canonical ? { canonical, languages: publicPageLanguages(path) } : null,
     openGraph: {
       title,
       description,

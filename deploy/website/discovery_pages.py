@@ -2,7 +2,7 @@
 
 from html import escape
 
-from homepage import INSTALL, PREVIEW, REPO
+from homepage import INSTALL, PREVIEW, PREVIEW_COMMIT, REPO
 from repairs import PATHS
 
 
@@ -71,7 +71,7 @@ def pages(lang):
     agent = link("agent", "Agent interface", "智能体接口")
     security = link("security", "Security", "安全说明")
     voice = link("voice", "Voice intake", "语音接单")
-    preview = link(PREVIEW, "Engineering preview on GitHub", "在 GitHub 查看工程预览版")
+    preview = link(PREVIEW, f"GitHub preview · {PREVIEW_COMMIT[:7]}", f"GitHub 工程预览版 · {PREVIEW_COMMIT[:7]}")
     install = link(INSTALL, "Download the installation guide", "下载安装指南")
     source = f"{REPO}/blob/main/docs/"
     mcp = link(source + "mcp-skill-usage.md", "MCP setup and examples", "MCP 配置与示例")
@@ -144,14 +144,15 @@ def pages(lang):
 
     resources = (
         t("Field service templates, guides and articles | Runory", "现场服务模板、指南与文章｜Runory"),
-        t("Find a repair work order template, an AI setup guide, installation documentation and articles on service pilots, agent workflows and architecture.",
-          "查找维修工单模板、AI 搭建指南、安装文档与业务包，按主题阅读现场服务试点、智能体协作和系统架构文章。"),
+        t("Find printable work orders and service reports, an AI setup guide, installation documentation and articles on service pilots, agent workflows and architecture.",
+          "查找可打印的维修工单和现场服务报告、AI 搭建指南、安装文档与业务包，按主题阅读现场服务试点、智能体协作和系统架构文章。"),
         t("Templates, guides and field service articles", "现场服务模板、指南与文章"),
         t("Start with the details you need on a repair order. Then follow a sample job through setup and scheduling, or browse the articles by topic.",
           "先看看一张维修工单要记什么，再跟着示例完成配置和排班。也可以按主题查阅文章。"),
         _section(t("Practical tools", "实用工具"), _grid(
-            (template, t("Review a filled example and copy a brief for an owner working alone or a dispatcher working with a technician.",
-                         "查看已填好的工单示例，按自己上门或调度员派工两种情况，复制相应的任务说明。")),
+            (link(PATHS["hub"], "Field service templates", "现场服务模板"),
+             t("Copy or print a blank work order or service report. Compare the examples for dispatch and handoff.",
+               "复制或打印空白维修工单和服务报告，对照示例了解接单派工与完工交接的填写方法。")),
             (guide, t("Use a sample request to check the setup, assign a technician and verify one appointment with your agent.",
                       "用一条模拟报修需求，让智能体协助检查配置、指派技师并核实预约。")),
             (docs, t("Find the self-hosted release, installation checks and technical references for connecting your agent.",
@@ -213,8 +214,8 @@ def pages(lang):
                "确认对应技师和时段只有一条已确认的预约。如果时段暂定或结果缺失，先检查日历，以免误报或重复安排。")),
         ))
         + _section(t("Check your release first", "先检查所用版本"),
-                   _p(t("The setup guide follows the source version. A downloaded preview may expose a different set of tools. If an action or permission is missing, ask the agent to stop and explain what it found.",
-                        "搭建指南以源码版本为准。下载的工程预览版提供的工具可能有所不同。缺少操作或权限时，让智能体停下并说明原因。"))
+                   _p(t("Use the installation guide that came with your download. The main branch can include additional tools. If an action or permission is missing, ask the agent to stop and explain what it found.",
+                        "请使用随下载版本附带的安装指南。主分支可能包含更多工具。缺少操作或权限时，让智能体停下并说明原因。"))
                    + _actions(mcp, operations, docs)),
     )
 
@@ -232,8 +233,8 @@ def pages(lang):
                    + _list([
                        t("Download the archive and SHA256SUMS from the same release. Verify the archive before extracting it and the included files before installation.",
                          "从同一发布版本下载压缩包和 SHA256SUMS。解压前校验压缩包，安装前校验包内文件。"),
-                       t("Follow the bundled AGENT-INSTALL.md to initialize a fresh instance and check that the owner can sign in.",
-                         "按照包内的 AGENT-INSTALL.md 初始化新实例，确认负责人可以登录。"),
+                       t("Use a new volume. Follow the bundled AGENT-INSTALL.md to initialize the instance and verify owner sign-in.",
+                         "使用全新的数据卷，按照包内的 AGENT-INSTALL.md 初始化实例，确认负责人可以登录。"),
                        t("Check the release scope before trying source examples. This preview is for evaluation with test records only.",
                          "试用源码示例前，核对发布版本支持的范围。此预览版仅供使用测试记录进行评估。"),
                    ])

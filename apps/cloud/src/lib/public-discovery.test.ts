@@ -126,3 +126,65 @@ describe("public discovery and private surfaces", () => {
     expect(text).toContain("single-instance Linux amd64 Docker/Compose");
   });
 });
+
+describe("Runory Cloud copies of public marketing pages", () => {
+  beforeEach(() => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "runory.vercel.app");
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", undefined);
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+  });
+
+  it("uses the website URLs for every localized marketing page without advertising the Cloud copies", async () => {
+    for (const path of PUBLIC_MARKETING_PATHS) {
+      for (const locale of ["en", "zh"] as const) {
+        const metadata = buildMarketingMetadata({ path, title: "Test", description: "Test" }, locale);
+        expect(metadata.robots).toEqual({ index: false, follow: true });
+        if (path === "/pilot") {
+          expect(metadata.alternates).toBeNull();
+          expect(metadata.openGraph?.url).toBeUndefined();
+          continue;
+        }
+        const en = `https://getrunory.com/en${path}/`;
+        const zh = `https://getrunory.com/zh${path}/`;
+        const englishOnly = ["/solutions/waterproofing-repair", "/solutions/repair-job-management",
+          "/templates/repair-work-order", "/guides/assemble-repair-software-with-ai"].includes(path);
+        const canonical = locale === "en" || englishOnly ? en : zh;
+        expect(metadata.alternates).toEqual({ canonical, languages: { en, "zh-CN": zh, "x-default": en } });
+        expect(metadata.openGraph?.url).toBe(canonical);
+      }
+    }
+    expect(sitemap()).toEqual([]);
+    expect(robots()).toEqual({ rules: { userAgent: "*", allow: "/", disallow: expect.arrayContaining(["/api", "/w"]) } });
+    const discovery = await getLlmDiscovery().text();
+    expect(discovery).toContain("https://getrunory.com/en/templates/repair-work-order/");
+    expect(discovery).not.toContain("runory.vercel.app");
+    expect(discovery).toContain("Current preview and matching installation guide: https://getrunory.com/en/docs/");
+    expect(discovery).not.toContain("blob/main/deploy/self-host/AGENT-INSTALL.md");
+  });
+
+  it("keeps locale routing, login and account paths on the application host", () => {
+    const app = "https://runory.vercel.app";
+    const login = middleware(new NextRequest(app + "/login?starter=repair", { headers: { "accept-language": "zh" } }));
+    expect(login.headers.get("location")).toBe(app + "/zh/login?starter=repair");
+    expect(login.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    for (const path of ["/en/login?starter=repair", "/zh/access", "/account", "/w/ws", "/m"]) {
+      const response = middleware(new NextRequest(app + path));
+      expect(response.headers.get("x-middleware-next")).toBe("1");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    }
+  });
+
+  it("requires a production project or explicit application origin, never the implicit fallback", () => {
+    const cloud = { VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "runory.vercel.app" };
+    const explicit = { VERCEL: "1", VERCEL_ENV: "production", NEXT_PUBLIC_APP_URL: "https://runory.vercel.app/" };
+    expect(getPublicSiteOrigin(explicit)).toBe("https://getrunory.com");
+    expect(getPublicSiteOrigin({ ...explicit, VERCEL_PROJECT_PRODUCTION_URL: "other.vercel.app" })).toBe("https://runory.vercel.app");
+    expect(getPublicSiteOrigin({ ...cloud, NEXT_PUBLIC_SITE_URL: "https://public.example" })).toBe("https://public.example");
+    for (const override of [
+      { VERCEL_PROJECT_PRODUCTION_URL: undefined }, { VERCEL_PROJECT_PRODUCTION_URL: "runory.vercel.app.test" },
+      { VERCEL_ENV: "preview" }, { VERCEL: undefined }, { RUNORY_SELF_HOST_CANDIDATE: "1" },
+      { RUNORY_DEMO_ENABLED: "true" }, { PLATFORM_DEPLOYMENT_MODE: "local" }, { RUNORY_ISOLATED_VERIFICATION: "true" },
+    ]) expect(getPublicSiteOrigin({ ...cloud, ...override })).toBe("https://runory.vercel.app");
+  });
+});
