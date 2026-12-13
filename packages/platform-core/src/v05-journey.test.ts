@@ -78,8 +78,15 @@ import {
   publishWorkflowDefinition,
   startWorkflow,
   approvalDecide,
+  claimWorkItem,
+  claimWorkItemHandler,
+  releaseWorkItem,
+  cancelWorkItem,
+  returnWorkItem,
+  completeWorkItem,
 } from "./workflow";
-import { getCommandHistory, type CommandActor } from "./command-runtime";
+import { executeCommand, getCommandHistory, hashInput, type CommandActor } from "./command-runtime";
+import "./system-command-executors/quote";
 import {
   getWorkspaceCommandContractInventory,
   prepareCommandContractEffects,
@@ -91,6 +98,9 @@ import {
   syncPackPermissionGroups,
   getPackPermissionGroups,
   assignPackPermissionGroup,
+  assignBusinessRole,
+  removeBusinessRoleAssignment,
+  getUserPermissionGroups,
 } from "./permission-groups";
 import { createAutomation, runAutomation } from "./automation";
 import { issueInvoiceFromWorkOrder } from "./invoice-commands";
@@ -565,6 +575,17 @@ describe("v0.5 Commercial FSM Journey", () => {
     woVersion = 1;
   });
 
+  it("keeps the quoted customer and contact intact during triage", async () => {
+    for (const change of [{ companyId: "otherCompany" }, { contactId: "otherContact" }]) {
+      await expect(triageWorkOrder(workspaceId, workOrderId, dispatcher, woVersion, change))
+        .rejects.toMatchObject({ code: "GOVERNED_FIELD_REQUIRES_COMMAND" });
+    }
+    expect(await queryOne(
+      `SELECT status, aggregate_version FROM ${businessTable("work_order")} WHERE workspace_id = ? AND id = ?`,
+      [workspaceId, workOrderId],
+    )).toMatchObject({ status: "new", aggregate_version: woVersion });
+  });
+
   // ── Test 9: Triage work order ──
   it("triages the work order", async () => {
     const result = await triageWorkOrder(
@@ -1026,6 +1047,107 @@ describe("v0.5 Contract and Concurrency", () => {
     dispatcher = await resolveActor("persona:dispatcher");
   });
 
+  describe("Sales Quote review claims", () => {
+    const denied = { code: "PERMISSION_DENIED" };
+    async function install() {
+      const ws = await createTestWorkspace("Standalone quote approvals");
+      await installPack(ws, "sales-quote-pack");
+      for (const actor of [salesRep, salesManager, dispatcher]) {
+        await execute(
+          `INSERT INTO ${TABLES.workspaceMemberships}
+           (id,workspace_id,user_id,role,status,created_at,updated_at) VALUES (?,?,?,'member','active',?,?)`,
+          [genId("member"), ws, actor.id, now(), now()],
+        );
+      }
+      await assignBusinessRole(ws, "sales_representative", salesRep.id, "system");
+      const groups = await getPackPermissionGroups(ws, "sales-quote-pack");
+      const manager = groups.find(group => group.groupKey === "sales_manager")!;
+      expect(manager.permissions).not.toContain("workflow.work_item.act");
+      return { ws, manager };
+    }
+    async function review(ws: string, submitter = salesRep) {
+      const quote = await createRecord(ws, "quote", {
+        quote_number: genId("quote"), title: "Independent review", status: "draft", version: 1, currency: "USD",
+      });
+      const submission = await submitForApproval(ws, quote.id, submitter, 1);
+      return submission.workItemIds[0];
+    }
+
+    it("allows assigned managers to claim, release their own reservation, then decide with no generic task powers", async () => {
+      const { ws, manager } = await install();
+      await assignPackPermissionGroup(ws, manager.id, salesManager.id, "system");
+      await assignBusinessRole(ws, "sales_manager", dispatcher.id, "system");
+      const item = await review(ws);
+      await expect(claimWorkItem(ws, item, { ...salesManager, type: "api_key" }, 1)).rejects.toMatchObject(denied);
+      await expect(claimWorkItem(ws, item, salesRep, 1)).rejects.toMatchObject(denied);
+      await expect(claimWorkItem(workspaceId, item, salesManager, 1)).rejects.toMatchObject(denied);
+      await expect(cancelWorkItem(ws, item, salesManager, 1)).rejects.toMatchObject(denied);
+      await expect(returnWorkItem(ws, item, salesManager, null, 1)).rejects.toMatchObject(denied);
+      await expect(completeWorkItem(ws, item, salesManager, 1)).rejects.toMatchObject(denied);
+      const claimed = await claimWorkItem(ws, item, salesManager, 1, "manager-claim");
+      expect(claimed.aggregate).toMatchObject({ status: "active", claimed_by: salesManager.id });
+      await expect(claimWorkItem(ws, item, salesManager, 1, "manager-claim")).resolves.toEqual(claimed);
+      await expect(releaseWorkItem(ws, item, dispatcher, 2)).rejects.toMatchObject(denied);
+      const released = await releaseWorkItem(ws, item, salesManager, 2, "manager-release");
+      expect(released.aggregate).toMatchObject({ status: "ready", claimed_by: null });
+      await expect(releaseWorkItem(ws, item, salesManager, 2, "manager-release")).resolves.toEqual(released);
+      await claimWorkItem(ws, item, dispatcher, 3);
+      const decision = await approvalDecide(ws, item, dispatcher, "approved", null, 4);
+      expect(decision.status).toBe("succeeded");
+      expect(await queryOne(
+        `SELECT q.status FROM ${businessTable("quote")} q JOIN ${TABLES.workItems} i
+           ON i.workspace_id = q.workspace_id AND i.subject_id = q.id WHERE i.workspace_id = ? AND i.id = ?`,
+        [ws, item],
+      )).toEqual({ status: "approved" });
+      expect(await getPackPermissionGroups(ws, "sales-quote-pack")).toContainEqual(manager);
+    });
+
+    it("works with existing direct assignments without reinstallation and excludes custom groups or unrelated steps", async () => {
+      const { ws, manager } = await install();
+      await assignPackPermissionGroup(ws, manager.id, salesManager.id, "system");
+      const item = await review(ws);
+      // Simulate an installed group from before stable business role keys.
+      await execute(`UPDATE ${TABLES.packPermissionGroups} SET business_role_key = NULL WHERE id = ?`, [manager.id]);
+      await syncPackPermissionGroups(ws, "custom-sales", [{
+        key: "sales_manager", label: "Custom manager", permissions: manager.permissions,
+      }]);
+      const [custom] = await getPackPermissionGroups(ws, "custom-sales");
+      await assignPackPermissionGroup(ws, custom.id, dispatcher.id, "system");
+      await expect(claimWorkItem(ws, item, dispatcher, 1)).rejects.toMatchObject(denied);
+      const own = await review(ws, salesManager);
+      await expect(claimWorkItem(ws, own, salesManager, 1)).rejects.toMatchObject(denied);
+      const unrelated = await review(ws);
+      await execute(`UPDATE ${TABLES.workItems} SET step_id = 'other' WHERE id = ?`, [unrelated]);
+      await expect(claimWorkItem(ws, unrelated, salesManager, 1)).rejects.toMatchObject(denied);
+      await execute(`UPDATE ${TABLES.workItems} SET step_id = 'approval', assignee_id = NULL WHERE id = ?`, [unrelated]);
+      await expect(claimWorkItem(ws, unrelated, salesManager, 1)).rejects.toMatchObject(denied);
+      await expect(claimWorkItem(ws, item, salesManager, 1)).resolves.toMatchObject({ newVersion: 2 });
+      expect(await getPackPermissionGroups(ws, "custom-sales")).toEqual([custom]);
+      expect((await getUserPermissionGroups(ws, salesManager.id))[0].permissions).toEqual(manager.permissions);
+    });
+
+    it("rechecks an existing role at commit and denies replay when access is removed", async () => {
+      const { ws } = await install();
+      const item = await review(ws);
+      await assignBusinessRole(ws, "sales_manager", salesManager.id, "system");
+      await expect(executeCommand({
+        commandId: genId("cmd"), workspaceId: ws, commandType: "work_item.claim", aggregateType: "work_item",
+        aggregateId: item, expectedVersion: 1, actor: salesManager, input: { workItemId: item, expectedVersion: 1 }, occurredAt: now(),
+      }, async () => {
+        const prepared = await claimWorkItemHandler(ws, item, salesManager, 1);
+        await removeBusinessRoleAssignment(ws, "sales_manager", salesManager.id);
+        return prepared;
+      })).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+      expect(await getCommandHistory(ws, "work_item", item)).toEqual([]);
+      await expect(claimWorkItem(ws, item, salesManager, 1)).rejects.toMatchObject(denied);
+      await assignBusinessRole(ws, "sales_manager", salesManager.id, "system");
+      await claimWorkItem(ws, item, salesManager, 1, "manager-claim");
+      await removeBusinessRoleAssignment(ws, "sales_manager", salesManager.id);
+      await expect(claimWorkItem(ws, item, salesManager, 1, "manager-claim")).rejects.toMatchObject(denied);
+      await expect(releaseWorkItem(ws, item, salesManager, 2)).rejects.toMatchObject(denied);
+    });
+  });
+
   // ── Test 1: Rejects self-approval ──
   it("rejects self-approval when the assignee attempts to approve", async () => {
     // Create a quote
@@ -1243,6 +1365,94 @@ describe("v0.5 Contract and Concurrency", () => {
       quoteOnlyWorkspace,
       "quote.convert_to_work_order",
     )).rejects.toMatchObject({ code: "COMMAND_CONTRACT_INCOMPLETE" });
+  });
+
+  it("keeps quote command receipts bound to both operation and actor", async () => {
+    const quote = await createRecord(workspaceId, "quote", {
+      quote_number: "Q-KEY-001", title: "Quote tool key", status: "draft", version: 1, currency: "USD",
+    });
+    const actor = { ...salesRep, type: "api_key" as const };
+    const commandId = "cmd-quote-key-001";
+    const saved = await recalculateQuoteCommand(workspaceId, quote.id, actor, 1, commandId);
+    await expect(recalculateQuoteCommand(workspaceId, quote.id, actor, 1, commandId)).resolves.toEqual(saved);
+    // Submit and recalculate have the same payload hash for the same quote.
+    await expect(submitForApproval(workspaceId, quote.id, actor, 1, commandId))
+      .rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    await expect(recalculateQuoteCommand(workspaceId, quote.id, salesRep, 1, commandId))
+      .rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    await expect(recalculateQuoteCommand(workspaceId, quote.id, { ...actor, id: salesManager.id }, 1, commandId))
+      .rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    const submitted = await submitForApproval(workspaceId, quote.id, actor, 2, "cmd-quote-key-002");
+    expect(submitted.aggregate.status).toBe("in_review");
+    expect(submitted.workItemIds).toHaveLength(1);
+  });
+
+  it("binds new and legacy quote receipts to the original expectedVersion", async () => {
+    const draft = await createRecord(workspaceId, "quote", {
+      quote_number: "Q-REPLAY-001", title: "Draft", status: "draft", version: 1, currency: "USD",
+    });
+    const accepted = await createRecord(workspaceId, "quote", {
+      quote_number: "Q-REPLAY-002", title: "Accepted", status: "accepted", version: 1, currency: "USD",
+    });
+    async function checkReplay(
+      quoteId: string, original: number, changed: number,
+      invoke: (version: number, key: string) => Promise<unknown>,
+    ) {
+      const key = genId("cmd");
+      const receipt = await invoke(original, key);
+      const verify = async () => {
+        await expect(invoke(changed, key)).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+        await expect(invoke(original, key)).resolves.toEqual(receipt);
+      };
+      await verify();
+      // Simulate the input hash on receipts committed before version binding.
+      await execute(
+        `UPDATE ${TABLES.commandExecutions} SET input_hash = ? WHERE workspace_id = ? AND command_id = ?`,
+        [hashInput({ quoteId }), workspaceId, key],
+      );
+      await verify();
+    }
+    await checkReplay(draft.id, 1, 2, (v, key) => recalculateQuoteCommand(workspaceId, draft.id, salesRep, v, key));
+    await checkReplay(draft.id, 2, 3, (v, key) => submitForApproval(workspaceId, draft.id, salesRep, v, key));
+    const convert = (v: number, key: string) => convertToWorkOrder(workspaceId, accepted.id, salesManager, v, key);
+    await checkReplay(accepted.id, 1, 2, convert);
+    // A fresh key on the already converted Quote returns v2 without advancing it.
+    await checkReplay(accepted.id, 2, 1, convert);
+  });
+
+  it("does not commit quote effects or receipts if the versioned write affects no rows", async () => {
+    const draft = await createRecord(workspaceId, "quote", {
+      quote_number: "Q-RACE-001", title: "Quote in review", status: "draft", version: 1, currency: "USD",
+    });
+    const accepted = await createRecord(workspaceId, "quote", {
+      quote_number: "Q-RACE-002", title: "Quote for conversion", status: "accepted", version: 1, currency: "USD",
+    });
+    async function expectConflict() {
+      const conflict = { code: "VERSION_CONFLICT" };
+      await expect(recalculateQuoteCommand(workspaceId, draft.id, salesRep, 1)).rejects.toMatchObject(conflict);
+      await expect(submitForApproval(workspaceId, draft.id, salesRep, 1)).rejects.toMatchObject(conflict);
+      await expect(convertToWorkOrder(workspaceId, accepted.id, salesManager, 1)).rejects.toMatchObject(conflict);
+    }
+    // Simulate a failed compare-and-set after a successful optimistic precheck.
+    await execute(`CREATE TRIGGER skip_quote_write BEFORE UPDATE OF aggregate_version ON ${businessTable("quote")}
+                   BEGIN SELECT RAISE(IGNORE); END`);
+    try {
+      await expectConflict();
+    } finally {
+      await execute("DROP TRIGGER skip_quote_write");
+    }
+    // Soft deletion leaves the version unchanged and must still block writes.
+    await execute(
+      `UPDATE ${businessTable("quote")} SET deleted_at = ? WHERE workspace_id = ? AND id IN (?, ?)`,
+      [now(), workspaceId, draft.id, accepted.id],
+    );
+    await expectConflict();
+    expect(await getCommandHistory(workspaceId, "quote", draft.id)).toEqual([]);
+    expect(await getCommandHistory(workspaceId, "quote", accepted.id)).toEqual([]);
+    expect(await queryAll(
+      `SELECT id FROM ${businessTable("work_order")} WHERE workspace_id = ? AND source_id = ?`,
+      [workspaceId, accepted.id],
+    )).toEqual([]);
   });
 
   // ── Test 5: Different input with same commandId is rejected ──

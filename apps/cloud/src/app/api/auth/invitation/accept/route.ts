@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { acceptInvitation } from "@runory/platform-core";
+import { acceptInvitation, runWithDatabaseTransaction } from "@runory/platform-core";
 import { requirePrincipal } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, getOrCreateRequestId } from "@/lib/http";
 
@@ -12,16 +12,14 @@ export async function POST(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get("x-request-id"));
   try {
     const body = (await request.json()) as { token: string };
-    if (!body.token) {
+    if (typeof body?.token !== "string" || !/^[a-f0-9]{64}$/.test(body.token)) {
       return invalidInput("Token is required", requestId);
     }
 
     const principal = await requirePrincipal(request);
 
-    const invitation = await acceptInvitation(
-      body.token,
-      principal.userId,
-      principal.email ?? ""
+    const invitation = await runWithDatabaseTransaction(() =>
+      acceptInvitation(body.token, principal.userId, principal.email ?? "")
     );
 
     return successResponse(

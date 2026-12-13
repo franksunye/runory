@@ -7,7 +7,6 @@ import {
   getRecord,
   resolveWorkspace,
   saveFormAndWaitForCreate,
-  selectField,
   switchPersona,
 } from "./_helpers";
 
@@ -36,7 +35,7 @@ test.describe("G2-S0 CRM foundation", () => {
     });
     await expect(page.locator("#field-title")).toBeVisible();
     await fillField(page, "title", workOrderTitle);
-    await selectField(page, "status", "new");
+    await expect(page.locator("#field-status, #field-scheduled_start, #field-assigned_to")).toHaveCount(0);
     await chooseLookup(page, "company_id", companyName);
     await chooseLookup(page, "contact_id", contactName);
     await chooseLookup(page, "service_site_id", siteName);

@@ -24,7 +24,7 @@ import {
 } from "@runory/platform-core";
 import { formatQuoteAmount as formatMoney, quoteCurrency } from "@/lib/money";
 import { requireWorkspaceContext } from "@/lib/auth";
-import { handleError, forbidden, notFound, invalidInput, getOrCreateRequestId } from "@/lib/http";
+import { handleError, errorResponse, forbidden, notFound, invalidInput, getOrCreateRequestId, successResponse } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -605,8 +605,11 @@ export async function GET(
     const requestedRevision = url.searchParams.get("revision");
 
     // Validate format
-    if (format !== "html" && format !== "pdf") {
-      return invalidInput(`Invalid format '${format}'. Supported values: html, pdf.`, ctx.requestId);
+    if (format === "json" && requestedRevision === null) {
+      return invalidInput("Specify the quote revision for inspection.", ctx.requestId);
+    }
+    if (format !== "html" && format !== "pdf" && format !== "json") {
+      return invalidInput(`Invalid format '${format}'. Supported values: html, pdf, json.`, ctx.requestId);
     }
 
     // ── Load the Quote record (dynamic object, objectKey="quote") ──
@@ -637,10 +640,6 @@ export async function GET(
       }
     }
 
-    // ── Load workspace for provider identity ──
-    const workspace = await getWorkspace(workspaceId);
-    const workspaceName = workspace?.name ?? "Unknown Workspace";
-
     // ── Load quote line items (related records, objectKey="quote_line") ──
     const linesAccess = visibilityScope && await resolveRecordVisibility(workspaceId, "quote_line", visibilityScope);
     // A partial set of rows cannot represent the official total.
@@ -652,31 +651,20 @@ export async function GET(
       [workspaceId, quoteId]
     );
 
-    // ── Load related customer/contact/service site ──
-    const [company, contact, serviceSite] = await Promise.all([
-      safeGetRecord(workspaceId, "company", quote.company_id as string | null, visibilityScope),
-      safeGetRecord(workspaceId, "contact", quote.contact_id as string | null, visibilityScope),
-      safeGetRecord(workspaceId, "service_site", quote.service_site_id as string | null, visibilityScope),
-    ]);
+    // A draft line edit can change the aggregate without changing the revision.
+    // Never emit an old header together with a newly committed set of lines.
+    const current = await getRecord(workspaceId, "quote", quoteId, { visibilityScope });
+    if (!current) return notFound("Quote not found.", ctx.requestId);
+    if (current.aggregate_version !== quote.aggregate_version ||
+        current.revision_number !== quote.revision_number || current.status !== quote.status) {
+      return errorResponse("VERSION_CONFLICT", "Quote changed during inspection. Reload the quote.", 409, ctx.requestId);
+    }
 
     const generatedAt = now();
     const showWatermark = !NON_DRAFT_STATUSES.has(quoteStatus);
 
-    // ── Generate HTML document ──
-    const html = generateQuoteHtml({
-      workspaceName,
-      quote,
-      lines,
-      company,
-      contact,
-      serviceSite,
-      generatedAt,
-      showWatermark,
-      revisionNumber,
-    });
-
     // ── Record audit event ──
-    await writeAuditEvent({
+    const recordGeneration = () => writeAuditEvent({
       workspaceId,
       actorType: ctx.principal?.authMethod === "api_key" ? "api_key" : "user",
       actorId: ctx.principal?.userId ?? "unknown",
@@ -693,6 +681,50 @@ export async function GET(
       },
       requestId: ctx.requestId,
     });
+
+    // Use the same revision, full-line visibility and audit as the print view.
+    // Do not load contact details or render arbitrary HTML for machine readers.
+    if (format === "json") {
+      await recordGeneration();
+      return successResponse({
+        quoteId, revision: revisionNumber, status: quoteStatus, generatedAt,
+        quoteNumber: quote.quote_number, watermark: showWatermark,
+        snapshotHash: quote.snapshot_hash ?? null, currency: quoteCurrency(quote.currency),
+        amountUnit: "major", subtotal: quote.subtotal, discountTotal: quote.discount_total,
+        taxTotal: quote.tax_total, grandTotal: quote.grand_total,
+        lines: lines.map(line => ({
+          description: line.description, quantity: line.quantity, unit: line.unit,
+          unitPrice: line.unit_price, discount: line.discount_amount,
+          tax: line.tax_amount, lineTotal: line.line_total,
+        })),
+      }, 200, ctx.requestId, "private, no-store");
+    }
+
+    // ── Load workspace for provider identity ──
+    const workspace = await getWorkspace(workspaceId);
+    const workspaceName = workspace?.name ?? "Unknown Workspace";
+
+    // ── Load related customer/contact/service site ──
+    const [company, contact, serviceSite] = await Promise.all([
+      safeGetRecord(workspaceId, "company", quote.company_id as string | null, visibilityScope),
+      safeGetRecord(workspaceId, "contact", quote.contact_id as string | null, visibilityScope),
+      safeGetRecord(workspaceId, "service_site", quote.service_site_id as string | null, visibilityScope),
+    ]);
+
+    // ── Generate HTML document ──
+    const html = generateQuoteHtml({
+      workspaceName,
+      quote,
+      lines,
+      company,
+      contact,
+      serviceSite,
+      generatedAt,
+      showWatermark,
+      revisionNumber,
+    });
+
+    await recordGeneration();
 
     // ── Return HTML response ──
     // PDF generation is deferred to v0.5.2 per spec; both html and pdf formats

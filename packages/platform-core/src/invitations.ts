@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { batch, execute, genId, now, queryAll, queryOne } from "./db";
 import { TABLES } from "./contracts";
+import { checkQuota } from "./entitlements";
 import {
   ConflictError,
   NotFoundError,
@@ -71,6 +72,26 @@ export function canTransferOwnership(actorOrgRole: OrganizationRole | null): boo
   return actorOrgRole === "owner";
 }
 
+async function requireMemberCapacity(organizationId: string) {
+  if (!(await checkQuota(organizationId, "members")).allowed) {
+    throw new ConflictError("The organization has reached its team member limit");
+  }
+}
+
+// An inactive membership retains separate business grants. Do not silently
+// reactivate it or send a link that would violate the membership uniqueness rule.
+async function requireNewMember(organizationId: string, email: string) {
+  const member = await queryOne<{ status: string }>(
+    `SELECT om.status FROM ${TABLES.authIdentities} ai
+     JOIN ${TABLES.organizationMemberships} om ON om.user_id = ai.user_id
+     WHERE ai.email_normalized = ? AND om.organization_id = ?`,
+    [email, organizationId]
+  );
+  if (member) throw new ConflictError(member.status === "active"
+    ? "This user is already a member of the organization"
+    : "This user has a previous membership. Review access before restoring it.");
+}
+
 // ── Create Invitation ──
 
 export async function createInvitation(
@@ -104,27 +125,22 @@ export async function createInvitation(
   // Check if this email already has a pending invitation for this org
   const existing = await queryOne<{ id: string; status: string }>(
     `SELECT id, status FROM ${TABLES.organizationInvitations}
-     WHERE organization_id = ? AND email_normalized = ? AND status = 'pending'`,
-    [organizationId, emailNormalized]
+     WHERE organization_id = ? AND email_normalized = ? AND status = 'pending' AND expires_at > ?`,
+    [organizationId, emailNormalized, now()]
   );
   if (existing) {
     throw new ConflictError("A pending invitation already exists for this email");
   }
 
-  // Check if this email is already a member
-  const existingMember = await queryOne<{ id: string }>(
-    `SELECT u.id FROM ${TABLES.users} u
-     JOIN ${TABLES.authIdentities} ai ON ai.user_id = u.id
-     JOIN ${TABLES.organizationMemberships} om ON om.user_id = u.id
-     WHERE ai.email_normalized = ? AND om.organization_id = ? AND om.status = 'active'`,
-    [emailNormalized, organizationId]
-  );
-  if (existingMember) {
-    throw new ConflictError("This user is already a member of the organization");
-  }
+  await requireNewMember(organizationId, emailNormalized);
+
+  await requireMemberCapacity(organizationId);
 
   // Validate workspace grants
   const grants = input.workspaceGrants ?? [];
+  if (new Set(grants.map(g => g.workspaceId)).size !== grants.length) {
+    throw new InvalidInputError("Choose one role per workspace");
+  }
   for (const grant of grants) {
     const ws = await queryOne<{ id: string }>(
       `SELECT id FROM ${TABLES.workspaces} w
@@ -217,7 +233,7 @@ export async function getInvitationById(id: string): Promise<Invitation | null> 
     emailNormalized: row.email_normalized,
     emailDisplay: row.email_display,
     organizationRole: row.organization_role,
-    status: row.status as Invitation["status"],
+    status: row.status === "pending" && row.expires_at <= now() ? "expired" : row.status as Invitation["status"],
     expiresAt: row.expires_at,
     acceptedAt: row.accepted_at,
     revokedAt: row.revoked_at,
@@ -267,7 +283,7 @@ export async function getInvitationByToken(token: string): Promise<Invitation | 
     emailNormalized: row.email_normalized,
     emailDisplay: row.email_display,
     organizationRole: row.organization_role,
-    status: row.status as Invitation["status"],
+    status: row.status === "pending" && row.expires_at <= now() ? "expired" : row.status as Invitation["status"],
     expiresAt: row.expires_at,
     acceptedAt: row.accepted_at,
     revokedAt: row.revoked_at,
@@ -340,7 +356,7 @@ export async function listOrganizationInvitations(
       emailNormalized: row.email_normalized,
       emailDisplay: row.email_display,
       organizationRole: row.organization_role,
-      status: row.status as Invitation["status"],
+      status: row.status === "pending" && row.expires_at <= now() ? "expired" : row.status as Invitation["status"],
       expiresAt: row.expires_at,
       acceptedAt: row.accepted_at,
       revokedAt: row.revoked_at,
@@ -370,6 +386,10 @@ export async function resendInvitation(
   if (existing.status !== "pending") {
     throw new ConflictError("Only pending invitations can be resent");
   }
+
+  await requireNewMember(existing.organizationId, existing.emailNormalized);
+
+  await requireMemberCapacity(existing.organizationId);
 
   // Revoke old invitation
   const ts = now();
@@ -487,11 +507,7 @@ export async function acceptInvitation(
   }
 
   // Check expiry
-  if (new Date(invitation.expiresAt) < new Date()) {
-    await execute(
-      `UPDATE ${TABLES.organizationInvitations} SET status = 'expired', updated_at = ? WHERE id = ?`,
-      [now(), invitation.id]
-    );
+  if (invitation.status !== "pending" || !(Date.parse(invitation.expiresAt) > Date.now())) {
     throw new AuthenticationError("This invitation has expired");
   }
 
@@ -502,12 +518,13 @@ export async function acceptInvitation(
   }
 
   // Check that user isn't already a member
-  const existingMember = await queryOne<{ id: string }>(
-    `SELECT id FROM ${TABLES.organizationMemberships}
-     WHERE organization_id = ? AND user_id = ? AND status = 'active'`,
+  const existingMember = await queryOne<{ id: string; status: string }>(
+    `SELECT id, status FROM ${TABLES.organizationMemberships}
+     WHERE organization_id = ? AND user_id = ?`,
     [invitation.organizationId, acceptingUserId]
   );
   if (existingMember) {
+    if (existingMember.status !== "active") throw new ConflictError("Previous membership requires review");
     // Already a member — mark as accepted to clean up, but don't create duplicate memberships
     await execute(
       `UPDATE ${TABLES.organizationInvitations} SET status = 'accepted', accepted_at = ?, accepted_by = ?, updated_at = ? WHERE id = ?`,
@@ -516,6 +533,8 @@ export async function acceptInvitation(
     return await getInvitationById(invitation.id) as Invitation;
   }
 
+  // Pending invitations do not reserve seats. Check again in the acceptance transaction.
+  await requireMemberCapacity(invitation.organizationId);
   const ts = now();
   const orgMembershipId = genId("orgmem");
 

@@ -7,12 +7,15 @@ import { join } from "node:path";
 import {
   db, createWorkspace, createApiKey, revokeApiKey, queryOne, execute, now, genId,
   TABLES, SESSION_COOKIE_NAME, createCustomView, installPack, _clearAccessCache,
-  businessTable, createRecord, createVisit, triageWorkOrder,
+  getFields, syncPackPermissionGroups,
+  businessTable, createRecord, createVisit, triageWorkOrder, assignBusinessRole, removeBusinessRoleAssignment,
 } from "@runory/platform-core";
 import { requireWorkspaceContext } from "./auth";
 import { PATCH as patchWorkspace, GET as getWorkspaceRoute } from "@/app/api/workspaces/[id]/route";
-import { PUT as putDetail, PATCH as patchDetail, DELETE as deleteDetail } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/[recordId]/route";
-import { POST as createRecordRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/route";
+import { GET as getDetail, PUT as putDetail, PATCH as patchDetail, DELETE as deleteDetail } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/[recordId]/route";
+import { GET as listRecordsRoute, POST as createRecordRoute } from "@/app/api/workspaces/[id]/objects/[objectKey]/records/route";
+import { POST as commandRoute } from "@/app/api/workspaces/[id]/commands/[commandType]/route";
+import { GET as quoteOptions } from "@/app/api/workspaces/[id]/quotes/customer-options/route";
 import { POST as createViewRoute } from "@/app/api/workspaces/[id]/views/route";
 import { POST as readWidgetBatch } from "@/app/api/workspaces/[id]/widgets/batch/route";
 import { POST as submitFormRoute } from "@/app/api/workspaces/[id]/forms/submissions/route";
@@ -145,6 +148,7 @@ describe("API key scope ceiling", () => {
   it("permits read but rejects record, configuration and workspace writes with a read key", async () => {
     const headers = { authorization: `Bearer ${readToken}` };
     expect((await getWorkspaceRoute(request(`/api/workspaces/${workspaceId}`, headers), params(workspaceId))).status).toBe(200);
+    expect((await quoteOptions(request(`/api/workspaces/${workspaceId}/quotes/customer-options?target=contact&filter.primary_company_id=one`, headers), params(workspaceId))).status).toBe(403);
     expect((await patchWorkspace(request(`/api/workspaces/${workspaceId}`, headers, "PATCH", { name: "Forbidden" }), params(workspaceId))).status).toBe(403);
     expect((await createRecordRoute(request(`/api/workspaces/${workspaceId}/objects/company/records`, headers, "POST", { name: "Forbidden" }), { params: Promise.resolve({ id: workspaceId, objectKey: "company" }) })).status).toBe(403);
     expect((await createViewRoute(request(`/api/workspaces/${workspaceId}/views`, headers, "POST", { objectKey: "contact", label: "Forbidden", config: {} }), params(workspaceId))).status).toBe(403);
@@ -442,4 +446,200 @@ describe("Stripe Connect transport/authentication boundary", () => {
       expect((await stripeConnectWebhook(req)).status).toBe(400);
     }
   });
+});
+
+it("limits Sales Quote contacts and sites to options for the chosen customer", async () => {
+  // A demo representative also holds a CRM role. This workspace deliberately has no CRM Pack.
+  const id = (await createWorkspace("Two Pack sales", undefined, {
+    externalId: genId("sales_owner"), displayName: "Sales owner",
+  })).id;
+  await installPack(id, "fsm-pack");
+  await installPack(id, "sales-quote-pack");
+  await execute(`INSERT INTO ${TABLES.workspaceMemberships}
+    (id, workspace_id, user_id, role, status, created_at, updated_at) VALUES (?, ?, ?, 'member', 'active', ?, ?)`,
+    [genId("member"), id, ownerId, now(), now()]);
+  await assignBusinessRole(id, "sales_representative", ownerId, "system");
+  const company = await createRecord(id, "company", { name: "Park" });
+  const contact = await createRecord(id, "contact", {
+    name: "Jordan", primary_company_id: company.id, email: "private@contact.test", notes: "Internal",
+  });
+  const site = await createRecord(id, "service_site", {
+    name: "Shop", company_id: company.id, primary_contact_id: contact.id, address: "Private address", access_notes: "Private",
+  });
+  const path = `/api/workspaces/${id}`;
+  const headers = { cookie: ownerCookie };
+  const list = async (objectKey: string, filters = "") => {
+    const res = await listRecordsRoute(request(`${path}/objects/${objectKey}/records?${filters}`, headers), {
+      params: Promise.resolve({ id, objectKey }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()).data;
+  };
+  expect(await list("company")).toMatchObject([{ id: company.id }]);
+  expect(await list("contact", `filter.primary_company_id=${company.id}`)).toEqual([]);
+  expect(await list("service_site", `filter.company_id=${company.id}`)).toEqual([]);
+  const fields = await getFields(id, "quote");
+  expect(fields.find(f => f.fieldKey === "contact_id")?.validation?.lookupFilters)
+    .toContainEqual({ field: "company_id", targetField: "primary_company_id" });
+  expect(fields.find(f => f.fieldKey === "service_site_id")?.validation?.lookupFilters)
+    .toContainEqual({ field: "company_id", targetField: "company_id" });
+
+  const other = await createRecord(id, "company", { name: "Bank" });
+  const alternate = await createRecord(id, "contact", { name: "Jo", primary_company_id: other.id });
+  const foreign = await createRecord(workspaceId, "company", { name: "Foreign customer" });
+  await createRecord(workspaceId, "contact", { name: "Jordan", primary_company_id: foreign.id });
+  await createRecord(id, "service_site", {
+    name: "Inactive", company_id: company.id, address: "Private address", status: "inactive",
+  });
+  const lookup = (query: string, auth = headers) =>
+    quoteOptions(request(`${path}/quotes/customer-options?${query}`, auth), params(id));
+  const options = async (query: string) => {
+    const res = await lookup(query);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    return (await res.json()).data;
+  };
+  const contacts = (companyId: string) => `target=contact&filter.primary_company_id=${companyId}`;
+  const sites = (companyId: string) => `target=service_site&filter.company_id=${companyId}`;
+  expect(await options(`${contacts(company.id)}&search=jO`)).toEqual([{ id: contact.id, name: "Jordan" }]);
+  expect(await options(sites(company.id))).toEqual([{ id: site.id, name: "Shop" }]);
+  expect(await options(`${sites(company.id)}&filter.primary_contact_id=${contact.id}`)).toEqual([{ id: site.id, name: "Shop" }]);
+  expect(await options(`${contacts(company.id)}&search=private`)).toEqual([]);
+  expect(await options(`${sites(company.id)}&search=private`)).toEqual([]);
+  expect(await options(contacts(other.id))).toEqual([{ id: alternate.id, name: "Jo" }]);
+  expect(await options(`${sites(other.id)}&filter.primary_contact_id=${contact.id}`)).toEqual([]);
+  expect(await options(`${sites(company.id)}&filter.primary_contact_id=${alternate.id}`)).toEqual([]);
+  expect(await options(contacts(foreign.id))).toEqual([]);
+  expect((await lookup("target=contact")).status).toBe(400);
+  expect((await lookup(`target=company&filter.company_id=${company.id}`)).status).toBe(400);
+  expect((await lookup(contacts(company.id), { cookie: outsiderCookie })).status).toBe(403);
+
+  const customer = { company_id: company.id, contact_id: contact.id, service_site_id: site.id };
+  const draft = await createRecordRoute(request(`${path}/objects/quote/records`, headers, "POST", {
+    title: "Repair", currency: "USD", quote_number: "Q-Scope", ...customer,
+  }), { params: Promise.resolve({ id, objectKey: "quote" }) });
+  expect(draft.status).toBe(201);
+  expect(await list("quote")).toMatchObject([{ status: "draft", ...customer }]);
+  const recordId = (await draft.json()).data.id;
+  const detailPath = `${path}/objects/quote/records/${recordId}`;
+  const quoteParams = { params: Promise.resolve({ id, objectKey: "quote", recordId }) };
+  const detail = await getDetail(request(detailPath, headers), quoteParams);
+  expect((await detail.json()).data).toMatchObject({ ...customer, contact_id_display: "Jordan", service_site_id_display: "Shop" });
+  expect((await putDetail(request(detailPath, headers, "PUT", { company_id: other.id }), quoteParams)).status).toBe(400);
+  expect((await putDetail(request(detailPath, headers, "PUT", { contact_id: alternate.id }), quoteParams)).status).toBe(400);
+  expect(await list("contact")).toEqual([]);
+  expect(await list("service_site")).toEqual([]);
+  for (const [objectKey, recordId] of [["contact", contact.id], ["service_site", site.id]]) {
+    const detail = await getDetail(request(`${path}/objects/${objectKey}/records/${recordId}`, headers), {
+      params: Promise.resolve({ id, objectKey, recordId }),
+    });
+    expect(detail.status).toBe(404);
+  }
+  await execute(`UPDATE ${businessTable("contact")} SET deleted_at=? WHERE id=? AND workspace_id=?`, [now(), contact.id, id]);
+  expect(await options(contacts(company.id))).toEqual([]);
+  expect(await options(`${sites(company.id)}&filter.primary_contact_id=${contact.id}`)).toEqual([]);
+
+  await execute(`UPDATE ${businessTable("company")} SET deleted_at=? WHERE id=? AND workspace_id=?`, [now(), company.id, id]);
+  expect(await options(sites(company.id))).toEqual([]);
+  await removeBusinessRoleAssignment(id, "sales_representative", ownerId);
+  await syncPackPermissionGroups(id, "test-policy", [{
+    key: "reader", label: "Reader", permissions: ["quote.read"], businessRole: { key: "reader", label: "Reader" },
+  }]);
+  await assignBusinessRole(id, "reader", ownerId, "system");
+  expect((await putDetail(request(detailPath, headers, "PUT", { title: "No access" }), quoteParams)).status).toBe(403);
+  expect((await deleteDetail(request(detailPath, headers, "DELETE"), quoteParams)).status).toBe(403);
+  expect((await lookup(contacts(other.id))).status).toBe(403);
+  expect((await lookup(sites(company.id))).status).toBe(403);
+});
+
+it("reserves quote lifecycle, totals, decisions and conversion provenance for commands", async () => {
+  const id = (await createWorkspace("Quote integrity", undefined, {
+    externalId: (await queryOne<{external_id: string}>(`SELECT external_id FROM ${TABLES.users} WHERE id=?`, [ownerId]))!.external_id,
+    displayName: "Owner",
+  })).id;
+  await installPack(id, "fsm-pack");
+  await installPack(id, "sales-quote-pack");
+  const write = (objectKey: string, data: Record<string, unknown>) => createRecordRoute(
+    request(`/api/workspaces/${id}/objects/${objectKey}/records`, { cookie: ownerCookie }, "POST", data),
+    { params: Promise.resolve({ id, objectKey }) },
+  );
+  const change = (objectKey: string, recordId: string, method: "PUT" | "PATCH" | "DELETE", data: Record<string, unknown>) =>
+    ({ PUT: putDetail, PATCH: patchDetail, DELETE: deleteDetail })[method](
+      request(`/api/workspaces/${id}/objects/${objectKey}/records/${recordId}`, { cookie: ownerCookie }, method, data),
+      { params: Promise.resolve({ id, objectKey, recordId }) },
+    );
+  const form = { quote_number: "Q-Guard", title: "New AC", currency: "USD", status: "draft", version: "1",
+    work_order_id: "", subtotal: "", tax_total: "", discount_total: "", grand_total: "" };
+  for (const unsafe of [
+    { status: "accepted" }, { status: "converted" }, { version: "2" }, { accepted_at: now() },
+    { approved_at: now() }, { snapshot_hash: "fake" }, { aggregate_version: 10 }, { grand_total: 125 },
+    { work_order_id: "unrelated" }, { previous_version_id: "other" }, { root_quote_id: "previous" },
+  ]) {
+    const res = await write("quote", { ...form, ...unsafe });
+    expect(res.status, JSON.stringify(unsafe)).toBe(409);
+    expect((await res.json()).error.code).toBe("GOVERNED_FIELD_REQUIRES_COMMAND");
+  }
+  for (const unsafe of [
+    { source_type: "quote", source_id: "bad" }, { source_id: "bad" }, { source_snapshot_hash: "bad" },
+    { status: "completed" }, { assigned_to: "bad" }, { scheduled_start: now() },
+  ]) {
+    expect((await write("work_order", { title: "Manual", ...unsafe })).status, JSON.stringify(unsafe)).toBe(409);
+  }
+  expect((await write("work_order", { title: "Manual", status: "new", assigned_to: "", scheduled_start: "", completed_at: "" })).status).toBe(201);
+
+  const draft = await write("quote", form);
+  expect(draft.status).toBe(201);
+  const quoteId = (await draft.json()).data.id;
+  expect((await change("quote", quoteId, "PATCH", { action: "restore" })).status).toBe(404);
+  const update = await change("quote", quoteId, "PUT", { title: "Revised", version: 1, work_order_id: "" });
+  expect(update.status).toBe(200);
+  expect((await update.json()).data).toMatchObject({ title: "Revised", status: "draft", aggregate_version: 2 });
+  for (const unsafe of [{ work_order_id: "other" }, { version: 2 }, { return_reason: "fake" }, { grand_total: 12 }]) {
+    expect((await change("quote", quoteId, "PUT", unsafe)).status).toBe(409);
+  }
+  expect((await change("quote", quoteId, "DELETE", {})).status).toBe(200);
+  expect((await change("quote", quoteId, "PATCH", { action: "restore" })).status).toBe(200);
+  const accepted = await createRecord(id, "quote", { ...form, quote_number: "Q-Accepted", status: "accepted" });
+  expect((await change("quote", accepted.id, "PUT", { company_id: "other" })).status).toBe(409);
+  expect((await change("quote", accepted.id, "PUT", { title: "Changed" })).status).toBe(409);
+  expect((await change("quote", accepted.id, "DELETE", {})).status).toBe(409);
+  expect((await change("quote", accepted.id, "PATCH", { action: "restore" })).status).toBe(409);
+  const converted = await createRecord(id, "work_order", { title: "Installed", source_type: "quote", source_id: accepted.id });
+  expect((await change("work_order", converted.id, "PUT", { company_id: "other" })).status).toBe(409);
+  expect((await change("work_order", converted.id, "DELETE", {})).status).toBe(409);
+  expect((await change("work_order", converted.id, "PUT", {
+    notes: "Check access", contact_id: "", service_site_id: "", assigned_to: "", scheduled_start: "", scheduled_end: "",
+  })).status).toBe(200);
+
+  const command = (commandType: string, body: Record<string, unknown>, key = genId("cmd")) =>
+    commandRoute(request(`/api/workspaces/${id}/commands/${commandType}`, { cookie: ownerCookie, "idempotency-key": key }, "POST", body),
+      { params: Promise.resolve({ id, commandType }) });
+  const foreign = await createRecord(workspaceId, "company", { name: "Other customer" });
+  const company = await createRecord(id, "company", { name: "Workshop" });
+  const contact = await createRecord(id, "contact", { name: "Casey", primary_company_id: company.id });
+  const site = await createRecord(id, "service_site", { name: "Depot", address: "123", company_id: company.id });
+  const refs = { company_id: company.id, contact_id: contact.id, service_site_id: site.id };
+  expect((await write("quote", { ...form, ...refs, company_id: foreign.id })).status).toBe(400);
+  expect((await command("quote.create_draft", { companyId: foreign.id, contactId: contact.id })).status).toBe(400);
+  for (const [status, action] of [["draft", "quote.submit_for_approval"], ["accepted", "quote.convert_to_work_order"]]) {
+    const imported = await createRecord(id, "quote", { title: "Invalid import", quote_number: genId("q"), company_id: foreign.id, status });
+    expect((await command(action, { aggregateId: imported.id, expectedVersion: 1 })).status).toBe(400);
+  }
+  // A legitimate older quote may have a contact even though the site has no primary contact.
+  const createKey = genId("draft");
+  const input = { companyId: company.id, contactId: contact.id, title: "New draft" };
+  const created = await command("quote.create_draft", input, createKey);
+  expect(created.status).toBe(200);
+  const historical = await createRecord(id, "quote", { ...refs, title: "Accepted", quote_number: "Q-History", status: "accepted" });
+  const convertKey = genId("convert");
+  const convert = () => command("quote.convert_to_work_order", { aggregateId: historical.id, expectedVersion: 1 }, convertKey);
+  const conversion = await convert();
+  expect(conversion.status).toBe(200);
+  const orderId = (await conversion.json()).data.aggregate.work_order_id;
+  expect(await queryOne(`SELECT company_id, contact_id, service_site_id FROM ${businessTable("work_order")} WHERE workspace_id=? AND id=?`, [id, orderId])).toMatchObject(refs);
+  await execute(`UPDATE ${businessTable("contact")} SET deleted_at=? WHERE workspace_id=? AND id=?`, [now(), id, contact.id]);
+  expect((await (await convert()).json()).data.aggregate.work_order_id).toBe(orderId);
+  const replay = await command("quote.create_draft", input, createKey);
+  expect((await replay.json()).data.aggregate.id).toBe((await created.json()).data.aggregate.id);
+  expect((await command("quote.create_draft", { ...input, title: "Changed" }, createKey)).status).toBe(409);
 });

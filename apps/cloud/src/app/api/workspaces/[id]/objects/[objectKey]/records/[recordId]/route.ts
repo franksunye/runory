@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import {
   getRecord,
+  InvalidInputError,
   getGovernedPaymentRecord,
   requireBusinessPermission,
   updateRecord,
@@ -23,6 +24,7 @@ import { requireWorkspaceContext } from "@/lib/auth";
 import { successResponse, handleError, invalidInput, notFound, errorResponse, getOrCreateRequestId } from "@/lib/http";
 import { enrichUserReferences, listUserReferenceFieldKeys } from "@/lib/identity";
 import { enrichDemoTechnicianPortraits } from "@/lib/demo-technician-portraits";
+import { quoteLineParent, quotePartyLabels, withCommercialWrite } from "@/lib/quote-record-policy";
 import { voiceIntakeWriteRestriction } from "@/lib/voice-intake-write-policy";
 
 export const dynamic = "force-dynamic";
@@ -97,6 +99,14 @@ export async function GET(
     if (!record) {
       return notFound(`Record ${recordId} not found`, ctx.requestId);
     }
+    if (objectKey === "quote") {
+      try {
+        Object.assign(record, await quotePartyLabels(ctx, workspaceId, record));
+      } catch (error) {
+        // Historical quotes remain readable after a related customer is removed.
+        if (!(error instanceof InvalidInputError)) throw error;
+      }
+    }
     const userFieldKeys = await listUserReferenceFieldKeys(workspaceId, objectKey);
     const [enrichedRecord] = await enrichUserReferences([record], userFieldKeys);
     const [presentedRecord] = await enrichDemoTechnicianPortraits(workspaceId, objectKey, [enrichedRecord]);
@@ -127,6 +137,7 @@ export async function PUT(
       );
     }
     const data = await request.json() as Record<string, unknown>;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return invalidInput("Record data must be an object", ctx.requestId);
 
     // ── Guard: managed lifecycle fields require a named command (v0.5.1 P0) ──
     // Generic record CRUD MUST NOT directly change managed lifecycle fields such
@@ -168,7 +179,7 @@ export async function PUT(
       if (data.quote_id !== undefined && data.quote_id !== quoteId) {
         return invalidInput("Moving a Quote Line between Quotes is not supported; remove and add it atomically instead.", ctx.requestId);
       }
-      const quote = await getRecord(workspaceId, "quote", quoteId);
+      const quote = await quoteLineParent(ctx, workspaceId, quoteId, "quote_line.update");
       if (!quote) return notFound(`Quote ${quoteId} not found`, ctx.requestId);
       if (typeof quote.aggregate_version !== "number") {
         return invalidInput(`Quote ${quoteId} has no aggregate_version`, ctx.requestId);
@@ -185,7 +196,8 @@ export async function PUT(
       return successResponse(result.aggregate.line, 200, ctx.requestId);
     }
 
-    const record = await updateRecord(workspaceId, objectKey, recordId, data);
+    const record = await withCommercialWrite(ctx, workspaceId, objectKey, recordId, before, data,
+      () => updateRecord(workspaceId, objectKey, recordId, data));
     if (!record) {
       return notFound(`Record ${recordId} not found`, ctx.requestId);
     }
@@ -242,7 +254,7 @@ export async function DELETE(
       if (typeof quoteId !== "string" || !quoteId) {
         return invalidInput(`Quote Line ${recordId} has no quote_id`, ctx.requestId);
       }
-      const quote = await getRecord(workspaceId, "quote", quoteId);
+      const quote = await quoteLineParent(ctx, workspaceId, quoteId, "quote_line.delete");
       if (!quote) return notFound(`Quote ${quoteId} not found`, ctx.requestId);
       if (typeof quote.aggregate_version !== "number") {
         return invalidInput(`Quote ${quoteId} has no aggregate_version`, ctx.requestId);
@@ -259,10 +271,8 @@ export async function DELETE(
       return successResponse({ deleted: true, hard }, 200, ctx.requestId);
     }
 
-    const deleted = await deleteRecord(workspaceId, objectKey, recordId, {
-      hard,
-      deletedBy: ctx.principal?.userId ?? "unknown",
-    });
+    const deleted = await withCommercialWrite(ctx, workspaceId, objectKey, recordId, before, undefined,
+      () => deleteRecord(workspaceId, objectKey, recordId, { hard, deletedBy: ctx.principal?.userId ?? "unknown" }));
     if (!deleted) {
       return notFound(`Record ${recordId} not found`, ctx.requestId);
     }
@@ -322,7 +332,7 @@ export async function PATCH(
         if (typeof quoteId !== "string" || !quoteId) {
           return invalidInput(`Quote Line ${recordId} has no quote_id`, ctx.requestId);
         }
-        const quote = await getRecord(workspaceId, "quote", quoteId);
+        const quote = await quoteLineParent(ctx, workspaceId, quoteId, "quote_line.create");
         if (!quote) return notFound(`Quote ${quoteId} not found`, ctx.requestId);
         if (typeof quote.aggregate_version !== "number") {
           return invalidInput(`Quote ${quoteId} has no aggregate_version`, ctx.requestId);
@@ -338,7 +348,8 @@ export async function PATCH(
         return successResponse({ restored: true }, 200, ctx.requestId);
       }
 
-      const restored = await restoreRecord(workspaceId, objectKey, recordId);
+      const restored = await withCommercialWrite(ctx, workspaceId, objectKey, recordId, before, undefined,
+        () => restoreRecord(workspaceId, objectKey, recordId));
       if (!restored) {
         return notFound(`Record ${recordId} not found or not deleted`, ctx.requestId);
       }

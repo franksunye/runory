@@ -82,6 +82,12 @@ async function readQuote(workspaceId: string, quoteId: string): Promise<QuoteRec
   return row;
 }
 
+// A soft delete can race the version check without incrementing the version.
+// readQuote selects all columns, including deleted_at on tables that support it.
+function liveQuoteGuard(quote: QuoteRecord): string {
+  return "deleted_at" in quote ? " AND deleted_at IS NULL" : "";
+}
+
 export interface QuoteLineRecord {
   [key: string]: unknown;
   id: string;
@@ -524,7 +530,7 @@ export async function submitForApproval(
       aggregateId: quoteId,
       expectedVersion,
       actor,
-      input: { quoteId },
+      input: { quoteId, expectedVersion },
       occurredAt: now(),
     },
     async (envelope) => {
@@ -550,12 +556,13 @@ export async function submitForApproval(
       const ts = now();
       const newVersion = quote.aggregate_version + 1;
 
-      const statements: Array<{ sql: string; args?: unknown[] }> = [
+      const statements: BatchStatement[] = [
         {
           sql: `UPDATE ${businessTable("quote")}
                 SET status = 'in_review', snapshot_hash = ?, aggregate_version = ?, updated_at = ?
-                WHERE workspace_id = ? AND id = ?`,
-          args: [snapshotHash, newVersion, ts, workspaceId, quoteId],
+                WHERE workspace_id = ? AND id = ? AND aggregate_version = ? AND status = 'draft'${liveQuoteGuard(quote)}`,
+          args: [snapshotHash, newVersion, ts, workspaceId, quoteId, expectedVersion],
+          expectedRowsAffected: 1,
         },
       ];
 
@@ -592,7 +599,8 @@ export async function submitForApproval(
           },
         },
       } as CommandHandlerResult<QuoteRecord>;
-    }
+    },
+    { input: { quoteId }, matches: stored => stored.newVersion === expectedVersion + 1 },
   );
 }
 
@@ -1205,7 +1213,7 @@ export async function recalculateQuoteCommand(
       aggregateId: quoteId,
       expectedVersion,
       actor,
-      input: { quoteId },
+      input: { quoteId, expectedVersion },
       occurredAt: now(),
     },
     async (envelope) => {
@@ -1233,8 +1241,9 @@ export async function recalculateQuoteCommand(
         statements: [{
           sql: `UPDATE ${businessTable("quote")}
                 SET aggregate_version = ?, updated_at = ?
-                WHERE workspace_id = ? AND id = ?`,
-          args: [newVersion, ts, workspaceId, quoteId],
+                WHERE workspace_id = ? AND id = ? AND aggregate_version = ? AND status = 'draft'${liveQuoteGuard(quote)}`,
+          args: [newVersion, ts, workspaceId, quoteId, expectedVersion],
+          expectedRowsAffected: 1,
         }],
         events: [{
           aggregateType: "quote",
@@ -1262,7 +1271,8 @@ export async function recalculateQuoteCommand(
           "quote.persist_calculation": { ...totals, lineTotals },
         },
       } as CommandHandlerResult<QuoteRecord>;
-    }
+    },
+    { input: { quoteId }, matches: stored => stored.newVersion === expectedVersion + 1 },
   );
 }
 
@@ -1412,7 +1422,7 @@ export async function convertToWorkOrder(
       aggregateId: quoteId,
       expectedVersion,
       actor,
-      input: { quoteId },
+      input: { quoteId, expectedVersion },
       occurredAt: now(),
     },
     async () => {
@@ -1478,13 +1488,14 @@ export async function convertToWorkOrder(
       );
       const snapshotHash = computeSnapshotHash(quote, lines);
 
-      const statements: Array<{ sql: string; args?: unknown[] }> = [
+      const statements: BatchStatement[] = [
         // Transition quote status to "converted" and link work order
         {
           sql: `UPDATE ${businessTable("quote")}
                 SET status = 'converted', work_order_id = ?, aggregate_version = ?, updated_at = ?
-                WHERE workspace_id = ? AND id = ?`,
-          args: [woId, quote.aggregate_version + 1, ts, workspaceId, quoteId],
+                WHERE workspace_id = ? AND id = ? AND aggregate_version = ? AND status = 'accepted'${liveQuoteGuard(quote)}`,
+          args: [woId, quote.aggregate_version + 1, ts, workspaceId, quoteId, expectedVersion],
+          expectedRowsAffected: 1,
         },
       ];
 
@@ -1521,7 +1532,23 @@ export async function convertToWorkOrder(
           },
         },
       } as CommandHandlerResult<QuoteRecord>;
-    }
+    },
+    {
+      input: { quoteId },
+      async matches(stored) {
+        // Older receipts did not bind the input version. Only an initial
+        // conversion advances it. The paired event identifies no-op conversions.
+        if (!stored.eventIds?.[0]) return false;
+        const event = await queryOne<{ payload_json: string }>(
+          `SELECT payload_json FROM ${TABLES.domainEvents}
+           WHERE workspace_id = ? AND aggregate_id = ? AND event_type = 'quote.converted_to_work_order' AND id = ?`,
+          [workspaceId, quoteId, stored.eventIds[0]],
+        );
+        if (!event) return false;
+        const { alreadyConverted } = JSON.parse(event.payload_json);
+        return stored.newVersion === expectedVersion + (alreadyConverted === true ? 0 : 1);
+      },
+    },
   );
 }
 

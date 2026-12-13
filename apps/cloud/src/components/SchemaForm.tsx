@@ -29,6 +29,8 @@ interface SchemaFormProps {
   /** Fields supplied by the surrounding record context. They remain part of
    *  submitted data but are not rendered as redundant selectors. */
   hiddenFields?: string[];
+  /** Server-managed fields excluded from rendering, validation and submission. */
+  excludedFields?: string[];
   /** Additional command actions to render alongside submit/cancel.
    *  These are typically business commands (e.g., submit_for_approval) that
    *  are not part of the view config but are available for this record. */
@@ -54,11 +56,15 @@ export default function SchemaForm({
   workspaceId,
   readOnlyFields = {},
   hiddenFields = [],
+  excludedFields = [],
   commandActions = [],
 }: SchemaFormProps) {
   const { t } = useI18n();
   const fieldMap = new Map(fields.map((f) => [f.fieldKey, f]));
-  const sections: FormSection[] = viewConfig?.sections ?? [];
+  const excluded = new Set(excludedFields);
+  const sections: FormSection[] = (viewConfig?.sections ?? []).map(section => ({
+    ...section, fields: section.fields.filter(item => !excluded.has(item.field)),
+  })).filter(section => section.fields.length > 0);
   const hiddenFieldSet = new Set(hiddenFields);
 
   const [values, setValues] = useState<RecordData>(() => {

@@ -1,11 +1,12 @@
 "use client";
 
 import { fetchWithMilestone } from "@/lib/cloud-measurement-client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Mail, ShieldCheck, Sparkles } from "lucide-react";
 import { MarketingHeader } from "@/components/marketing-header";
 import { useI18n } from "@/i18n/locale-provider";
+import ReviewInvitation from "@/components/access/ReviewInvitation";
 import { apiFetch } from "@/lib/api-fetch";
 import { resumeFieldLogin } from "@/lib/field-login";
 import { confirmDeviceDraftSignIn } from "@/lib/mobile-device-draft";
@@ -31,16 +32,32 @@ export default function LoginPage() {
   const [operatorDelivery, setOperatorDelivery] = useState(false);
   const [verifying, setVerifying] = useState(false);
 
-  // In dev mode with an existing persona/session, redirect to landing page
-  // which shows workspace navigation.
+  const invite = useRef<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [joining, setJoining] = useState(false);
+  const [revision, setRevision] = useState(0);
+
   useEffect(() => {
-    apiFetch<{ success: boolean; data?: { authenticated: boolean } }>("/api/auth/me", { cache: "no-store" })
+    // Keep the one-time token in memory only, including across OTP entry.
+    function readInvite() {
+      if (!window.location.hash.startsWith("#invite=")) return;
+      invite.current = window.location.hash.match(/^#invite=([a-f0-9]{64})$/)?.[1] ?? null;
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      setJoining(Boolean(invite.current));
+      setRevision(previous => previous + 1);
+    }
+    readInvite();
+    window.addEventListener("hashchange", readInvite);
+    let active = true;
+    apiFetch<{ success: boolean; data?: { authenticated: boolean; principal: { email: string } } }>("/api/auth/me", { cache: "no-store" })
       .then((j) => {
-        if (j.success && j.data?.authenticated === true) {
+        if (active && j.success && j.data?.authenticated === true) {
+          if (invite.current) return setInviteEmail(j.data.principal.email);
           router.replace(fieldStart() ? resumeFieldLogin(window.location.hash) : repairStart() ? "/dashboard?starter=repair" : `/${locale}`);
         }
       })
       .catch(() => {});
+    return () => { active = false; window.removeEventListener("hashchange", readInvite); };
   }, [router, locale]);
 
   const handleRequestOtp = async (event: React.FormEvent) => {
@@ -86,6 +103,7 @@ export default function LoginPage() {
       if (json.success) {
         // Redirect to dashboard or onboarding
         confirmDeviceDraftSignIn(json.data.principal.userId);
+        if (invite.current) return setInviteEmail(json.data.principal.email);
         router.push(fieldStart() ? resumeFieldLogin(window.location.hash) : repairStart() ? "/dashboard?starter=repair" : "/dashboard");
         router.refresh();
       } else {
@@ -98,10 +116,20 @@ export default function LoginPage() {
     }
   };
 
+  if (invite.current && inviteEmail) {
+    return <ReviewInvitation key={revision} email={inviteEmail} token={invite.current} zh={locale === "zh"} onSwitch={() => {
+      setEmail("");
+      setCode("");
+      setSent(false);
+      setDevCode(null);
+      setInviteEmail("");
+    }} />;
+  }
+
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#f7f8fc]">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_8%,rgba(86,100,245,.15),transparent_30%),radial-gradient(circle_at_90%_82%,rgba(22,166,106,.1),transparent_28%)]" />
-      <MarketingHeader />
+      {!joining && <MarketingHeader />}
 
       <section className="relative mx-auto flex max-w-md flex-col items-center px-6 pb-20 pt-10 lg:pt-20">
         <div className="w-full">
@@ -115,8 +143,9 @@ export default function LoginPage() {
                 ? (operatorDelivery
                   ? (locale === "zh" ? "请在有权限的部署主机终端领取验证码。" : "Retrieve your code from the authorized deployment host.")
                   : `${t("login.codeSubtitle")} ${email}`)
-                : t("login.subtitle")}
+                : joining ? (locale === "zh" ? "使用收到邀请的邮箱登录，查看并确认加入团队。" : "Sign in with the invited email address to review your team invitation.") : t("login.subtitle")}
             </p>
+            {joining && <p className="mt-2 text-xs text-slate-500">{locale === "zh" ? "如果刷新了页面，请重新打开最新的邀请链接。" : "If you reload, reopen the newest invitation link."}</p>}
           </div>
 
           {error && (

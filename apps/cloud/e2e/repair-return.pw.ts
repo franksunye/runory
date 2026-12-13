@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   chooseLookup, clickAndAwaitPost, createCustomerParties, expectRecordStatus,
-  fillField, getRecord, saveFormAndWaitForCreate, selectField, uniqueDispatchWindow, type WorkspaceContext,
+  fillField, getRecord, saveFormAndWaitForCreate, uniqueDispatchWindow, type WorkspaceContext,
 } from "./_helpers";
 
 // Opt-in local production build. Start Next on 127.0.0.1:3210 with the
@@ -105,7 +105,7 @@ test("a new owner books a repair, signs out and finds the same visit after email
     await page.goto(`/w/${slug}/work-orders/new`);
     await fillField(page, "title", title);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-    await selectField(page, "status", "new");
+    await expect(page.locator("#field-status, #field-scheduled_start, #field-assigned_to")).toHaveCount(0);
     await chooseLookup(page, "company_id", companyName);
     await chooseLookup(page, "contact_id", contactName);
     await chooseLookup(page, "service_site_id", siteName);

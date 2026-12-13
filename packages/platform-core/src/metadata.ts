@@ -1069,12 +1069,15 @@ export async function getRecords(
         displayFieldCache.set(targetObject, displayField);
       }
 
-      // Batch-query the target table for display values
+      // A stale or imported reference must not expose another workspace's label
+      // or revive a soft-deleted target. Keep the existing unresolved ID fallback.
       const targetTable = businessTable(targetObject);
+      const targetDelete = await checkSoftDeleteColumns(targetTable);
       const placeholders = uniqueIds.map(() => "?").join(", ");
       const displayRows = await queryAll<{ id: string; display: string | null }>(
-        `SELECT id, ${validateIdentifier(displayField)} AS display FROM ${targetTable} WHERE id IN (${placeholders})`,
-        uniqueIds
+        `SELECT id, ${validateIdentifier(displayField)} AS display FROM ${targetTable}
+         WHERE workspace_id = ? AND id IN (${placeholders})${targetDelete.deletedAt ? " AND deleted_at IS NULL" : ""}`,
+        [workspaceId, ...uniqueIds]
       );
 
       // Build ID → display label map

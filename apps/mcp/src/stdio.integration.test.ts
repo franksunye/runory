@@ -52,18 +52,20 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     await client.connect(transport, { timeout: 5_000 });
     childPid = transport.pid;
     expect(childPid).toBeGreaterThan(0);
-    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.9.0" });
+    expect(client.getServerVersion()).toMatchObject({ name: "runory-cloud", version: "0.10.0" });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
     const { tools } = await client.listTools({}, { timeout: 5_000 });
-    expect(tools).toHaveLength(32);
+    expect(tools).toHaveLength(38);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
       "workspace.list", "workspace.inspect", "pack.install", "extension.plan",
       "extension.preview", "extension.apply", "extension.rollback", "audit.search",
       "record.create", "record.list", "record.update", "record.delete",
       "workspace.capabilities", "record.commands",
       "starter.plan", "starter.readiness", "starter.apply", "technician.create_dispatchable", "technician.configure_dispatch",
-  "work_order.triage", "work_order.create_visit",
+      "work_order.triage", "work_order.create_visit",
+      "quote.next_step", "quote.recalculate", "quote.submit_for_approval", "quote.convert_to_work_order",
+      "quote.inspect_document", "invoice.inspect",
     ]));
 
     const validator = new AjvJsonSchemaValidator();
@@ -78,6 +80,14 @@ it("initializes the actual stdio server and exposes usable Zod-generated tool sc
     expect(accepts("work_order.triage", { ...command, idempotencyKey: "bad\nheader" })).toBe(false);
     expect(accepts("work_order.create_visit", command)).toBe(false);
     expect(accepts("work_order.create_visit", { ...command, technicianId: "tech-1", scheduledStart: "2026-12-15T10:00:00+08:00", scheduledEnd: "2026-12-15T11:00:00+08:00" })).toBe(true);
+    const quote = { quoteId: "q-1", expectedVersion: 3, idempotencyKey: "quote-submit-1" };
+    for (const name of ["quote.recalculate", "quote.submit_for_approval", "quote.convert_to_work_order"]) {
+      expect(accepts(name, quote)).toBe(true);
+      expect(accepts(name, { ...quote, expectedVersion: -1 })).toBe(false);
+      expect(accepts(name, { ...quote, idempotencyKey: "bad\nheader" })).toBe(false);
+      expect(accepts(name, { quoteId: "q-1" })).toBe(false);
+    }
+    expect(accepts("quote.next_step", { quoteId: "q-1" })).toBe(true);
     expect(accepts("workspace.capabilities", {})).toBe(true);
     expect(accepts("record.commands", { objectKey: "work_order", recordId: "job-1" })).toBe(true);
     expect(accepts("record.commands", { objectKey: "work_order" })).toBe(false);

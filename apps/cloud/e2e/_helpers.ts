@@ -79,6 +79,15 @@ export async function saveFormAndWaitForCreate(page: Page, objectKey: string) {
   ).toBeTruthy();
   const id = body.data?.id ?? body.id;
   expect(id, `${objectKey} create returns id`).toBeTruthy();
+  if (objectKey === "quote" || objectKey === "work_order") {
+    const url = new URL(response.url());
+    url.pathname += "/" + encodeURIComponent(id);
+    const saved = await page.request.get(url.toString());
+    expect(saved.ok()).toBe(true);
+    const record = (await saved.json()).data;
+    expect(record.status).toBe(objectKey === "quote" ? "draft" : "new");
+    if (objectKey === "quote") expect(Number(record.version)).toBe(1);
+  }
   return String(id);
 }
 
@@ -502,8 +511,8 @@ export async function createConvertedWorkOrder(
   await expect(page.locator("#field-title")).toBeVisible();
   await fillField(page, "quote_number", quoteNumber);
   await fillField(page, "title", quoteTitle);
-  await selectField(page, "status", "draft");
-  await fillField(page, "version", "1");
+  await expect(page.locator("#field-status, #field-work_order_id, #field-grand_total")).toHaveCount(0);
+  await expect(page.locator("#field-version")).toHaveCount(0);
   await fillField(page, "currency", "USD");
   await chooseLookup(page, "company_id", companyName);
   await chooseLookup(page, "contact_id", contactName);

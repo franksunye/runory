@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import useSWR from "swr";
 import SchemaForm from "./SchemaForm";
+import { GOVERNED_FIELD_KEYS } from "./record-form-policy";
 import SchemaTable from "./SchemaTable";
 import UserAvatar from "./UserAvatar";
 import RecordWorkflowPanel from "./RecordWorkflowPanel";
@@ -192,17 +193,6 @@ const DISPLAY_FIELD_CANDIDATES = [
   "label",
 ];
 
-// Browser-safe presentation metadata. The platform-core guard remains the
-// authority that enforces these constraints on the server. Keep this aligned
-// with packages/platform-core/src/governed-fields.ts so forms don't offer an
-// edit that the command model must reject.
-const GOVERNED_FIELD_KEYS: Record<string, string[]> = {
-  quote: ["status", "aggregate_version", "subtotal", "discount_total", "tax_total", "grand_total", "approved_at", "accepted_at", "rejected_reason", "withdrawn_at", "snapshot_hash", "locked_at", "root_quote_id", "previous_version_id", "revision_number", "price_book_id", "currency"],
-  work_order: ["status", "aggregate_version", "source_type", "source_id", "source_snapshot_hash", "owner_resource_id", "completed_at", "cancelled_at", "reopened_at", "completion_reason", "cancellation_reason", "reopen_reason"],
-  service_visit: ["status", "aggregate_version", "assignment_id", "schedule_entry_id", "outcome", "actual_start", "actual_end"],
-  invoice: ["invoice_number", "status", "work_order_id", "quote_id", "company_id", "contact_id", "currency", "total_minor", "amount_paid_minor", "balance_due_minor", "issued_at", "due_at", "paid_at", "voided_at", "source_snapshot_hash", "created_by", "aggregate_version"],
-};
-
 // How many state-specific commands keep their own header button before the rest
 // spill into the overflow menu. Chosen so a full approval decision set (approve
 // / decline / return) still reads as one row.
@@ -248,6 +238,8 @@ function ParentLinkPanel({
 }) {
   const { t } = useI18n();
   const parentId = record[config.foreignKey] as string | undefined;
+  const scopedLabel = ["contact_id", "service_site_id"].includes(config.foreignKey)
+    ? readableOperationalLabel(record[config.foreignKey + "_display"]) : undefined;
   const { data: parentDetail } = useFields(workspaceId, config.parentObjectKey);
   const { data: parentRecord, isLoading, error } = useSWR<WorkspaceRecord>(
     parentId ? `/api/workspaces/${workspaceId}/objects/${config.parentObjectKey}/records/${parentId}` : null
@@ -269,7 +261,9 @@ function ParentLinkPanel({
             {readableOperationalLabel(parentRecord[displayField]) ?? recordDisplayName(parentRecord, config.label)}
           </Link>
         ) : (
-          <span className="text-slate-400">{isLoading ? t("workspace.loading") : "—"}</span>
+          <span className={scopedLabel ? "text-slate-700" : "text-slate-400"}>
+            {scopedLabel ?? (isLoading ? t("workspace.loading") : "—")}
+          </span>
         )}
       </div>
     </div>
@@ -279,12 +273,14 @@ function ParentLinkPanel({
 function RelatedRecordsPanel({
   workspaceId,
   parentObjectKey,
+  parentEditable,
   recordId,
   config,
   currency,
 }: {
   workspaceId: string;
   parentObjectKey: string;
+  parentEditable: boolean;
   recordId: string;
   config: RelatedRecordsConfig;
   currency?: string;
@@ -309,10 +305,9 @@ function RelatedRecordsPanel({
   const routeBase = config.routeBase.replace("{workspaceId}", workspaceId);
   const displayField = getDisplayField(relatedDetail?.fields ?? [], config.titleField);
   const permissions = new Set(workspaceAccess?.accessSummary?.permissions ?? []);
-  const createPermission = config.objectKey === "quote_line" ? "quote.edit_draft" : `${config.objectKey}.create`;
-  const canCreate = workspaceAccess?.workspaceRole === "admin"
+  const canCreate = parentEditable && (workspaceAccess?.workspaceRole === "admin"
     || permissions.has("*")
-    || permissions.has(createPermission);
+    || permissions.has(`${config.objectKey}.create`));
 
   if (config.composition) {
     const returnTo = `/w/${workspaceId}/${objectKeyToRouteSegment(parentObjectKey)}/${recordId}`;
@@ -1500,10 +1495,14 @@ export default function ObjectDetailPage({
   const writable = grant && !access.isLoading && !access.isValidating;
   const editorKey = JSON.stringify([workspaceId, objectKey, recordId, actor]);
   const [editor, setEditor] = useState<string | null>(null);
-  const editing = grant && editor === editorKey;
+  const convertedOrder = objectKey === "work_order" && record?.source_type === "quote";
+  const grants = access.data?.accessSummary?.permissions ?? [];
+  const editable = objectKey !== "quote" || (record?.status === "draft" &&
+    (access.data?.workspaceRole === "admin" || grants.includes("*") || grants.includes("quote.edit_draft")));
+  const editing = grant && editable && editor === editorKey;
   useEffect(() => {
-    if (!grant || editor !== editorKey) setEditor(null);
-  }, [grant, editor, editorKey]);
+    if (!grant || !editable || editor !== editorKey) setEditor(null);
+  }, [grant, editable, editor, editorKey]);
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [runningCommand, setRunningCommand] = useState<string | null>(null);
@@ -1562,12 +1561,14 @@ export default function ObjectDetailPage({
   const viewSections = (viewConfig?.sections as Array<{ title: string; fields: Array<{ field: string; required?: boolean }> }> | undefined) ?? [];
   const readOnlyFields = useMemo(
     () => Object.fromEntries(
-      (GOVERNED_FIELD_KEYS[objectKey] ?? []).map((fieldKey) => [
+      [...(GOVERNED_FIELD_KEYS[objectKey] ?? []),
+        ...(convertedOrder ? ["company_id", "contact_id", "service_site_id"] : []),
+      ].map((fieldKey) => [
         fieldKey,
         "Managed by lifecycle actions. Use the record's business actions to change this value.",
       ])
     ),
-    [objectKey]
+    [objectKey, convertedOrder]
   );
 
   // Derive parentLinks and related from relation metadata (v0.3.2).
@@ -1681,7 +1682,7 @@ export default function ObjectDetailPage({
   // of the escape hatches.
   const inlineActions = advanceActions.slice(0, MAX_INLINE_COMMANDS);
   const menuActions = [...advanceActions.slice(MAX_INLINE_COMMANDS), ...overflowActions];
-  const canDelete = writable;
+  const canDelete = writable && editable && !convertedOrder;
 
   const handleUpdate = async (data: Record<string, any>) => {
     if (!writable || !editing) return;
@@ -2038,7 +2039,7 @@ export default function ObjectDetailPage({
                 </button>
               );
             })}
-            {writable && (
+            {writable && editable && (
               <button
                 type="button"
                 onClick={() => setEditor(editorKey)}
@@ -2312,6 +2313,7 @@ export default function ObjectDetailPage({
                   key={`${cfg.objectKey}:${cfg.foreignKey}`}
                   workspaceId={workspaceId}
                   parentObjectKey={objectKey}
+                  parentEditable={editable}
                   recordId={recordId}
                   config={cfg}
                   currency={typeof record.currency === "string" ? record.currency : undefined}

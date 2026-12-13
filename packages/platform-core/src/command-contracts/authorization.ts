@@ -32,6 +32,74 @@ function permissionDenied(message: string): BusinessError {
 }
 
 /**
+ * A Sales Manager can reserve their assigned Quote review and release their
+ * own reservation. The installed role already authorizes the decision. Never
+ * add workflow.work_item.act, which would also grant unrelated task actions.
+ * Recheck the exact assignment and the pinned review step at commit time.
+ */
+async function resolveQuoteReviewGuard(
+  context: RequestContext,
+  actor: ContractActor,
+  contract: CommandContract,
+  target?: CommandAuthorizationTarget,
+): Promise<BatchStatement | undefined> {
+  if (actor.type !== "user"
+    || (contract.key !== "work_item.claim" && contract.key !== "work_item.release")
+    || contract.contractVersion !== "1.0.0"
+    || contract.aggregate !== "work_item"
+    || contract.permission !== "workflow.work_item.act"
+    || target?.aggregateType !== "work_item"
+    || target.source?.kind !== "platform_service"
+    || target.source.id !== "runory.workflow"
+    || target.source.version !== "1.0.0") return undefined;
+
+  const eligibleItemSql = `SELECT item.id
+    FROM ${TABLES.workItems} item
+    JOIN ${TABLES.workflowInstances} flow
+      ON flow.workspace_id = item.workspace_id AND flow.id = item.instance_id
+      AND flow.object_type = item.subject_type AND flow.record_id = item.subject_id
+      AND flow.status = 'running' AND flow.current_step_id = item.step_id
+    JOIN ${TABLES.workflowDefinitions} def
+      ON def.workspace_id = flow.workspace_id AND def.id = flow.workflow_definition_id
+      AND def.workflow_id = 'quote-approval' AND def.target_object = 'quote'
+    JOIN ${TABLES.workflowDefinitionVersions} revision
+      ON revision.workspace_id = def.workspace_id AND revision.workflow_definition_id = def.id
+      AND revision.id = flow.definition_version_id
+    JOIN ${TABLES.packPermissionGroups} role
+      ON role.workspace_id = item.workspace_id AND role.pack_id = 'sales-quote-pack'
+      AND role.group_key = 'sales_manager' AND role.group_key = item.assignee_id
+    JOIN ${TABLES.workspaceMemberships} member
+      ON member.workspace_id = item.workspace_id AND member.status = 'active' AND member.role = 'member'
+    JOIN ${TABLES.users} person ON person.id = member.user_id AND person.status = 'active'
+    WHERE item.workspace_id = ? AND item.id = ? AND person.id = ?
+      AND item.kind = 'approval' AND item.subject_type = 'quote' AND item.step_id = 'approval'
+      AND item.assignee_type = 'permission_group'
+      AND json_extract(item.candidate_rule_json, '$.permissionGroup') = role.group_key
+      AND EXISTS (SELECT 1 FROM json_each(revision.definition_json, '$.steps') step
+        WHERE json_extract(step.value, '$.id') = item.step_id
+          AND json_extract(step.value, '$.kind') = 'approval'
+          AND json_extract(step.value, '$.assigneeRule.permissionGroup') = role.group_key)
+      AND flow.started_by <> person.id AND flow.started_by <> COALESCE(person.external_id, person.id)
+      AND ((item.status = 'ready' AND item.claimed_by IS NULL)
+        OR (item.status = 'active' AND item.claimed_by IN (person.id, person.external_id)))
+      AND 'workflow.approval.decide' IN (SELECT value FROM json_each(role.permissions_json))
+      AND 'quote.approve' IN (SELECT value FROM json_each(role.permissions_json))
+      AND (EXISTS (SELECT 1 FROM ${TABLES.packPermissionAssignments} assignment
+             WHERE assignment.workspace_id = role.workspace_id AND assignment.group_id = role.id
+               AND assignment.user_id = person.id)
+        OR EXISTS (SELECT 1 FROM ${TABLES.businessRoleAssignments} assignment
+             WHERE assignment.workspace_id = role.workspace_id AND assignment.user_id = person.id
+               AND assignment.role_key = role.business_role_key AND role.business_role_key = 'sales_manager'))`;
+  const args = [context.workspaceId!, target.aggregateId, context.principal!.userId];
+  if (!await queryOne<{ id: string }>(eligibleItemSql, args)) return undefined;
+  return {
+    sql: `UPDATE ${TABLES.workItems} SET id = id WHERE id IN (${eligibleItemSql})`,
+    args,
+    expectedRowsAffected: 1,
+  };
+}
+
+/**
  * FSM visit deliverables reuse the work-item storage and completion command,
  * without granting technicians authority over general Workflow operations.
  * This resource policy applies only to the built-in v1 completion Contract and
@@ -182,7 +250,8 @@ export async function authorizeCommandActor(
     );
   }
   if (await hasBusinessPermission(context, contract.permission)) return;
-  const commitGuard = await resolveAssignedVisitCompletionGuard(context, actor, contract, target);
+  const commitGuard = await resolveAssignedVisitCompletionGuard(context, actor, contract, target)
+    ?? await resolveQuoteReviewGuard(context, actor, contract, target);
   if (commitGuard) return { commitGuard };
   await requireBusinessPermission(context, contract.permission);
 }

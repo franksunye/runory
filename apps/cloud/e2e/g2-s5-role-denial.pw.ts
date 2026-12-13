@@ -12,7 +12,6 @@ import {
   fillField,
   resolveWorkspace,
   saveFormAndWaitForCreate,
-  selectField,
   switchPersona,
   syncPackPermissionGroups,
   uniqueDispatchWindow,
@@ -57,8 +56,8 @@ test.describe("G2-S5 role denial smoke", () => {
     await expect(page.locator("#field-title")).toBeVisible();
     await fillField(page, "quote_number", quoteNumber);
     await fillField(page, "title", quoteTitle);
-    await selectField(page, "status", "draft");
-    await fillField(page, "version", "1");
+    await expect(page.locator("#field-status, #field-work_order_id, #field-grand_total")).toHaveCount(0);
+    await expect(page.locator("#field-version")).toHaveCount(0);
     await fillField(page, "currency", "USD");
     await chooseLookup(page, "company_id", companyName);
     await chooseLookup(page, "contact_id", contactName);

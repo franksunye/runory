@@ -49,7 +49,7 @@ test("repair entry to a clean owner-dispatched visit", async ({ page }) => {
 
   await page.getByRole("link", { name: "3 · Create work order" }).click();
   await fillField(page, "title", title);
-  await selectField(page, "status", "new");
+  await expect(page.locator("#field-status, #field-scheduled_start, #field-assigned_to")).toHaveCount(0);
   await chooseLookup(page, "company_id", company);
   await chooseLookup(page, "service_site_id", site);
   const orderId = await saveFormAndWaitForCreate(page, "work_order");
